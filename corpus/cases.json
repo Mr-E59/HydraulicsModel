@@ -1,0 +1,33 @@
+{
+  "comment": "Reference cases. 'set' values are applied in order through EN_settimeparam / EN_setoption after EN_open. Times are seconds. Quality is forced to NONE (hydraulics first). 1-s cases set HYDSTEP and RULESTEP through the API (HYDSTEP alone leaves the file's rule step in place). net1_1s_inp sets the same 1-s step in the .inp instead and must give the same run hash as net1_1s.",
+  "cases": [
+    {"name": "net1",              "inp": "networks/Net1.inp",                 "set": [], "tier": "quick"},
+    {"name": "net2",              "inp": "networks/Net2.inp",                 "set": [], "tier": "quick"},
+    {"name": "net3",              "inp": "networks/Net3.inp",                 "set": [], "tier": "quick"},
+    {"name": "coverage",          "inp": "networks/coverage_all_sections.inp","set": [], "tier": "quick"},
+    {"name": "net1_1s",           "inp": "networks/Net1.inp",                 "set": ["HYDSTEP=1", "RULESTEP=1"], "tier": "quick"},
+    {"name": "net1_1s_inp",       "inp": "networks/Net1_1s.inp",              "set": [], "tier": "quick", "same_as": "net1_1s"},
+    {"name": "net3_1s",           "inp": "networks/Net3.inp",                 "set": ["HYDSTEP=1", "RULESTEP=1"], "tier": "quick"},
+    {"name": "coverage_1s",       "inp": "networks/coverage_all_sections.inp","set": ["HYDSTEP=1", "RULESTEP=1"], "tier": "quick"},
+
+    {"name": "ky12_snapshot",     "inp": "networks/ext/KY12.inp",             "set": [], "tier": "full"},
+    {"name": "ky12_24h",          "inp": "networks/ext/KY12.inp",             "set": ["DURATION=86400"], "tier": "full"},
+    {"name": "nw_model_snapshot", "inp": "networks/ext/NW_Model.inp",         "set": [], "tier": "full"},
+    {"name": "nw_model_24h",      "inp": "networks/ext/NW_Model.inp",         "set": ["DURATION=86400"], "tier": "full"},
+    {"name": "pacific_city",      "inp": "networks/ext/PacificCity.inp",      "set": [], "tier": "full"},
+    {"name": "bwsn2",             "inp": "networks/ext/BWSN2.inp",            "set": [], "tier": "full"},
+    {"name": "bwsn2_r100",        "inp": "networks/ext/BWSN2_r100.inp",       "set": [], "tier": "full"},
+    {"name": "grid57460",         "inp": "networks/ext/GRID57460.inp",        "set": [], "tier": "full"},
+    {"name": "ltown_7d",          "inp": "networks/ext/L-TOWN.inp",           "set": [], "tier": "full"},
+
+    {"name": "ky12_1s_1h",        "inp": "networks/ext/KY12.inp",             "set": ["DURATION=3600", "HYDSTEP=1", "RULESTEP=1"], "tier": "full"},
+    {"name": "bwsn2_r100_1s_1h",  "inp": "networks/ext/BWSN2_r100.inp",       "set": ["DURATION=3600", "HYDSTEP=1", "RULESTEP=1"], "tier": "full"},
+    {"name": "ltown_1s_6h",       "inp": "networks/ext/L-TOWN.inp",           "set": ["DURATION=21600", "HYDSTEP=1", "RULESTEP=1"], "tier": "full"},
+    {"name": "pacific_1s_1h",     "inp": "networks/ext/PacificCity.inp",      "set": ["DURATION=3600", "HYDSTEP=1", "RULESTEP=1"], "tier": "full"},
+
+    {"name": "exnet_raw",         "inp": "networks/ext/EXNET.inp",            "set": [], "tier": "full", "expect_error": true,
+     "note": "Invalid 'Start ClockTime 20 PM' in the published file: EPANET rejects it at input."},
+    {"name": "exnet_fixed",       "inp": "networks/ext/EXNET_fixed.inp",      "set": [], "tier": "full", "expect_error": true,
+     "note": "After the clock-time fix EPANET reports unconnected nodes (error 233). Kept so the new engine reproduces the same rejection."}
+  ]
+}

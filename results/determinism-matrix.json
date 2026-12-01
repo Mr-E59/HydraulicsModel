@@ -1,0 +1,67 @@
+{
+ "reference": {
+  "epanet_commit": "57d8bd8ad60e89b57f2a1ac591f05c8e13589866",
+  "build": {
+   "cc": "gcc 13.3.0",
+   "cflags": "-O2 -ffp-contract=off -fno-fast-math -fexcess-precision=standard",
+   "glibc": "2.39"
+  },
+  "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz"
+ },
+ "variants": [
+  {
+   "variant": "rerun",
+   "expect": "same",
+   "identical": 23,
+   "cases": 23,
+   "verdict": "pass",
+   "cflags": "-O2 -ffp-contract=off -fno-fast-math -fexcess-precision=standard",
+   "build_variant": "pristine"
+  },
+  {
+   "variant": "O0",
+   "expect": "same",
+   "identical": 23,
+   "cases": 23,
+   "verdict": "pass",
+   "cflags": "-O0 -ffp-contract=off -fno-fast-math -fexcess-precision=standard",
+   "build_variant": "pristine"
+  },
+  {
+   "variant": "O3",
+   "expect": "same",
+   "identical": 23,
+   "cases": 23,
+   "verdict": "pass",
+   "cflags": "-O3 -ffp-contract=off -fno-fast-math -fexcess-precision=standard",
+   "build_variant": "pristine"
+  },
+  {
+   "variant": "native-nofma",
+   "expect": "same",
+   "identical": 23,
+   "cases": 23,
+   "verdict": "pass",
+   "cflags": "-O2 -march=native -ffp-contract=off -fno-fast-math -fexcess-precision=standard",
+   "build_variant": "pristine"
+  },
+  {
+   "variant": "instrumented",
+   "expect": "same",
+   "identical": 23,
+   "cases": 23,
+   "verdict": "pass",
+   "cflags": "-O2 -ffp-contract=off -fno-fast-math -fexcess-precision=standard",
+   "build_variant": "instrumented"
+  },
+  {
+   "variant": "native-fma",
+   "expect": "differ",
+   "identical": 2,
+   "cases": 23,
+   "verdict": "pass",
+   "cflags": "-O2 -march=native",
+   "build_variant": "pristine"
+  }
+ ]
+}

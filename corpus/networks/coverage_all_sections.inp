@@ -1,0 +1,215 @@
+[TITLE]
+Coverage network: every section populated
+
+[JUNCTIONS]
+;ID  Elev  Demand  Pattern
+ J1   10    5       PAT1
+ J2   12    5
+ J3   8     5       PAT1
+ J4   9     5
+ J5   7     5
+ J6   6     5
+
+[RESERVOIRS]
+;ID  Head  Pattern
+ R1   120   PAT2
+
+[TANKS]
+;ID  Elev  InitLvl  MinLvl  MaxLvl  Diam  MinVol  VolCurve  Overflow
+ T1   80    10       2       25      40    0       *         NO
+ T2   82    8        1       20      0     0       VCURVE    YES
+
+[PIPES]
+;ID  N1  N2  Length  Diam  Rough  MLoss  Status
+ P1   R1  J1  1000    16    100    0      Open
+ P2   J1  J2  800     12    100    0.5    Open
+ P3   J2  J3  900     12    100    0      CV
+ P4   J3  T1  700     12    100    0      Open
+ P5   J4  T2  700     12    100    0      Open
+ P6   J4  J5  500     8     100    0      Closed
+ P7   J5  J6  500     8     100    0      Open
+ P8   J6  J2  500     8     100    0      Open
+ P9   J3  J4  600     10    100    0      Open
+
+[PUMPS]
+;ID  N1  N2  Parameters
+ PU1  J2  J5  HEAD PCURVE SPEED 1.0 PATTERN PAT1
+ PU2  J1  J6  POWER 10
+
+[VALVES]
+;ID  N1  N2  Diam  Type  Setting  MLoss
+ V1   J1  J4  8     PRV   50       0
+ V2   J5  J6  6     PSV   20       0
+ V3   J6  J3  6     FCV   100      0
+ V4   J2  J4  6     TCV   5        0
+ V5   J4  J6  6     GPV   GCURVE   0
+ V6   J3  J5  6     PBV   5        0
+ V7   J1  J3  6     PCV   50       0  VCURVE2
+
+[TAGS]
+ NODE  J1  Zone1
+ LINK  P1  Main
+
+[DEMANDS]
+;Junction  Demand  Pattern  Category
+ J2         3       PAT1     Residential
+ J4         2        PAT2     Commercial
+
+[STATUS]
+ P2   Open
+ PU2  Closed
+ V3   1.5
+ P5   P7  Open
+
+[PATTERNS]
+ PAT1  1.0  1.2  1.4  1.6
+ PAT1  1.2  1.0  0.8  0.6
+ PAT2  1.0  0.98
+
+[CURVES]
+ PCURVE   1500  250
+ VCURVE   0     0
+ VCURVE   10    5000
+ VCURVE   20    12000
+ GCURVE   0     0
+ GCURVE   100   10
+ GCURVE   200   30
+ VCURVE2  0     0
+ VCURVE2  50    50
+ VCURVE2  100   100
+ ECURVE   500   60
+ ECURVE   1500  80
+ ECURVE   2500  70
+
+[CONTROLS]
+ LINK P2 CLOSED IF NODE T1 ABOVE 22
+ LINK P2 OPEN IF NODE T1 BELOW 5
+ LINK PU2 OPEN AT TIME 6
+ LINK PU2 CLOSED AT CLOCKTIME 6 PM
+ LINK V1 45 AT TIME 3:30
+ LINK PU1 1.1 IF NODE J3 BELOW 40
+
+[RULES]
+RULE 1
+IF TANK T1 LEVEL ABOVE 20
+AND SYSTEM CLOCKTIME >= 8 AM
+OR LINK P3 FLOW > 100
+THEN PUMP PU1 STATUS IS CLOSED
+AND VALVE V2 SETTING IS 25
+ELSE PUMP PU1 STATUS IS OPEN
+PRIORITY 5
+
+RULE 2
+IF SYSTEM TIME > 4
+AND NODE J3 PRESSURE < 30
+AND TANK T2 FILLTIME > 2
+AND JUNCTION J4 DEMAND >= 1
+AND RESERVOIR R1 HEAD > 50
+THEN LINK P8 STATUS = OPEN
+AND PIPE P7 STATUS = CLOSED
+PRIORITY 2
+
+RULE 3
+IF SYSTEM DEMAND > 10
+AND TANK T1 DRAINTIME < 4
+AND PUMP PU1 SETTING < 1.2
+AND VALVE V1 STATUS = ACTIVE
+THEN PUMP PU1 SETTING = 0.9
+
+[ENERGY]
+ Global Efficiency  75
+ Global Price       0.1
+ Global Pattern     PAT1
+ Demand Charge      5
+ Pump PU1 Efficiency ECURVE
+ Pump PU1 Price     0.12
+ Pump PU1 Pattern   PAT2
+
+[EMITTERS]
+ J5  0.5
+ J6  0.2
+
+[LEAKAGE]
+ P2  1.0  0.5
+ P7  0.5  0.2
+
+[QUALITY]
+ R1  1.0
+ J1  0.5
+ J2  J3  0.4
+
+[SOURCES]
+ J1  MASS      100  PAT1
+ R1  CONCEN    1.2
+ J3  SETPOINT  0.8
+ J4  FLOWPACED 0.3  PAT2
+
+[REACTIONS]
+ Order Bulk   1
+ Order Tank   1
+ Order Wall   1
+ Global Bulk  -0.5
+ Global Wall  -1
+ Limiting Potential  0
+ Roughness Correlation  0
+ Bulk  P1  -0.3
+ Wall  P2  -0.2
+ Bulk  P3  P4  -0.1
+ Tank  T1  -0.4
+ Tank  T1  T2  -0.3
+
+[MIXING]
+ T1  MIXED
+ T2  2COMP  0.3
+
+[TIMES]
+ Duration            24:00
+ Hydraulic Timestep  1:00
+ Quality Timestep    0:05
+ Pattern Timestep    6:00
+ Pattern Start       0:00
+ Report Timestep     1:00
+ Report Start        0:00
+ Start ClockTime     12 AM
+ Rule Timestep       0:06
+ Statistic           NONE
+
+[REPORT]
+ Status   Full
+ Summary  Yes
+ Energy   Yes
+ Nodes    All
+ Links    P1 P2
+ Pressure Precision 2
+ Flow     Above 1
+
+[OPTIONS]
+ Units              GPM
+ Headloss           H-W
+ Specific Gravity   1.0
+ Viscosity          1.0
+ Trials             40
+ Accuracy           0.001
+ Unbalanced         Continue 10
+ Pattern            PAT1
+ Demand Multiplier  1.0
+ Emitter Exponent   0.5
+ Quality            Chlorine mg/L
+ Diffusivity        1.0
+ Tolerance          0.01
+ Demand Model       PDA
+ Minimum Pressure   0
+ Required Pressure  20
+ Pressure Exponent  0.5
+ Headerror          0
+ Flowchange         0
+ Checkfreq          2
+ Maxcheck           10
+ Damplimit          0
+ Backflow Allowed   Yes
+
+[COORDINATES]
+ J1  0  0
+ J2  1  0
+
+[END]

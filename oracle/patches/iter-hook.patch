@@ -1,0 +1,34 @@
+--- a/src/hydsolver.c
++++ b/src/hydsolver.c
+@@ -56,6 +56,13 @@
+ static void   reporthydbal(Project *, Hydbalance *);
+ 
+ 
++/* ORACLE INSTRUMENTATION (read-only). When non-NULL, called at fixed points
++** inside each Newton iteration: stage 1 after matrix assembly (before linsolve),
++** stage 2 after linsolve, stage 3 after the flow update. The hook must not
++** modify solver state. Not part of upstream EPANET. */
++void (*epanet_oracle_iter_hook)(void *pr, int stage, int iter, int errcode) = 0;
++#define ORACLE_HOOK(st, it, ec) do { if (epanet_oracle_iter_hook) epanet_oracle_iter_hook(pr, (st), (it), (ec)); } while (0)
++
+ int  hydsolve(Project *pr, int *iter, double *relerr)
+ /*
+ **-------------------------------------------------------------------
+@@ -121,7 +128,9 @@
+ 
+         headlosscoeffs(pr);
+         matrixcoeffs(pr);
++        ORACLE_HOOK(1, *iter, 0);
+         errcode = linsolve(sm, net->Njuncs);
++        ORACLE_HOOK(2, *iter, errcode);
+ 
+         // Matrix ill-conditioning problem - if control valve causing problem,
+         // fix its status & continue, otherwise quit with no solution.
+@@ -139,6 +148,7 @@
+         }
+         newerr = newflows(pr, &hydbal);             // Update flows
+         *relerr = newerr;
++        ORACLE_HOOK(3, *iter, 0);
+ 
+         // Write convergence error to status report if called for
+         if (rpt->Statflag == FULL)
