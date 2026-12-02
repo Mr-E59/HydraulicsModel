@@ -5,6 +5,9 @@ A Rust rewrite of EPANET hydraulics for year-long, 1-second-step runs on 10k+ no
 ## Current work order
 **Phase 1: see `docs/PHASE1_PLAN.md`** (milestones M1–M9, gates, workflow). Progress is tracked in `docs/STATUS.md`. Plans and reviews are made in the claude.ai project; coding happens here.
 
+## Development environment
+The owner's machine runs Windows 11 (i7-11370H). Build and test inside **WSL2 Ubuntu 24.04**, on the Linux filesystem, not `/mnt/c`. That matches the reference platform (gcc 13.3, glibc 2.39), so D0 checks are exact locally. Native Windows builds can only reach the portable mode (D1+). Details: `docs/PHASE1_PLAN.md` §5.
+
 ## Order of work (owner's decision)
 1. The Rust core engine reaches D0 (bit-identical to the pinned EPANET C oracle on every case in `corpus/cases.json`) before any enhancement.
 2. CPU before GPU. Water quality comes after hydraulics.

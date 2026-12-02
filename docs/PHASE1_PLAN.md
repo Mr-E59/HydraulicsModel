@@ -88,7 +88,8 @@ Each milestone is one branch and one PR. CI must be green. Gates are checked wit
 - Create the workspace and crates above, `rust-toolchain.toml` and `hm-oracle-format`; switch `tools/oracle-diff` to it.
 - `hm dump` writes `.eor` v1 with the same array registry (names, kinds, dtypes, lengths, order) and the same hash chain. Unit-test that `hm-oracle-format` reproduces the hashes of existing reference dumps.
 - CI (GitHub Actions, `ubuntu-24.04`, which has gcc 13.3 and glibc 2.39, matching the reference): fmt, clippy, tests, a `wasm32-unknown-unknown` build of `hm-core`, then fetch the corpus, build the oracle, run `tools/verify_reference.sh quick`, and run the engine-vs-manifest check (initially reported, not failing).
-- A `Dockerfile` for the reference platform, so D0 checks run identically on macOS and Windows hosts.
+- A `Dockerfile` for the reference platform (fallback when WSL2 is not available; see §5).
+- CI also builds on `windows-latest` (MSVC): build and unit tests only in M1; portable-mode hash checks in M8.
 - `docs/STATUS.md`: a milestone checklist and a per-case D0 table, updated by each PR.
 
 ### M2 — Model dump in the oracle, and the `.inp` importer
@@ -184,11 +185,25 @@ cargo run --release -p hm-cli -- check --manifest results/manifest.json --tier q
 | Ordering ties in `genmmd` | Exact port, gated on integer array equality in M3. |
 | Status checks amplify 1-ULP differences | That is why the gate is exact. Use the iteration drill-down. |
 | Rule and control timing corner cases | 1-s cases with 100 rules on BWSN2, plus the coverage network. |
-| D0 checks on non-Linux machines | Docker image (M1) and CI are the D0 authority. |
+| D0 checks on the Windows dev machine | Develop inside WSL2 Ubuntu 24.04 (§5). CI on ubuntu-24.04 is the D0 authority; Docker is the fallback. |
 
 ---
 
-## 4. Open questions for the owner
-1. Which OS and CPU is your development machine? It decides whether D0 checks run locally or only in Docker/CI.
-2. Crate prefix `hm-` and binary name `hm`: OK?
-3. Your own networks for the corpus? They can be added as private, fetched cases, the same way as KIOS.
+## 4. Owner decisions (2 Dec 2026)
+
+1. **Development machine:** Windows 11 on an Intel i7-11370H (Tiger Lake, 4 cores / 8 threads, AVX2, AVX-512, FMA).
+2. **Naming:** the crate prefix `hm-` and the binary name `hm` are approved.
+3. **Networks:** use public networks only. No private networks will be added. The corpus stays as it is (EPANET examples plus the KIOS benchmark collection, fetched by pinned commit). Further public networks may be added the same way, with a pinned source and a SHA-256.
+
+## 5. Development environment (Windows 11)
+
+D0 needs the reference platform: x86-64 Linux with glibc. Native Windows builds use Microsoft's C runtime maths library, whose `pow`/`log` results differ from glibc's, so a native Windows `hm` can reach the portable mode (D1+) but never D0. Therefore:
+
+- **Work inside WSL2 with Ubuntu 24.04.** It ships gcc 13.3 and glibc 2.39, the same as the reference build and the `ubuntu-24.04` CI runner, so D0 checks run locally with exact results.
+  - Install once from PowerShell: `wsl --install -d Ubuntu-24.04`.
+  - Inside Ubuntu: `sudo apt install build-essential git python3 patch`, then rustup.
+- **Keep the clone on the Linux filesystem** (e.g. `~/src/HydraulicsModel`), not under `/mnt/c/...`. Builds and file access across the Windows mount are many times slower, and they also affect timing.
+- **Run Claude Code inside the WSL2 Ubuntu shell** in that folder, so its builds, tests and `oracle-diff` runs use the reference toolchain. Editors on Windows can open the folder through `\\wsl$\Ubuntu-24.04\...` or VS Code's WSL extension.
+- **The CI runner (`ubuntu-24.04`) remains the authority for D0.** The Dockerfile from M1 is a fallback if WSL2 is unavailable.
+- **Native Windows (MSVC) builds** are still useful: CI builds them and checks the portable-mode hashes (D1+). That is part of M8.
+- **Benchmarks on this laptop CPU:** run on mains power, in Windows' high-performance power mode, with other heavy apps closed. Repeat each run at least 5 times and report the median, because laptop boost clocks and thermal limits vary from run to run. Record the CPU, the power mode and the WSL2 kernel in `results/bench-*.json`. CI timing numbers are not comparable with laptop numbers.
