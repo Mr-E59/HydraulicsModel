@@ -82,7 +82,7 @@ All transcendental calls go through `hm-math`, one call site per EPANET call sit
 
 ## 2. Milestones
 
-Each milestone is one branch (or a clear series of commits on `main`, if the owner prefers), and each ends with `tools/setup.sh` and `hm check` passing in the session. Gates are checked with `oracle-diff` or the manifest, never by eye.
+Work follows `docs/BRANCHING.md`: each piece of work goes on its own `feature/m<N>-…` (or `fix/`, `chore/`, …) branch from `dev`, through a pull request into `dev`. A milestone is promoted `dev` → `test` when its gate is met, and `test` → `main` (tagged `v0.<N>.0`) by the owner after full verification. Gates are checked with `oracle-diff` or the manifest, never by eye.
 
 ### M1 — Scaffold and the Rust side of the oracle format
 - Create the workspace and crates above, `rust-toolchain.toml` and `hm-oracle-format`; switch `tools/oracle-diff` to it.
@@ -90,7 +90,7 @@ Each milestone is one branch (or a clear series of commits on `main`, if the own
 - `hm check`: runs the engine on every case and compares run hashes with `results/manifest.json`. It only reports in M1, while the engine is still empty. Locally also: `cargo fmt --check`, `cargo clippy`, `cargo test`, and a `wasm32-unknown-unknown` build of `hm-core` (`rustup target add wasm32-unknown-unknown`).
 - *Deferred (owner, 3 Dec 2026):* GitHub Actions CI. When it is added, use `ubuntu-24.04` (matches the reference) and run `tools/setup.sh` plus `hm check`; add a `windows-latest` build for the portable mode in M8.
 - A `Dockerfile` for the reference platform (fallback for machines that are not on it; see §5).
-- `docs/STATUS.md`: a milestone checklist and a per-case D0 table, updated by each PR.
+- `docs/STATUS.md`: a milestone checklist and a per-case D0 table, updated by each pull request into `dev`.
 
 ### M2 — Model dump in the oracle, and the `.inp` importer
 - **Oracle extension (C, read-only):** `epanet-oracle --level model` writes JSON with every float as hex bits. It covers the network as EPANET holds it after `EN_open` and after `EN_openH`: node and link parameters in internal units, derived coefficients (pipe resistance R, minor loss Km after conversion, pump curve coefficients, tank area, Vmin and Vmax), patterns, curves, controls, rules (parsed form), times, options, unit factors, plus the sparse structures (`Order`, `Row`, `Ndx`, `XLNZ`, `NZSUB`, `LNZ`, `Ncoeffs`). Adding this does not change existing `.eor` hashes; `verify_reference.sh` proves it.
@@ -160,7 +160,7 @@ Rough size: about 10,500 lines of EPANET C (hydraulics, input, rules, sparse, le
    - Re-run both sides with `--level full --from-step k --to-step k` to see the elements.
    - Then with `--level iter` to see which Newton iteration and stage diverged first.
    - Fix the code at that point; never widen a tolerance.
-4. Small commits; one PR per milestone; update `docs/STATUS.md`.
+4. Small commits (`<type>(<scope>): <summary>`), one topic per branch, a pull request into `dev`, and `docs/STATUS.md` updated (see `docs/BRANCHING.md`).
 
 **Commands:**
 ```bash
