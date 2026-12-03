@@ -9,7 +9,7 @@
 2. Save → restore → continue reproduces the uninterrupted run hash for every case, at several pause points.
 3. `hm-core` builds for `wasm32-unknown-unknown`, and the portable (soft-libm) mode gives the same run hash natively and under WASM.
 4. No allocation inside a time step.
-5. CI runs all of the above on every PR.
+5. `hm check` runs all of the above locally with one command. (GitHub CI is deferred by the owner, 3 Dec 2026; add it later.)
 
 ---
 
@@ -82,14 +82,14 @@ All transcendental calls go through `hm-math`, one call site per EPANET call sit
 
 ## 2. Milestones
 
-Each milestone is one branch and one PR. CI must be green. Gates are checked with `oracle-diff` or the manifest, never by eye.
+Each milestone is one branch (or a clear series of commits on `main`, if the owner prefers), and each ends with `tools/setup.sh` and `hm check` passing in the session. Gates are checked with `oracle-diff` or the manifest, never by eye.
 
-### M1 — Scaffold, CI and the Rust side of the oracle format
+### M1 — Scaffold and the Rust side of the oracle format
 - Create the workspace and crates above, `rust-toolchain.toml` and `hm-oracle-format`; switch `tools/oracle-diff` to it.
 - `hm dump` writes `.eor` v1 with the same array registry (names, kinds, dtypes, lengths, order) and the same hash chain. Unit-test that `hm-oracle-format` reproduces the hashes of existing reference dumps.
-- CI (GitHub Actions, `ubuntu-24.04`, which has gcc 13.3 and glibc 2.39, matching the reference): fmt, clippy, tests, a `wasm32-unknown-unknown` build of `hm-core`, then fetch the corpus, build the oracle, run `tools/verify_reference.sh quick`, and run the engine-vs-manifest check (initially reported, not failing).
-- A `Dockerfile` for the reference platform (fallback when WSL2 is not available; see §5).
-- CI also builds on `windows-latest` (MSVC): build and unit tests only in M1; portable-mode hash checks in M8.
+- `hm check`: runs the engine on every case and compares run hashes with `results/manifest.json`. It only reports in M1, while the engine is still empty. Locally also: `cargo fmt --check`, `cargo clippy`, `cargo test`, and a `wasm32-unknown-unknown` build of `hm-core` (`rustup target add wasm32-unknown-unknown`).
+- *Deferred (owner, 3 Dec 2026):* GitHub Actions CI. When it is added, use `ubuntu-24.04` (matches the reference) and run `tools/setup.sh` plus `hm check`; add a `windows-latest` build for the portable mode in M8.
+- A `Dockerfile` for the reference platform (fallback for machines that are not on it; see §5).
 - `docs/STATUS.md`: a milestone checklist and a per-case D0 table, updated by each PR.
 
 ### M2 — Model dump in the oracle, and the `.inp` importer
@@ -138,7 +138,7 @@ Each milestone is one branch and one PR. CI must be green. Gates are checked wit
 ### M8 — WASM and portable mode
 - `SoftLibm` path; `--mode portable` in the CLI.
 - `hm-wasm` with a minimal API: `load_inp(text)`, `step()`, `heads()`, `flows()`, `save_state()`, `restore_state()`.
-- **Gate:** for every quick-tier case, the portable native run hash equals the portable WASM run hash (CI runs WASM under wasmtime/node). Record the portable hashes in `results/manifest-portable.json`. No relaxed-SIMD or FMA in WASM builds.
+- **Gate:** for every quick-tier case, the portable native run hash equals the portable WASM run hash (run WASM under wasmtime or node locally). Record the portable hashes in `results/manifest-portable.json`. No relaxed-SIMD or FMA in WASM builds.
 
 ### M9 — Baseline numbers and hardening
 - `hm bench` baseline vs EPANET C (ms/step, iterations/step, peak RSS) on BWSN2 1-s, L-TOWN 1-s, KY12 1-s and the grid. Commit as `results/bench-baseline.json`.
@@ -185,7 +185,7 @@ cargo run --release -p hm-cli -- check --manifest results/manifest.json --tier q
 | Ordering ties in `genmmd` | Exact port, gated on integer array equality in M3. |
 | Status checks amplify 1-ULP differences | That is why the gate is exact. Use the iteration drill-down. |
 | Rule and control timing corner cases | 1-s cases with 100 rules on BWSN2, plus the coverage network. |
-| D0 checks on the Windows dev machine | Develop inside WSL2 Ubuntu 24.04 (§5). CI on ubuntu-24.04 is the D0 authority; Docker is the fallback. |
+| D0 checks on the Windows dev machine | Use Claude Code on the web or WSL2 Ubuntu 24.04 (§5); `tools/setup.sh` refuses to call results authoritative on a different toolchain. Docker is the fallback. |
 
 ---
 
@@ -199,11 +199,12 @@ cargo run --release -p hm-cli -- check --manifest results/manifest.json --tier q
 
 D0 needs the reference platform: x86-64 Linux with glibc. Native Windows builds use Microsoft's C runtime maths library, whose `pow`/`log` results differ from glibc's, so a native Windows `hm` can reach the portable mode (D1+) but never D0. Therefore:
 
-- **Work inside WSL2 with Ubuntu 24.04.** It ships gcc 13.3 and glibc 2.39, the same as the reference build and the `ubuntu-24.04` CI runner, so D0 checks run locally with exact results.
+- **Claude Code on the web (current choice, 3 Dec 2026):** sessions run in an Anthropic cloud Linux sandbox. The Phase 0 sandbox was Ubuntu 24.04.5, gcc 13.3.0, glibc 2.39 on x86-64, which is exactly the reference platform. Every session starts from a fresh clone, so run `tools/setup.sh` first. It fetches EPANET and the networks, builds the oracle and `oracle-diff`, checks the toolchain, and confirms the reference still reproduces (exit 2 if the toolchain differs). Commit and push before a session ends: anything not pushed is lost.
+- **WSL2 with Ubuntu 24.04 (for local work on Windows).** It ships gcc 13.3 and glibc 2.39, the same as the reference build, so D0 checks run locally with exact results.
   - Install once from PowerShell: `wsl --install -d Ubuntu-24.04`.
   - Inside Ubuntu: `sudo apt install build-essential git python3 patch`, then rustup.
 - **Keep the clone on the Linux filesystem** (e.g. `~/src/HydraulicsModel`), not under `/mnt/c/...`. Builds and file access across the Windows mount are many times slower, and they also affect timing.
 - **Run Claude Code inside the WSL2 Ubuntu shell** in that folder, so its builds, tests and `oracle-diff` runs use the reference toolchain. Editors on Windows can open the folder through `\\wsl$\Ubuntu-24.04\...` or VS Code's WSL extension.
-- **The CI runner (`ubuntu-24.04`) remains the authority for D0.** The Dockerfile from M1 is a fallback if WSL2 is unavailable.
-- **Native Windows (MSVC) builds** are still useful: CI builds them and checks the portable-mode hashes (D1+). That is part of M8.
-- **Benchmarks on this laptop CPU:** run on mains power, in Windows' high-performance power mode, with other heavy apps closed. Repeat each run at least 5 times and report the median, because laptop boost clocks and thermal limits vary from run to run. Record the CPU, the power mode and the WSL2 kernel in `results/bench-*.json`. CI timing numbers are not comparable with laptop numbers.
+- **Authority for D0:** a machine on which `tools/setup.sh --full` reports READY. That is a cloud session or WSL2 today, and an `ubuntu-24.04` CI runner once CI exists. The Dockerfile from M1 is a fallback.
+- **Native Windows (MSVC) builds** can only reach the portable mode (D1+); checking them is part of M8.
+- **Benchmarks on this laptop CPU:** run on mains power, in Windows' high-performance power mode, with other heavy apps closed. Repeat each run at least 5 times and report the median, because laptop boost clocks and thermal limits vary from run to run. Record the CPU, the power mode and the WSL2 kernel in `results/bench-*.json`. Cloud-session timings are not comparable with laptop timings (the Phase 0 sandbox had 2 cores).
