@@ -80,9 +80,12 @@ These can't be set from a git push.
 
 What the rulesets do:
 
-- **`main`:** require a pull request before merging (0 approvals is fine for a single owner); block force pushes; block deletion. Optionally restrict who can push to the owner.
-- **`test`:** the same as `main`.
-- **`dev`:** block force pushes and deletion. Pull requests recommended but not required.
-- **Default branch** (Settings → General): set to `dev`.
-- **Pull requests** (Settings → General): allow squash merging and merge commits; turn on "Automatically delete head branches".
-- When CI is added later, mark its check as required on all three branches.
+- **`main` and `test`** (`protect-main-and-test`): changes only through a pull request (0 approvals, so a single owner can merge), merged with a merge commit; no force pushes; no deletion.
+- **`dev`** (`protect-dev`): no force pushes; no deletion. Pull requests are expected (squash merge) but not enforced, so the owner can still fix something directly.
+
+Also set by hand in **Settings → General**:
+
+- **Default branch:** `dev`.
+- **Pull requests:** allow squash merging and merge commits; turn on "Automatically delete head branches".
+
+When CI is added later, add its check as a required status check to both rulesets.
