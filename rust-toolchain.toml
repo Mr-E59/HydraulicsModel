@@ -1,0 +1,7 @@
+# Pinned so every machine (cloud session, WSL2, later CI) compiles with the same
+# rustc. Changing it can change code generation; record why in the commit.
+[toolchain]
+channel = "1.97.0"
+profile = "minimal"
+components = ["rustfmt", "clippy"]
+targets = ["wasm32-unknown-unknown"]
