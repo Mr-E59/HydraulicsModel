@@ -150,7 +150,7 @@ fn cmd_check(args: &[String]) -> Result<(), Fail> {
         r.regressions.len()
     );
     for name in &r.regressions {
-        println!("REGRESSION: {name} matched before (results/d0-baseline.json) and does not now");
+        println!("REGRESSION: {name} is in the D0 baseline ({}) and no longer matches", o.baseline.display());
     }
     if !r.baseline_not_run.is_empty() {
         println!("note: baseline cases not in this run: {}", r.baseline_not_run.join(", "));
