@@ -27,7 +27,7 @@ Requirements: gcc, make, patch, git, python3, cargo. The reference platform is x
 | `corpus/networks/` | vendored networks (EPANET examples, MIT; our coverage network) |
 | `corpus/fetch_corpus.sh` | external networks at a pinned commit, SHA-256 checked, plus derived variants |
 | `tools/run_cases.py` | runs cases with any oracle build, writes a manifest, compares manifests |
-| `tools/oracle-diff/` | Rust: `info`, `verify`, `diff` (exact or with tolerances) |
+| `tools/oracle-diff/` | Rust: `info`, `verify`, `diff` (exact or with tolerances); built to `target/release/oracle-diff` |
 | `tools/verify_reference.sh` | the full determinism matrix |
 | `results/manifest.json` | reference run hashes for every case |
 | `results/determinism-matrix.json` | outcome of the build-variant checks |
@@ -52,7 +52,7 @@ oracle/build/epanet-oracle-iter --inp X.inp --out x.eor --level iter --from-step
 ## Finding a divergence
 
 ```bash
-tools/oracle-diff/target/release/oracle-diff diff ref.eor other.eor
+target/release/oracle-diff diff ref.eor other.eor
 #   step 412 (t=412 s): FIRST DIVERGENCE in NodeHead, LinkFlow ...
 # rerun both sides with --level full --from-step 412 --to-step 412 for element detail
 #   (node/link ID, both values, abs/rel difference, ULPs),

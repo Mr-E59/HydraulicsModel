@@ -37,8 +37,8 @@ make -s -C oracle >/dev/null 2>&1 || { echo "oracle build failed; run: make -C o
 ls oracle/build/epanet-oracle oracle/build/epanet-oracle-iter
 
 say "oracle-diff"
-(cd tools/oracle-diff && cargo build -q --release)
-ls tools/oracle-diff/target/release/oracle-diff
+cargo build -q --release -p oracle-diff
+ls target/release/oracle-diff
 
 say "Reference check ($TIER tier vs results/manifest.json)"
 if python3 tools/run_cases.py --tier "$TIER" --out results/runs/reference \
