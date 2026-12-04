@@ -15,6 +15,17 @@ tools/verify_reference.sh full    # reference + 5 comparison builds over every c
 
 Requirements: gcc, make, patch, git, python3, cargo. The reference platform is x86-64 Linux with glibc. Results on other platforms belong to determinism levels D1+/D3, not D0.
 
+## The Rust engine (Phase 1)
+
+```bash
+tools/setup.sh                    # every fresh clone: EPANET, corpus, oracle builds; must print READY
+tools/check.sh                    # the merge gate: fmt, clippy, tests, wasm32 build, hm check
+target/release/hm check           # run the corpus with the engine, compare run hashes with results/manifest.json
+target/release/hm dump --inp X.inp --out x.eor [--set HYDSTEP=1] [--level full]   # same options as the oracle
+```
+
+Work order: `docs/PHASE1_PLAN.md`; progress: `docs/STATUS.md`. Docker fallback for machines that are not the reference platform: `docker build -t hydraulicsmodel . && docker run --rm -v "$PWD":/src hydraulicsmodel`.
+
 ## Layout
 
 | path | what |
@@ -26,8 +37,18 @@ Requirements: gcc, make, patch, git, python3, cargo. The reference platform is x
 | `corpus/cases.json` | the reference cases (network, overrides, tier, expected errors) |
 | `corpus/networks/` | vendored networks (EPANET examples, MIT; our coverage network) |
 | `corpus/fetch_corpus.sh` | external networks at a pinned commit, SHA-256 checked, plus derived variants |
+| `Cargo.toml`, `rust-toolchain.toml`, `clippy.toml` | Rust workspace; pinned rustc 1.97.0; clippy bans `mul_add` and direct transcendental calls |
+| `crates/hm-core` | engine core: model, setup, solver, state (no I/O; builds for wasm32) |
+| `crates/hm-math` | `Libm` trait: system libm (D0) or soft libm (portable/WASM) |
+| `crates/hm-inp` | `.inp` importer (M2) |
+| `crates/hm-oracle-format` | read/write `.eor` v1; shared by `oracle-diff` and `hm` |
+| `crates/hm-cli` | the `hm` command: `dump`, `check` |
+| `crates/hm-wasm` | WebAssembly API (M8) |
+| `tools/check.sh` | the merge gate in one command |
+| `results/d0-baseline.json` | cases that match D0; `hm check` fails if one stops matching |
+| `Dockerfile` | the reference platform (Ubuntu 24.04, gcc 13.3.0, glibc 2.39) as a fallback |
 | `tools/run_cases.py` | runs cases with any oracle build, writes a manifest, compares manifests |
-| `tools/oracle-diff/` | Rust: `info`, `verify`, `diff` (exact or with tolerances) |
+| `tools/oracle-diff/` | Rust: `info`, `verify`, `diff` (exact or with tolerances); built to `target/release/oracle-diff` |
 | `tools/verify_reference.sh` | the full determinism matrix |
 | `results/manifest.json` | reference run hashes for every case |
 | `results/determinism-matrix.json` | outcome of the build-variant checks |
@@ -52,7 +73,7 @@ oracle/build/epanet-oracle-iter --inp X.inp --out x.eor --level iter --from-step
 ## Finding a divergence
 
 ```bash
-tools/oracle-diff/target/release/oracle-diff diff ref.eor other.eor
+target/release/oracle-diff diff ref.eor other.eor
 #   step 412 (t=412 s): FIRST DIVERGENCE in NodeHead, LinkFlow ...
 # rerun both sides with --level full --from-step 412 --to-step 412 for element detail
 #   (node/link ID, both values, abs/rel difference, ULPs),

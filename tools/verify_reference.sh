@@ -15,7 +15,7 @@ TIER="${1:-full}"
 SAFE="-ffp-contract=off -fno-fast-math -fexcess-precision=standard"
 
 [ -d corpus/networks/ext ] || corpus/fetch_corpus.sh
-(cd tools/oracle-diff && cargo build -q --release)
+cargo build -q --release -p oracle-diff
 
 build() { make -s -C oracle BUILD="$1" PIN_FLAGS="$2" >/dev/null 2>&1; }
 build build "-O2 $SAFE"

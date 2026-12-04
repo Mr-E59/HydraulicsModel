@@ -1,0 +1,17 @@
+[package]
+name = "hm-wasm"
+description = "WebAssembly API for the engine (load a model from text, step, read results, save/restore state). Filled in M8."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+hm-core.workspace = true
+hm-inp.workspace = true
+
+[lints]
+workspace = true
