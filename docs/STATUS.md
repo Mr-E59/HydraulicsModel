@@ -27,6 +27,7 @@ Filled in from M4 on (`hm check` output): `match`, `differs at step k`, or `—`
 
 ## Log
 
+- 2026-12-03: Added importable GitHub rulesets (`.github/rulesets/`) for `main`/`test` and `dev`.
 - 2026-12-03: Branching strategy adopted (`docs/BRANCHING.md`): `main` = releases, `test` = verification, `dev` = integration and default branch, work on named short-lived branches. `dev` and `test` were created from `main`.
 - 2026-12-03: CI deferred by the owner; local `hm check` and `tools/setup.sh` are the gates for now. Coding moves to Claude Code on the web.
 - 2026-12-01: Phase 0 complete; Phase 1 plan written.
