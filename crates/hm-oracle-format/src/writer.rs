@@ -20,6 +20,8 @@ pub struct Writer<W: Write> {
     n_steps: u32,
     last_code: i32,
     hashes: Vec<u64>,
+    staged_data: Vec<u8>,
+    staged: Option<bool>,
     scratch: Vec<u8>,
 }
 
@@ -55,6 +57,8 @@ impl<W: Write> Writer<W> {
             run_hash: FNV_INIT,
             n_steps: 0,
             last_code: 0,
+            staged_data: Vec::new(),
+            staged: None,
             scratch: Vec::new(),
         })
     }
@@ -68,6 +72,17 @@ impl<W: Write> Writer<W> {
     /// Write one step from its arrays (registry order). `full` selects an
     /// `F` record (data included) instead of `S`. Returns the step hash.
     pub fn write_step(&mut self, info: &StepInfo, arrays: &[ArrayData<'_>], full: bool) -> Result<u64, Error> {
+        self.stage_step(arrays, full)?;
+        self.write_staged_step(info)
+    }
+
+    /// First half of [`Writer::write_step`]: hash the arrays (and keep their
+    /// data for an `F` record) now, while the producer's state is the solved
+    /// state; then advance the producer and call [`Writer::write_staged_step`]
+    /// with the step's codes. This is how the oracle captures a step before
+    /// `nextH` but writes it after. Reuses internal buffers: no allocation
+    /// once they have grown.
+    pub fn stage_step(&mut self, arrays: &[ArrayData<'_>], full: bool) -> Result<(), Error> {
         if arrays.len() != self.step_arrays.len() {
             return Err(Error::Format(format!(
                 "{} step arrays given, registry has {}",
@@ -75,14 +90,27 @@ impl<W: Write> Writer<W> {
                 self.step_arrays.len()
             )));
         }
-        let mut hashes = std::mem::take(&mut self.hashes);
-        hashes.clear();
+        self.hashes.clear();
+        self.staged_data.clear();
         for (spec, a) in self.step_arrays.iter().zip(arrays) {
             check(spec, a)?;
-            hashes.push(a.hash());
+            self.hashes.push(a.hash());
+            if full {
+                a.encode_into(&mut self.staged_data);
+            }
         }
-        let r = self.put_step(info, &hashes, full.then_some(arrays));
+        self.staged = Some(full);
+        Ok(())
+    }
+
+    /// Second half of [`Writer::write_step`]. Returns the step hash.
+    pub fn write_staged_step(&mut self, info: &StepInfo) -> Result<u64, Error> {
+        let full = self.staged.take().ok_or_else(|| Error::Format("no staged step".into()))?;
+        let hashes = std::mem::take(&mut self.hashes);
+        let data = std::mem::take(&mut self.staged_data);
+        let r = self.put_step(info, &hashes, full.then_some(data.as_slice()));
         self.hashes = hashes;
+        self.staged_data = data;
         r
     }
 
@@ -95,7 +123,7 @@ impl<W: Write> Writer<W> {
         self.put_step(info, hashes, None)
     }
 
-    fn put_step(&mut self, info: &StepInfo, hashes: &[u64], full: Option<&[ArrayData<'_>]>) -> Result<u64, Error> {
+    fn put_step(&mut self, info: &StepInfo, hashes: &[u64], full: Option<&[u8]>) -> Result<u64, Error> {
         let sh = step_hash(hashes);
         let s = &mut self.scratch;
         s.clear();
@@ -109,12 +137,10 @@ impl<W: Write> Writer<W> {
             s.extend_from_slice(&h.to_le_bytes());
         }
         s.extend_from_slice(&sh.to_le_bytes());
-        if let Some(arrays) = full {
-            for a in arrays {
-                a.encode_into(s);
-            }
-        }
         self.w.write_all(s).map_err(io)?;
+        if let Some(data) = full {
+            self.w.write_all(data).map_err(io)?;
+        }
         self.run_hash = hash_word(self.run_hash, sh);
         self.n_steps += 1;
         self.note_code(info.run_code);
