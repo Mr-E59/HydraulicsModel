@@ -30,10 +30,12 @@ Filled in from M4 on (`hm check` output): `match`, `differs at step k`, or `—`
 - The engine plugs into `hm dump`/`hm check` by implementing `hm_cli::dump::DumpSource` (counts, IDs, open codes, `run_h`, `step_array`, `next_h`) and returning it from `hm_cli::engine::open`. The dump loop already mirrors the oracle's; `crates/hm-cli/tests/replay.rs` proves it with replayed oracle dumps.
 - A failed open must still report EPANET's counts and IDs (the EXNET cases have 1894 nodes in the oracle header) so that `oracle-diff diff` does not report "different networks". `hm check` compares only codes and hashes, so it already matches both EXNET cases through `FailedOpen`.
 - `hm dump --level iter` needs the solver's iteration hook (M4); it exits with code 3 until then.
-- When a case first matches, run `hm check --update-baseline` and commit `results/d0-baseline.json` in the same PR.
+- When a case first matches, `hm check` (and so `tools/check.sh`) **fails** until it is in the baseline: run `hm check --update-baseline` and commit `results/d0-baseline.json` in the same PR.
+- M4 watch item (review of PR #2): LLVM may rewrite `pow` with a literal exponent (2.0 → `x*x`, maybe 0.5 → `sqrt`). Check every constant-exponent `pow` call site against the oracle with `--level iter`.
 
 ## Log
 
+- 2026-12-05: Review follow-ups to PR #2 on `chore/m1-review-followups`: `hm check` also fails on matches missing from the D0 baseline; `hm-math` comment on glibc pow accuracy corrected; Docker base image pinned by digest (amd64, checked: READY, all gates pass).
 - 2026-12-04: M1 on `feature/m1-workspace-scaffold`: Cargo workspace (`hm-core`, `hm-math`, `hm-inp`, `hm-oracle-format`, `hm-cli`, `hm-wasm`, `oracle-diff`), rustc pinned to 1.97.0, clippy bans `mul_add` and direct transcendentals, `hm-oracle-format` shared by `oracle-diff` and `hm dump`, `hm check` with a D0 baseline, `tools/check.sh` (all gates), Dockerfile (built and checked: READY, all gates pass). `oracle-diff` now builds to `target/release/oracle-diff`.
 - 2026-12-03: Added importable GitHub rulesets (`.github/rulesets/`) for `main`/`test` and `dev`.
 - 2026-12-03: Branching strategy adopted (`docs/BRANCHING.md`): `main` = releases, `test` = verification, `dev` = integration and default branch, work on named short-lived branches. `dev` and `test` were created from `main`.
