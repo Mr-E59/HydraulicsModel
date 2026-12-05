@@ -20,7 +20,7 @@ pub mod mode;
 pub mod model;
 
 pub use mode::Mode;
-pub use model::{ImportError, Model, ModelSource};
+pub use model::{ImportError, Model, ModelSource, TimeParam};
 
 /// The EPANET commit whose results this engine reproduces in [`Mode::D0`].
 pub const EPANET_COMMIT: &str = "57d8bd8ad60e89b57f2a1ac591f05c8e13589866";
