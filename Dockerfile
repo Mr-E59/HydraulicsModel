@@ -7,9 +7,13 @@
 #
 # The default command runs tools/setup.sh (must print READY; exit 2 means the
 # image's toolchain no longer matches the reference) and then tools/check.sh.
-# On Apple Silicon or other non-x86 hosts --platform linux/amd64 runs under
-# emulation: slow, but results are still x86-64 glibc results.
-FROM --platform=linux/amd64 ubuntu:24.04
+# The digest is the amd64 image, so on Apple Silicon or other non-x86 hosts it
+# runs under emulation: slow, but results are still x86-64 glibc results.
+# Pinned by digest (the linux/amd64 image of ubuntu:24.04 on 2026-12-05) so a
+# later 24.04 point release cannot change gcc or glibc under the reference.
+# To move it: docker buildx imagetools inspect ubuntu:24.04, take the
+# linux/amd64 digest, then check that tools/setup.sh still prints READY.
+FROM ubuntu:24.04@sha256:b7521181b30c566b297c6b60a0a59124213353c05552c67c76285ffef2866486
 
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
