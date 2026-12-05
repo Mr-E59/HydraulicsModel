@@ -152,6 +152,14 @@ fn cmd_check(args: &[String]) -> Result<(), Fail> {
     for name in &r.regressions {
         println!("REGRESSION: {name} is in the D0 baseline ({}) and no longer matches", o.baseline.display());
     }
+    if !r.unlisted_matches.is_empty() {
+        println!(
+            "UNLISTED: {} case(s) now match but are not in the D0 baseline ({}): {}. Run `hm check --update-baseline` and commit the baseline file.",
+            r.unlisted_matches.len(),
+            o.baseline.display(),
+            r.unlisted_matches.join(", ")
+        );
+    }
     if !r.baseline_not_run.is_empty() {
         println!("note: baseline cases not in this run: {}", r.baseline_not_run.join(", "));
     }
@@ -160,7 +168,7 @@ fn cmd_check(args: &[String]) -> Result<(), Fail> {
     s.push('\n');
     fs::write(&report, s).map_err(|e| Fail::Runtime(format!("{}: {e}", report.display())))?;
     if r.passed() {
-        println!("PASS (no regressions)");
+        println!("PASS (no regressions, baseline up to date)");
         Ok(())
     } else {
         println!("FAIL");

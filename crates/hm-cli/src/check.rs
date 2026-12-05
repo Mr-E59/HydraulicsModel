@@ -5,10 +5,15 @@
 //! and last code are compared with `results/manifest.json`. Expected-error
 //! cases must fail with the manifest's code.
 //!
-//! The gate for merging into `dev` is **no regressions**: every case listed
-//! in `results/d0-baseline.json` must still match. Cases that do not match
-//! yet are reported, not failed; until the engine runs (M4) every case is
-//! "not run".
+//! The baseline `results/d0-baseline.json` is a ratchet, and the check fails
+//! in both directions:
+//! - a **regression**: a listed case no longer matches;
+//! - an **unlisted match**: a case matches but is not listed. Run
+//!   `hm check --update-baseline` and commit the file, so the case is
+//!   protected from then on.
+//!
+//! Cases that do not match yet (and are not listed) are reported, not failed;
+//! until the engine runs (M4) every case is "not run".
 
 use crate::dump::{DumpOptions, write_dump};
 use crate::engine;
@@ -126,6 +131,9 @@ pub struct Report {
     pub results: Vec<CaseResult>,
     /// Baseline cases (run in this check) that no longer match.
     pub regressions: Vec<String>,
+    /// Cases that match but are not in the baseline (empty after
+    /// `--update-baseline`, which adds them).
+    pub unlisted_matches: Vec<String>,
     /// Baseline cases that were not part of this run (other tier or `--only`).
     pub baseline_not_run: Vec<String>,
 }
@@ -136,9 +144,11 @@ impl Report {
         self.results.iter().filter(|r| r.status == Status::Match).count()
     }
 
-    /// True when nothing regressed and nothing failed unexpectedly.
+    /// True when nothing regressed, every match is in the baseline, and
+    /// nothing failed unexpectedly.
     pub fn passed(&self) -> bool {
         self.regressions.is_empty()
+            && self.unlisted_matches.is_empty()
             && !self.results.iter().any(|r| matches!(r.status, Status::Failed(_) | Status::MissingInput(_)))
     }
 }
@@ -283,21 +293,34 @@ pub fn run(o: &CheckOptions) -> Result<Report, String> {
         results.push(CaseResult { case: name, status, seconds: t0.elapsed().as_secs_f64() });
     }
 
+    let (report, new_baseline) = judge(results, &baseline, o.update_baseline);
+    if new_baseline != baseline {
+        write_baseline(&baseline_path, &new_baseline)?;
+    }
+    Ok(report)
+}
+
+/// Compare results with the baseline. With `update`, matching cases are
+/// added to the baseline (never removed) and so are not reported as
+/// unlisted. Returns the report and the baseline to keep.
+pub fn judge(results: Vec<CaseResult>, baseline: &BTreeSet<String>, update: bool) -> (Report, BTreeSet<String>) {
+    let mut new_baseline = baseline.clone();
+    if update {
+        new_baseline.extend(results.iter().filter(|r| r.status == Status::Match).map(|r| r.case.clone()));
+    }
     let ran: BTreeSet<&str> = results.iter().map(|r| r.case.as_str()).collect();
     let regressions = results
         .iter()
-        .filter(|r| baseline.contains(&r.case) && r.status != Status::Match)
+        .filter(|r| new_baseline.contains(&r.case) && r.status != Status::Match)
         .map(|r| r.case.clone())
         .collect();
-    let baseline_not_run = baseline.iter().filter(|b| !ran.contains(b.as_str())).cloned().collect();
-    let report = Report { results, regressions, baseline_not_run };
-
-    if o.update_baseline {
-        let mut b = baseline;
-        b.extend(report.results.iter().filter(|r| r.status == Status::Match).map(|r| r.case.clone()));
-        write_baseline(&baseline_path, &b)?;
-    }
-    Ok(report)
+    let unlisted_matches = results
+        .iter()
+        .filter(|r| r.status == Status::Match && !new_baseline.contains(&r.case))
+        .map(|r| r.case.clone())
+        .collect();
+    let baseline_not_run = new_baseline.iter().filter(|b| !ran.contains(b.as_str())).cloned().collect();
+    (Report { results, regressions, unlisted_matches, baseline_not_run }, new_baseline)
 }
 
 /// The report as JSON (written to `results/check-hm.json` by the CLI).
@@ -313,7 +336,60 @@ pub fn report_json(r: &Report, full_tier: bool) -> Value {
             "seconds": (c.seconds * 1000.0).round() / 1000.0,
         })).collect::<Vec<_>>(),
         "regressions": r.regressions,
+        "unlisted_matches": r.unlisted_matches,
         "baseline_not_run": r.baseline_not_run,
         "passed": r.passed(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn res(cases: &[(&str, Status)]) -> Vec<CaseResult> {
+        cases.iter().map(|(c, s)| CaseResult { case: c.to_string(), status: s.clone(), seconds: 0.0 }).collect()
+    }
+
+    fn set(names: &[&str]) -> BTreeSet<String> {
+        names.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn nothing_runs_yet_passes() {
+        let (r, b) = judge(res(&[("net1", Status::NotRun("M2".into()))]), &set(&[]), false);
+        assert!(r.passed());
+        assert!(b.is_empty());
+    }
+
+    #[test]
+    fn regression_fails() {
+        let (r, _) = judge(res(&[("net1", Status::Differs("x".into()))]), &set(&["net1"]), false);
+        assert_eq!(r.regressions, ["net1"]);
+        assert!(!r.passed());
+        // --update-baseline never removes a name, so it cannot hide a regression.
+        let (r, b) = judge(res(&[("net1", Status::Differs("x".into()))]), &set(&["net1"]), true);
+        assert!(!r.passed());
+        assert!(b.contains("net1"));
+    }
+
+    #[test]
+    fn unlisted_match_fails_until_baseline_updated() {
+        let results = res(&[("net1", Status::Match), ("net2", Status::Match), ("net3", Status::NotRun("".into()))]);
+        let (r, b) = judge(results.clone(), &set(&["net1"]), false);
+        assert_eq!(r.unlisted_matches, ["net2"]);
+        assert!(!r.passed());
+        assert_eq!(b, set(&["net1"]));
+
+        let (r, b) = judge(results, &set(&["net1"]), true);
+        assert!(r.unlisted_matches.is_empty());
+        assert!(r.passed());
+        assert_eq!(b, set(&["net1", "net2"]));
+    }
+
+    #[test]
+    fn baseline_cases_outside_the_run_are_noted() {
+        let (r, _) = judge(res(&[("net1", Status::Match)]), &set(&["net1", "ky12_24h"]), false);
+        assert_eq!(r.baseline_not_run, ["ky12_24h"]);
+        assert!(r.passed());
+    }
 }
