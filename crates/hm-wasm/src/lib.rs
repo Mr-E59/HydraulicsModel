@@ -16,9 +16,15 @@ pub fn determinism_mode() -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    use hm_core::ModelSource;
+
     #[test]
-    fn portable() {
+    fn portable_import() {
         assert_eq!(super::determinism_mode(), "portable");
-        let _ = hm_inp::InpSource;
+        let inp =
+            b"[JUNCTIONS]\nJ1 10 1\n[RESERVOIRS]\nR1 100\n[PIPES]\nP1 R1 J1 100 12 100\n[EMITTERS]\nJ1 0.5\n[END]\n";
+        let m = hm_inp::InpSource::new(hm_core::Mode::Portable).load(inp).unwrap();
+        assert_eq!(m.nodes.len(), 2);
+        assert!(m.nodes.ke[0] > 0.0); // emitter conversion goes through the soft libm's pow
     }
 }
