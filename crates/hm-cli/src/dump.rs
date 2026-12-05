@@ -1,0 +1,143 @@
+//! Writing `.eor` dumps from a running simulation.
+//!
+//! [`write_dump`] is the Rust twin of the main loop in `oracle/src/oracle.c`:
+//!
+//! ```text
+//! do {
+//!     runH            -> t, code        (Newton solve at time t)
+//!     capture arrays  (solved state at t, before nextH moves tanks)
+//!     nextH           -> tstep, code
+//!     write S/F record
+//!     stop on a code > 100
+//! } while tstep > 0
+//! ```
+//!
+//! A run that fails at input or set-up writes an `X` record instead.
+
+use hm_oracle_format::{ArrayData, Build, Counts, EndRecord, Error, Header, Level, StepArray, StepInfo, Writer};
+use std::io::Write;
+
+/// EPANET codes from opening the model and hydraulics.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct OpenCodes {
+    /// `EN_open` (input) code; above 100 is an error.
+    pub open_error: i32,
+    /// First error from applying the `--set` overrides.
+    pub setting_error: i32,
+    /// `EN_openH`/`EN_initH` code; nonzero is an error.
+    pub openh_error: i32,
+}
+
+impl OpenCodes {
+    /// The code of the `X` record, if the run cannot start.
+    pub fn fatal(&self) -> Option<i32> {
+        if self.open_error > 100 {
+            Some(self.open_error)
+        } else if self.openh_error != 0 {
+            Some(self.openh_error)
+        } else {
+            None
+        }
+    }
+}
+
+/// A simulation that can be dumped: the engine (from M4), or a replay of an
+/// existing dump (tests).
+pub trait DumpSource {
+    /// Network sizes; `coeffs` is 0 if hydraulics did not open.
+    fn counts(&self) -> Counts;
+    /// Node IDs in index order (empty if the input did not open).
+    fn node_ids(&self) -> &[String];
+    /// Link IDs in index order.
+    fn link_ids(&self) -> &[String];
+    /// Codes from opening.
+    fn codes(&self) -> OpenCodes;
+    /// `EN_runH`: solve at the current time. Returns the time and the code.
+    fn run_h(&mut self) -> (i64, i32);
+    /// One array of the solved state, exactly as the registry describes it.
+    fn step_array(&self, a: StepArray) -> ArrayData<'_>;
+    /// `EN_nextH`: advance. Returns the time step (0 at the end) and the code.
+    fn next_h(&mut self) -> (i64, i32);
+}
+
+/// What to put into the dump besides the simulation.
+#[derive(Clone, Debug, Default)]
+pub struct DumpOptions {
+    /// Case name.
+    pub case: String,
+    /// Input path as given on the command line.
+    pub input: String,
+    /// SHA-256 of the input, hex.
+    pub input_sha256: String,
+    /// `--set` overrides: key and raw value text, in order.
+    pub settings: Vec<(String, String)>,
+    /// Determinism mode name (`D0` or `portable`).
+    pub mode: String,
+    /// `hashes` or `full`.
+    pub level: Level,
+    /// First step with full arrays.
+    pub from_step: i32,
+    /// Last step with full arrays; -1 = to the end.
+    pub to_step: i32,
+}
+
+/// The header `hm` writes for `src`.
+pub fn header_for(src: &dyn DumpSource, o: &DumpOptions) -> Header {
+    let codes = src.codes();
+    let counts = src.counts();
+    let mut h = Header::new();
+    h.case = o.case.clone();
+    h.input = o.input.clone();
+    h.input_sha256 = o.input_sha256.clone();
+    h.settings = o.settings.clone();
+    h.epanet_commit = hm_core::EPANET_COMMIT.to_string();
+    h.variant = "hm".into();
+    h.mode = Some(o.mode.clone());
+    h.build = Build {
+        cc: env!("HM_RUSTC_VERSION").to_string(),
+        cflags: format!(
+            "hm {} {}",
+            env!("CARGO_PKG_VERSION"),
+            if cfg!(debug_assertions) { "debug" } else { "release" }
+        ),
+        glibc: crate::platform::glibc_version(),
+    };
+    h.open_error = codes.open_error;
+    h.setting_error = codes.setting_error;
+    h.openh_error = codes.openh_error;
+    h.level = o.level;
+    h.from_step = o.from_step;
+    h.to_step = o.to_step;
+    h.counts = counts;
+    h.step_arrays = hm_oracle_format::step_registry(&counts);
+    h.node_ids = src.node_ids().to_vec();
+    h.link_ids = src.link_ids().to_vec();
+    h
+}
+
+/// Run `src` to the end and write the dump to `out`.
+pub fn write_dump<W: Write>(src: &mut dyn DumpSource, o: &DumpOptions, out: W) -> Result<EndRecord, Error> {
+    if o.level == Level::Iter {
+        return Err(Error::Format("hm dump: --level iter needs the solver's iteration hook (milestone M4)".into()));
+    }
+    let header = header_for(src, o);
+    let mut w = Writer::new(out, &header)?;
+    if let Some(code) = src.codes().fatal() {
+        w.write_error(code)?;
+        return Ok(w.finish()?.0);
+    }
+    let mut step: u32 = 0;
+    loop {
+        let (t, run_code) = src.run_h();
+        let full = o.level == Level::Full && header.in_range(step);
+        // Capture the solved state now: nextH moves tank volumes and energy.
+        w.stage_step(&StepArray::ALL.map(|a| src.step_array(a)), full)?;
+        let (tstep, next_code) = src.next_h();
+        w.write_staged_step(&StepInfo { step, t, tstep, run_code, next_code })?;
+        step += 1;
+        if run_code > 100 || next_code > 100 || tstep <= 0 {
+            break;
+        }
+    }
+    Ok(w.finish()?.0)
+}

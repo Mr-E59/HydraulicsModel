@@ -1,0 +1,49 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/hm-core",
+    "crates/hm-math",
+    "crates/hm-inp",
+    "crates/hm-oracle-format",
+    "crates/hm-cli",
+    "crates/hm-wasm",
+    "tools/oracle-diff",
+]
+default-members = [
+    "crates/hm-core",
+    "crates/hm-math",
+    "crates/hm-inp",
+    "crates/hm-oracle-format",
+    "crates/hm-cli",
+    "tools/oracle-diff",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97"
+license = "MIT"
+repository = "https://github.com/Mr-E59/HydraulicsModel"
+
+[workspace.dependencies]
+hm-core = { path = "crates/hm-core" }
+hm-math = { path = "crates/hm-math" }
+hm-inp = { path = "crates/hm-inp" }
+hm-oracle-format = { path = "crates/hm-oracle-format" }
+libm = "0.2"
+serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision"] }
+sha2 = "0.10"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+# clippy.toml lists the banned methods (mul_add, direct transcendentals);
+# make any use an error, not a warning.
+disallowed_methods = "deny"
+
+# Rust never contracts a*b+c into FMA and has no fast-math flags; keep the
+# release profile plain so float semantics stay IEEE (no target-cpu here: set
+# per machine only through RUSTFLAGS, and never with relaxed-simd for WASM).
+[profile.release]
+debug = 1

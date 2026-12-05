@@ -9,7 +9,7 @@ A Rust rewrite of EPANET hydraulics for year-long, 1-second-step runs on 10k+ no
 0. `git switch dev && git pull`, then create a work branch named per `docs/BRANCHING.md` (e.g. `feature/m1-workspace-scaffold`). **Never commit to `main` or `test`.**
 1. `tools/setup.sh`: fetches the pinned EPANET source and the networks, builds the oracle and `oracle-diff`, checks the toolchain, and confirms the reference reproduces. A fresh clone lacks all of these (they are gitignored). Exit 2 means this machine is not the reference platform, so D0 results from it don't count.
 2. Read `docs/STATUS.md` to see where work stands, then continue the next milestone in `docs/PHASE1_PLAN.md`.
-3. Before the session ends: update `docs/STATUS.md`, commit, **push the work branch**, and open a pull request into `dev` (or report the branch name). Cloud sessions don't keep unpushed work.
+3. Before the session ends: run `tools/check.sh` (all merge gates), update `docs/STATUS.md`, commit, **push the work branch**, and open a pull request into `dev` (or report the branch name). Cloud sessions don't keep unpushed work.
 
 ## Branches (full rules: `docs/BRANCHING.md`)
 - `main` = releases only (owner merges from `test`, tag `v0.<milestone>.<patch>`). `test` = full verification of a finished milestone (owner promotes from `dev`). `dev` = integration of all development; default branch.

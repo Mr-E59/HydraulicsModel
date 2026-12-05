@@ -213,12 +213,15 @@ static void json_str(char *dst, size_t cap, const char *s)
     dst[o++] = '"'; dst[o] = 0;
 }
 
+#include "model_dump.c"
+
 static void usage(void)
 {
     fprintf(stderr,
       "usage: epanet-oracle --inp FILE --out FILE [--case NAME] [--input-sha256 HEX]\n"
       "                     [--set KEY=VALUE]... [--keep-quality]\n"
-      "                     [--level hashes|full|iter] [--from-step N] [--to-step N]\n");
+      "                     [--level hashes|full|iter|model] [--from-step N] [--to-step N]\n"
+      "  --level model writes JSON (docs/MODEL_DUMP.md) instead of a .eor dump\n");
     exit(1);
 }
 
@@ -234,7 +237,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[a], "--set") && a + 1 < argc && nsets < 64) sets[nsets++] = argv[++a];
         else if (!strcmp(argv[a], "--keep-quality")) keepq = 1;
         else if (!strcmp(argv[a], "--level") && a + 1 < argc) {
-            a++; level = !strcmp(argv[a], "hashes") ? 0 : !strcmp(argv[a], "full") ? 1 : !strcmp(argv[a], "iter") ? 2 : -1;
+            a++; level = !strcmp(argv[a], "hashes") ? 0 : !strcmp(argv[a], "full") ? 1 : !strcmp(argv[a], "iter") ? 2 : !strcmp(argv[a], "model") ? 3 : -1;
             if (level < 0) usage();
         }
         else if (!strcmp(argv[a], "--from-step") && a + 1 < argc) FROM_STEP = atoi(argv[++a]);
@@ -245,7 +248,7 @@ int main(int argc, char **argv)
     if (level == 2 && strcmp(ORACLE_VARIANT, "instrumented")) {
         fprintf(stderr, "--level iter needs the instrumented build (epanet-oracle-iter)\n"); return 1;
     }
-    OUT = fopen(out, "wb"); if (!OUT) { perror(out); return 2; }
+    if (level != 3) { OUT = fopen(out, "wb"); if (!OUT) { perror(out); return 2; } }
 
     EN_Project ph; EN_createproject(&ph);
     int openerr = EN_open(ph, inp, "/dev/null", "");
@@ -263,6 +266,12 @@ int main(int argc, char **argv)
         if (!keepq) EN_setqualtype(ph, EN_NONE, "", "", "");
     }
     strncat(setjson, "}", sizeof setjson - strlen(setjson) - 1);
+
+    if (level == 3) {
+        int r = model_dump(ph, out, casename, inp, sha, setjson, openerr, seterr);
+        EN_close(ph); EN_deleteproject(ph);
+        return r;
+    }
 
     /* Register arrays */
     int nn = net->Nnodes, nl = net->Nlinks, nt = net->Ntanks, np = net->Npumps, nj = net->Njuncs;
