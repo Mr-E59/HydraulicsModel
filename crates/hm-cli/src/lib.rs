@@ -11,4 +11,5 @@
 pub mod check;
 pub mod dump;
 pub mod engine;
+pub mod model_dump;
 pub mod platform;

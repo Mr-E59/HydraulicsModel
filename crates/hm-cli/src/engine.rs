@@ -5,7 +5,7 @@
 //! say "not run" instead of failing.
 
 use crate::dump::{DumpSource, OpenCodes};
-use hm_core::{Mode, ModelSource};
+use hm_core::{Mode, Model, ModelSource, TimeParam};
 use hm_oracle_format::{ArrayData, Counts, StepArray};
 use std::fmt;
 
@@ -64,16 +64,56 @@ impl fmt::Display for Unavailable {
     }
 }
 
-/// Open a case: import `input`, apply `settings`, prepare hydraulics.
-pub fn open(input: &[u8], settings: &[(String, String)], mode: Mode) -> Result<Box<dyn DumpSource>, Unavailable> {
-    let _ = (settings, mode);
-    match hm_inp::InpSource.load(input) {
-        Err(e) if e.is_not_implemented() => Err(Unavailable::NotImplemented(e.message)),
-        // An input error is a result, not a failure: the dump gets an X
-        // record with EPANET's code (the expected-error corpus cases).
-        Err(e) => Ok(Box::new(FailedOpen { codes: OpenCodes { open_error: e.code, ..Default::default() } })),
-        Ok(_model) => Err(Unavailable::NotImplemented("the hydraulic solver (milestone M4)".into())),
+/// A model after the same steps the oracle takes before running a case:
+/// `EN_open`, the `--set` overrides, `EN_setqualtype(NONE)`.
+pub struct Opened {
+    /// The model, if the input opened (`open_error` <= 100).
+    pub model: Option<Model>,
+    /// Codes so far. `openh_error` covers only the checks implemented yet
+    /// (unconnected junctions, error 233); the rest of `EN_openH`'s
+    /// validation arrives with the sparse set-up (M3).
+    pub codes: OpenCodes,
+}
+
+/// Import `input` and apply `settings` as the oracle does. Settings that are
+/// options (`EN_setoption`) are not implemented yet.
+pub fn import(input: &[u8], settings: &[(String, String)], mode: Mode) -> Result<Opened, Unavailable> {
+    let mut codes = OpenCodes::default();
+    let mut model = match hm_inp::InpSource::new(mode).load(input) {
+        Ok(m) => m,
+        Err(e) => {
+            codes.open_error = e.code;
+            return Ok(Opened { model: None, codes });
+        }
+    };
+    for (k, v) in settings {
+        let Some(p) = TimeParam::from_key(k) else {
+            return Err(Unavailable::NotImplemented(format!("setting {k} (EN_setoption) is not implemented yet")));
+        };
+        // oracle.c: atof(value), then (long) for time parameters
+        let x: f64 = v.trim().parse().unwrap_or(0.0);
+        if let Err(e) = model.set_time_param(p, x as i64)
+            && codes.setting_error == 0
+        {
+            codes.setting_error = e;
+        }
     }
+    model.set_quality_none();
+    if model.unlinked_junctions() > 0 {
+        codes.openh_error = 233;
+    }
+    Ok(Opened { model: Some(model), codes })
+}
+
+/// Open a case for a run: import, apply settings, prepare hydraulics.
+pub fn open(input: &[u8], settings: &[(String, String)], mode: Mode) -> Result<Box<dyn DumpSource>, Unavailable> {
+    let opened = import(input, settings, mode)?;
+    // An input or set-up error is a result, not a failure: the dump gets an
+    // X record with EPANET's code (the expected-error corpus cases).
+    if opened.codes.fatal().is_some() {
+        return Ok(Box::new(FailedOpen { codes: opened.codes }));
+    }
+    Err(Unavailable::NotImplemented("the hydraulic solver (milestone M4) is not implemented yet".into()))
 }
 
 /// A case that failed at input or set-up: its dump has only an `X` record.
@@ -119,8 +159,18 @@ mod tests {
     }
 
     #[test]
-    fn m1_engine_reports_missing_importer() {
-        let e = open(b"[END]\n", &[], Mode::D0).err().unwrap();
-        assert!(matches!(e, Unavailable::NotImplemented(m) if m.contains("M2")));
+    fn engine_reports_missing_solver() {
+        let inp = b"[JUNCTIONS]\nJ1 10\n[RESERVOIRS]\nR1 100\n[PIPES]\nP1 R1 J1 100 12 100\n[END]\n";
+        let e = open(inp, &[], Mode::D0).err().unwrap();
+        assert!(matches!(e, Unavailable::NotImplemented(m) if m.contains("M4")));
+    }
+
+    #[test]
+    fn input_and_setup_errors_become_results() {
+        let bad = open(b"[JUNCTIONS]\nJ1 x\n", &[], Mode::D0).ok().unwrap();
+        assert_eq!(bad.codes().fatal(), Some(200));
+        let unlinked = b"[JUNCTIONS]\nJ1 10\nJ2 10\n[RESERVOIRS]\nR1 100\n[PIPES]\nP1 R1 J1 100 12 100\n[END]\n";
+        let src = open(unlinked, &[], Mode::D0).ok().unwrap();
+        assert_eq!(src.codes(), OpenCodes { open_error: 0, setting_error: 0, openh_error: 233 });
     }
 }
