@@ -1,0 +1,4 @@
+{
+  "comment": "Corpus cases on which the engine is bit-identical to the reference (D0). hm check fails if any of them stops matching. Updated with hm check --update-baseline; never remove a name to make a check pass.",
+  "matching": []
+}

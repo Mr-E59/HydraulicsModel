@@ -11,264 +11,25 @@
 //! fails only when an element exceeds them; step timing and integer/status
 //! arrays must still match exactly.
 //!
-//! The hash is FNV-1a over little-endian 64-bit words with a zero-padded
-//! trailing word; it must stay identical to oracle/src/oracle.c.
+//! Reading, hashing and verifying come from `hm-oracle-format`, the same
+//! implementation `hm dump` writes with.
 
-use serde_json::Value;
-use std::fs;
+use hm_oracle_format::registry::{PUMP_ENERGY_FIELDS, scalar_names};
+use hm_oracle_format::{ArrSpec, DType, Dump};
 use std::process::ExitCode;
 
-const FNV_INIT: u64 = 0xcbf29ce484222325;
-const FNV_PRIME: u64 = 0x100000001b3;
-
-fn hash_bytes(mut h: u64, data: &[u8]) -> u64 {
-    let mut chunks = data.chunks_exact(8);
-    for c in &mut chunks {
-        h ^= u64::from_le_bytes(c.try_into().unwrap());
-        h = h.wrapping_mul(FNV_PRIME);
-    }
-    let rem = chunks.remainder();
-    if !rem.is_empty() {
-        let mut w = [0u8; 8];
-        w[..rem.len()].copy_from_slice(rem);
-        h ^= u64::from_le_bytes(w);
-        h = h.wrapping_mul(FNV_PRIME);
-    }
-    h
-}
-
-#[derive(Clone, Copy, PartialEq, Debug)]
-enum DType {
-    F64,
-    U8,
-    I64,
-}
-impl DType {
-    fn size(self) -> usize {
-        match self {
-            DType::F64 | DType::I64 => 8,
-            DType::U8 => 1,
-        }
-    }
-}
-
-#[derive(Clone, Debug)]
-struct ArrSpec {
-    name: String,
-    kind: String,
-    dtype: DType,
-    len: usize,
-}
-impl ArrSpec {
-    fn bytes(&self) -> usize {
-        self.len * self.dtype.size()
-    }
-}
-
-#[derive(Debug)]
-struct Step {
-    step: u32,
-    t: i64,
-    tstep: i64,
-    run_err: i32,
-    next_err: i32,
-    hashes: Vec<u64>,
-    step_hash: u64,
-    full: Option<Vec<Vec<u8>>>,
-}
-
-#[derive(Debug)]
-struct Iter {
-    step: u32,
-    iter: i32,
-    stage: u8,
-    err: i32,
-    arrays: Vec<(u64, Vec<u8>)>,
-}
-
-struct Dump {
+/// A parsed dump and the path it came from.
+struct Loaded {
     path: String,
-    header: Value,
-    step_arrays: Vec<ArrSpec>,
-    iter_arrays: Vec<ArrSpec>,
-    node_ids: Vec<String>,
-    link_ids: Vec<String>,
-    steps: Vec<Step>,
-    iters: Vec<Iter>,
-    error_record: Option<i32>,
-    end: Option<(u32, u64, i32)>,
+    d: Dump,
 }
 
-struct Reader<'a> {
-    b: &'a [u8],
-    p: usize,
-}
-impl<'a> Reader<'a> {
-    fn take(&mut self, n: usize) -> Result<&'a [u8], String> {
-        if self.p + n > self.b.len() {
-            return Err(format!("truncated at byte {}", self.p));
-        }
-        let s = &self.b[self.p..self.p + n];
-        self.p += n;
-        Ok(s)
-    }
-    fn u8(&mut self) -> Result<u8, String> {
-        Ok(self.take(1)?[0])
-    }
-    fn u32(&mut self) -> Result<u32, String> {
-        Ok(u32::from_le_bytes(self.take(4)?.try_into().unwrap()))
-    }
-    fn i32(&mut self) -> Result<i32, String> {
-        Ok(i32::from_le_bytes(self.take(4)?.try_into().unwrap()))
-    }
-    fn i64(&mut self) -> Result<i64, String> {
-        Ok(i64::from_le_bytes(self.take(8)?.try_into().unwrap()))
-    }
-    fn u64(&mut self) -> Result<u64, String> {
-        Ok(u64::from_le_bytes(self.take(8)?.try_into().unwrap()))
-    }
-}
-
-fn specs(v: &Value) -> Result<Vec<ArrSpec>, String> {
-    let arr = v.as_array().ok_or("array registry missing")?;
-    arr.iter()
-        .map(|a| {
-            Ok(ArrSpec {
-                name: a["name"].as_str().ok_or("name")?.to_string(),
-                kind: a["kind"].as_str().ok_or("kind")?.to_string(),
-                dtype: match a["dtype"].as_str() {
-                    Some("f64") => DType::F64,
-                    Some("u8") => DType::U8,
-                    Some("i64") => DType::I64,
-                    other => return Err(format!("unknown dtype {other:?}")),
-                },
-                len: a["len"].as_u64().ok_or("len")? as usize,
-            })
-        })
-        .collect()
-}
-
-fn ids(v: &Value) -> Vec<String> {
-    v.as_array()
-        .map(|a| a.iter().map(|x| x.as_str().unwrap_or("").to_string()).collect())
-        .unwrap_or_default()
-}
-
-fn load(path: &str) -> Result<Dump, String> {
-    let b = fs::read(path).map_err(|e| format!("{path}: {e}"))?;
-    let mut r = Reader { b: &b, p: 0 };
-    if r.take(8)? != b"EPORACL1" {
-        return Err(format!("{path}: not an epanet-oracle file"));
-    }
-    let hl = r.u32()? as usize;
-    let header: Value =
-        serde_json::from_slice(r.take(hl)?).map_err(|e| format!("{path}: header: {e}"))?;
-    if header["format_version"].as_u64() != Some(1) {
-        return Err(format!("{path}: unsupported format_version {}", header["format_version"]));
-    }
-    let step_arrays = specs(&header["step_arrays"])?;
-    let iter_arrays = specs(&header["iter_arrays"])?;
-    let mut d = Dump {
-        path: path.to_string(),
-        node_ids: ids(&header["node_ids"]),
-        link_ids: ids(&header["link_ids"]),
-        header,
-        step_arrays,
-        iter_arrays,
-        steps: vec![],
-        iters: vec![],
-        error_record: None,
-        end: None,
-    };
-    while r.p < b.len() {
-        let tag = r.u8()?;
-        match tag {
-            b'S' | b'F' => {
-                let step = r.u32()?;
-                let t = r.i64()?;
-                let tstep = r.i64()?;
-                let run_err = r.i32()?;
-                let next_err = r.i32()?;
-                let hashes = (0..d.step_arrays.len()).map(|_| r.u64()).collect::<Result<Vec<_>, _>>()?;
-                let step_hash = r.u64()?;
-                let full = if tag == b'F' {
-                    let mut v = vec![];
-                    for a in &d.step_arrays {
-                        v.push(r.take(a.bytes())?.to_vec());
-                    }
-                    Some(v)
-                } else {
-                    None
-                };
-                d.steps.push(Step { step, t, tstep, run_err, next_err, hashes, step_hash, full });
-            }
-            b'I' => {
-                let step = r.u32()?;
-                let iter = r.i32()?;
-                let stage = r.u8()?;
-                let err = r.i32()?;
-                let mut arrays = vec![];
-                for a in &d.iter_arrays {
-                    let h = r.u64()?;
-                    arrays.push((h, r.take(a.bytes())?.to_vec()));
-                }
-                d.iters.push(Iter { step, iter, stage, err, arrays });
-            }
-            b'X' => d.error_record = Some(r.i32()?),
-            b'E' => {
-                d.end = Some((r.u32()?, r.u64()?, r.i32()?));
-                if r.p != b.len() {
-                    return Err(format!("{path}: {} trailing bytes after end record", b.len() - r.p));
-                }
-            }
-            other => return Err(format!("{path}: unknown record tag 0x{other:02x} at byte {}", r.p - 1)),
-        }
-    }
-    if d.end.is_none() {
-        return Err(format!("{path}: no end record (run interrupted?)"));
-    }
-    Ok(d)
-}
-
-/// Check the hash chain; returns a list of problems.
-fn verify(d: &Dump) -> Vec<String> {
-    let mut bad = vec![];
-    let mut run = FNV_INIT;
-    for s in &d.steps {
-        let mut sh = FNV_INIT;
-        for h in &s.hashes {
-            sh = hash_bytes(sh, &h.to_le_bytes());
-        }
-        if sh != s.step_hash {
-            bad.push(format!("step {}: step hash does not match array hashes", s.step));
-        }
-        if let Some(full) = &s.full {
-            for (k, data) in full.iter().enumerate() {
-                if hash_bytes(FNV_INIT, data) != s.hashes[k] {
-                    bad.push(format!("step {}: {} data does not match its hash", s.step, d.step_arrays[k].name));
-                }
-            }
-        }
-        run = hash_bytes(run, &s.step_hash.to_le_bytes());
-    }
-    for it in &d.iters {
-        for (k, (h, data)) in it.arrays.iter().enumerate() {
-            if hash_bytes(FNV_INIT, data) != *h {
-                bad.push(format!(
-                    "step {} iter {} stage {}: {} data does not match its hash",
-                    it.step, it.iter, it.stage, d.iter_arrays[k].name
-                ));
-            }
-        }
-    }
-    let (n, rh, _) = d.end.unwrap();
-    if n as usize != d.steps.len() {
-        bad.push(format!("end record says {n} steps, file has {}", d.steps.len()));
-    }
-    if rh != run {
-        bad.push(format!("run hash {rh:016x} != recomputed {run:016x}"));
-    }
-    bad
+fn load(path: &str) -> Result<Loaded, String> {
+    let d = Dump::read(path).map_err(|e| match e {
+        hm_oracle_format::Error::Io(m) => m,
+        e => format!("{path}: {e}"),
+    })?;
+    Ok(Loaded { path: path.to_string(), d })
 }
 
 fn ulps(a: f64, b: f64) -> u64 {
@@ -284,38 +45,21 @@ fn ulps(a: f64, b: f64) -> u64 {
 }
 
 fn label(d: &Dump, a: &ArrSpec, i: usize) -> String {
+    let h = &d.header;
     let id = |v: &Vec<String>, j: usize| v.get(j).cloned().unwrap_or_default();
-    let scalar_names: &[&str] = match a.name.as_str() {
-        "IntScalars" => &["Htime", "Iterations", "DeficientNodes"],
-        "SolverScalars" => &[
-            "RelativeError", "MaxHeadError", "MaxFlowChange", "DemandReduction",
-            "LeakageLoss", "RelaxFactor", "Dsystem", "Emax",
-        ],
-        "FlowBalance" => &[
-            "totalInflow", "totalOutflow", "consumerDemand", "emitterDemand",
-            "leakageDemand", "deficitDemand", "storageDemand", "ratio",
-        ],
-        _ => &[],
-    };
     match a.kind.as_str() {
-        "node" => format!("node {}", id(&d.node_ids, i)),
-        "link" => format!("link {}", id(&d.link_ids, i)),
+        "node" => format!("node {}", id(&h.node_ids, i)),
+        "link" => format!("link {}", id(&h.link_ids, i)),
         "link+tank" => {
-            if i < d.link_ids.len() {
-                format!("link {}", id(&d.link_ids, i))
+            if i < h.link_ids.len() {
+                format!("link {}", id(&h.link_ids, i))
             } else {
-                format!("tank #{}", i - d.link_ids.len() + 1)
+                format!("tank #{}", i - h.link_ids.len() + 1)
             }
         }
         "tank" => format!("tank #{}", i + 1),
-        "pump*8" => {
-            const F: [&str; 8] = [
-                "TimeOnLine", "Efficiency", "KwHrsPerFlow", "KwHrs",
-                "MaxKwatts", "TotalCost", "CurrentPower", "CurrentEffic",
-            ];
-            format!("pump #{} {}", i / 8 + 1, F[i % 8])
-        }
-        "scalar" => scalar_names.get(i).map(|s| s.to_string()).unwrap_or(format!("[{i}]")),
+        "pump*8" => format!("pump #{} {}", i / 8 + 1, PUMP_ENERGY_FIELDS[i % 8]),
+        "scalar" => scalar_names(&a.name).get(i).map(|s| s.to_string()).unwrap_or(format!("[{i}]")),
         _ => format!("[{}]", i + 1),
     }
 }
@@ -357,7 +101,15 @@ fn compare_array(a: &ArrSpec, x: &[u8], y: &[u8], tol: Tol) -> Vec<ElemDiff> {
         DType::U8 => {
             for (i, (u, v)) in x.iter().zip(y).enumerate() {
                 if u != v {
-                    out.push(ElemDiff { idx: i, a: u.to_string(), b: v.to_string(), abs: f64::NAN, rel: f64::NAN, ulps: 0, over: true });
+                    out.push(ElemDiff {
+                        idx: i,
+                        a: u.to_string(),
+                        b: v.to_string(),
+                        abs: f64::NAN,
+                        rel: f64::NAN,
+                        ulps: 0,
+                        over: true,
+                    });
                 }
             }
         }
@@ -365,7 +117,15 @@ fn compare_array(a: &ArrSpec, x: &[u8], y: &[u8], tol: Tol) -> Vec<ElemDiff> {
             for (i, (cx, cy)) in x.chunks_exact(8).zip(y.chunks_exact(8)).enumerate() {
                 let (u, v) = (i64::from_le_bytes(cx.try_into().unwrap()), i64::from_le_bytes(cy.try_into().unwrap()));
                 if u != v {
-                    out.push(ElemDiff { idx: i, a: u.to_string(), b: v.to_string(), abs: (u - v).abs() as f64, rel: f64::NAN, ulps: 0, over: true });
+                    out.push(ElemDiff {
+                        idx: i,
+                        a: u.to_string(),
+                        b: v.to_string(),
+                        abs: (u as f64 - v as f64).abs(),
+                        rel: f64::NAN,
+                        ulps: 0,
+                        over: true,
+                    });
                 }
             }
         }
@@ -381,7 +141,13 @@ fn print_elems(d: &Dump, a: &ArrSpec, diffs: &[ElemDiff], limit: usize) {
         if a.dtype == DType::F64 {
             println!(
                 "        {:<28} A={:<24} B={:<24} abs={:.3e} rel={:.3e} ulps={}{}",
-                label(d, a, e.idx), e.a, e.b, e.abs, e.rel, e.ulps, if e.over { "" } else { " (within tol)" }
+                label(d, a, e.idx),
+                e.a,
+                e.b,
+                e.abs,
+                e.rel,
+                e.ulps,
+                if e.over { "" } else { " (within tol)" }
             );
         } else {
             println!("        {:<28} A={} B={}", label(d, a, e.idx), e.a, e.b);
@@ -389,32 +155,59 @@ fn print_elems(d: &Dump, a: &ArrSpec, diffs: &[ElemDiff], limit: usize) {
     }
 }
 
-fn header_line(d: &Dump) -> String {
-    let h = &d.header;
+fn settings_text(d: &Dump) -> String {
+    let kv: Vec<String> = d.header.settings.iter().map(|(k, v)| format!("\"{k}\":{v}")).collect();
+    format!("{{{}}}", kv.join(","))
+}
+
+fn header_line(l: &Loaded) -> String {
+    let h = &l.d.header;
+    let mode = h.mode.as_ref().map(|m| format!(" | mode {m}")).unwrap_or_default();
     format!(
-        "{} | case {} | variant {} | build {} {} | settings {}",
-        d.path, h["case"], h["variant"], h["build"]["cc"], h["build"]["cflags"], h["settings"]
+        "{} | case {:?} | variant {:?}{mode} | build {:?} {:?} | settings {}",
+        l.path,
+        h.case,
+        h.variant,
+        h.build.cc,
+        h.build.cflags,
+        settings_text(&l.d)
     )
 }
 
 fn cmd_info(path: &str) -> Result<bool, String> {
-    let d = load(path)?;
-    let h = &d.header;
-    println!("{}", header_line(&d));
-    println!("epanet {} | glibc {} | input sha256 {}", h["epanet_commit"], h["build"]["glibc"], h["input_sha256"]);
-    println!("counts {}", h["counts"]);
-    println!("open_error {} openh_error {} setting_error {}", h["open_error"], h["openh_error"], h["setting_error"]);
+    let l = load(path)?;
+    let (d, h) = (&l.d, &l.d.header);
+    println!("{}", header_line(&l));
+    println!("epanet {:?} | glibc {:?} | input sha256 {:?}", h.epanet_commit, h.build.glibc, h.input_sha256);
+    let c = &h.counts;
+    println!(
+        "counts nodes {} links {} junctions {} tanks {} pumps {} coeffs {}",
+        c.nodes, c.links, c.junctions, c.tanks, c.pumps, c.coeffs
+    );
+    println!("open_error {} openh_error {} setting_error {}", h.open_error, h.openh_error, h.setting_error);
     let nfull = d.steps.iter().filter(|s| s.full.is_some()).count();
-    let (n, rh, code) = d.end.unwrap();
-    println!("steps {n} (full arrays for {nfull}), iteration records {}, run hash {rh:016x}, last warning/error {code}", d.iters.len());
+    let e = d.end;
+    println!(
+        "steps {} (full arrays for {nfull}), iteration records {}, run hash {:016x}, last warning/error {}",
+        e.n_steps,
+        d.iters.len(),
+        e.run_hash,
+        e.last_code
+    );
     if let (Some(f), Some(l)) = (d.steps.first(), d.steps.last()) {
-        println!("time {}..{} s", f.t, l.t);
+        println!("time {}..{} s", f.info.t, l.info.t);
     }
-    let warn: Vec<String> = d.steps.iter().filter(|s| s.run_err != 0).take(5).map(|s| format!("step {} t={} code {}", s.step, s.t, s.run_err)).collect();
+    let warn: Vec<String> = d
+        .steps
+        .iter()
+        .filter(|s| s.info.run_code != 0)
+        .take(5)
+        .map(|s| format!("step {} t={} code {}", s.info.step, s.info.t, s.info.run_code))
+        .collect();
     if !warn.is_empty() {
         println!("first warnings: {}", warn.join("; "));
     }
-    let bad = verify(&d);
+    let bad = d.verify();
     if bad.is_empty() {
         println!("hash chain OK");
     } else {
@@ -425,30 +218,40 @@ fn cmd_info(path: &str) -> Result<bool, String> {
     Ok(bad.is_empty())
 }
 
+fn stage_name(stage: u8) -> &'static str {
+    match stage {
+        1 => "after matrix assembly",
+        2 => "after linear solve",
+        _ => "after flow update",
+    }
+}
+
 fn cmd_diff(pa: &str, pb: &str, tol: Tol, all: bool) -> Result<bool, String> {
-    let a = load(pa)?;
-    let b = load(pb)?;
-    println!("A: {}", header_line(&a));
-    println!("B: {}", header_line(&b));
-    for d in [&a, &b] {
-        let v = verify(d);
+    let la = load(pa)?;
+    let lb = load(pb)?;
+    println!("A: {}", header_line(&la));
+    println!("B: {}", header_line(&lb));
+    for l in [&la, &lb] {
+        let v = l.d.verify();
         if !v.is_empty() {
-            return Err(format!("{}: corrupt dump: {}", d.path, v[0]));
+            return Err(format!("{}: corrupt dump: {}", l.path, v[0]));
         }
     }
-    if a.header["input_sha256"] != b.header["input_sha256"] {
-        println!("note: input sha256 differs ({} vs {})", a.header["input_sha256"], b.header["input_sha256"]);
+    let (a, b) = (&la.d, &lb.d);
+    let (ha, hb) = (&a.header, &b.header);
+    if ha.input_sha256 != hb.input_sha256 {
+        println!("note: input sha256 differs ({:?} vs {:?})", ha.input_sha256, hb.input_sha256);
     }
-    if a.header["counts"] != b.header["counts"] || a.node_ids != b.node_ids || a.link_ids != b.link_ids {
+    if ha.counts != hb.counts || ha.node_ids != hb.node_ids || ha.link_ids != hb.link_ids {
         println!("DIFFERENT NETWORKS: counts or IDs differ; nothing else to compare");
         return Ok(false);
     }
-    if a.error_record != b.error_record {
-        println!("error records differ: {:?} vs {:?}", a.error_record, b.error_record);
+    if a.error != b.error {
+        println!("error records differ: {:?} vs {:?}", a.error, b.error);
         return Ok(false);
     }
-    let names: Vec<&str> = a.step_arrays.iter().map(|s| s.name.as_str()).collect();
-    if names != b.step_arrays.iter().map(|s| s.name.as_str()).collect::<Vec<_>>() {
+    let names: Vec<&str> = ha.step_arrays.iter().map(|s| s.name.as_str()).collect();
+    if names != hb.step_arrays.iter().map(|s| s.name.as_str()).collect::<Vec<_>>() {
         return Err("array registries differ (different format revision?)".into());
     }
 
@@ -457,10 +260,11 @@ fn cmd_diff(pa: &str, pb: &str, tol: Tol, all: bool) -> Result<bool, String> {
     let n = a.steps.len().min(b.steps.len());
     for i in 0..n {
         let (sa, sb) = (&a.steps[i], &b.steps[i]);
-        if (sa.t, sa.tstep) != (sb.t, sb.tstep) || (sa.run_err, sa.next_err) != (sb.run_err, sb.next_err) {
+        let (ia, ib) = (&sa.info, &sb.info);
+        if (ia.t, ia.tstep) != (ib.t, ib.tstep) || (ia.run_code, ia.next_code) != (ib.run_code, ib.next_code) {
             println!(
                 "step {i}: TIMELINE DIFFERS  A t={} next={} codes={}/{}  B t={} next={} codes={}/{}",
-                sa.t, sa.tstep, sa.run_err, sa.next_err, sb.t, sb.tstep, sb.run_err, sb.next_err
+                ia.t, ia.tstep, ia.run_code, ia.next_code, ib.t, ib.tstep, ib.run_code, ib.next_code
             );
             ok = false;
             reported += 1;
@@ -477,7 +281,7 @@ fn cmd_diff(pa: &str, pb: &str, tol: Tol, all: bool) -> Result<bool, String> {
                 let mut step_over = false;
                 let mut lines = vec![];
                 for &k in &diff_arrays {
-                    let spec = &a.step_arrays[k];
+                    let spec = &ha.step_arrays[k];
                     let ds = compare_array(spec, &fa[k], &fb[k], tol);
                     let over = ds.iter().any(|e| e.over);
                     step_over |= over;
@@ -486,10 +290,14 @@ fn cmd_diff(pa: &str, pb: &str, tol: Tol, all: bool) -> Result<bool, String> {
                 if step_over || tol.exact {
                     ok = false;
                     reported += 1;
-                    println!("step {i} (t={} s): state differs in {}", sa.t, diff_arrays.iter().map(|&k| names[k]).collect::<Vec<_>>().join(", "));
+                    println!(
+                        "step {i} (t={} s): state differs in {}",
+                        ia.t,
+                        diff_arrays.iter().map(|&k| names[k]).collect::<Vec<_>>().join(", ")
+                    );
                     for (k, ds, over) in &lines {
                         println!("    {}{}", names[*k], if *over { "" } else { "  (all within tolerance)" });
-                        print_elems(&a, &a.step_arrays[*k], ds, 8);
+                        print_elems(a, &ha.step_arrays[*k], ds, 8);
                     }
                 }
             }
@@ -502,7 +310,7 @@ fn cmd_diff(pa: &str, pb: &str, tol: Tol, all: bool) -> Result<bool, String> {
                 reported += 1;
                 println!(
                     "step {i} (t={} s): FIRST DIVERGENCE in {}",
-                    sa.t,
+                    ia.t,
                     diff_arrays.iter().map(|&k| names[k]).collect::<Vec<_>>().join(", ")
                 );
                 println!(
@@ -524,10 +332,10 @@ fn cmd_diff(pa: &str, pb: &str, tol: Tol, all: bool) -> Result<bool, String> {
         let m = a.iters.len().min(b.iters.len());
         for j in 0..m {
             let (ia, ib) = (&a.iters[j], &b.iters[j]);
-            if (ia.step, ia.iter, ia.stage, ia.err) != (ib.step, ib.iter, ib.stage, ib.err) {
+            if (ia.step, ia.iteration, ia.stage, ia.code) != (ib.step, ib.iteration, ib.stage, ib.code) {
                 println!(
                     "iteration record {j}: sequence differs  A step {} iter {} stage {}  B step {} iter {} stage {}",
-                    ia.step, ia.iter, ia.stage, ib.step, ib.iter, ib.stage
+                    ia.step, ia.iteration, ia.stage, ib.step, ib.iteration, ib.stage
                 );
                 ok = false;
                 break;
@@ -538,15 +346,15 @@ fn cmd_diff(pa: &str, pb: &str, tol: Tol, all: bool) -> Result<bool, String> {
                 println!(
                     "FIRST ITERATION DIVERGENCE: step {} Newton iteration {} stage {} ({})",
                     ia.step,
-                    ia.iter,
-                    match ia.stage { 1 => "after matrix assembly", 2 => "after linear solve", _ => "after flow update" },
-                    dk.iter().map(|&k| a.iter_arrays[k].name.as_str()).collect::<Vec<_>>().join(", ")
+                    ia.iteration,
+                    stage_name(ia.stage),
+                    dk.iter().map(|&k| ha.iter_arrays[k].name.as_str()).collect::<Vec<_>>().join(", ")
                 );
                 for &k in &dk {
-                    let spec = &a.iter_arrays[k];
+                    let spec = &ha.iter_arrays[k];
                     println!("    {}", spec.name);
                     let ds = compare_array(spec, &ia.arrays[k].1, &ib.arrays[k].1, Tol { exact: true, ..tol });
-                    print_elems(&a, spec, &ds, 6);
+                    print_elems(a, spec, &ds, 6);
                 }
                 break;
             }
@@ -579,11 +387,29 @@ fn main() -> ExitCode {
             while i < args.len() {
                 let next = |i: usize| args.get(i + 1).cloned().unwrap_or_default();
                 match args[i].as_str() {
-                    "--rtol" => { tol.rtol = next(i).parse().unwrap_or(0.0); tol.exact = false; i += 2 }
-                    "--atol" => { tol.atol = next(i).parse().unwrap_or(0.0); tol.exact = false; i += 2 }
-                    "--max-ulps" => { tol.max_ulps = next(i).parse().unwrap_or(0); tol.exact = false; i += 2 }
-                    "--all" => { all = true; i += 1 }
-                    o => { err = Some(format!("unknown option {o}")); break }
+                    "--rtol" => {
+                        tol.rtol = next(i).parse().unwrap_or(0.0);
+                        tol.exact = false;
+                        i += 2
+                    }
+                    "--atol" => {
+                        tol.atol = next(i).parse().unwrap_or(0.0);
+                        tol.exact = false;
+                        i += 2
+                    }
+                    "--max-ulps" => {
+                        tol.max_ulps = next(i).parse().unwrap_or(0);
+                        tol.exact = false;
+                        i += 2
+                    }
+                    "--all" => {
+                        all = true;
+                        i += 1
+                    }
+                    o => {
+                        err = Some(format!("unknown option {o}"));
+                        break;
+                    }
                 }
             }
             match err {

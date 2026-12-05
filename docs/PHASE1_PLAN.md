@@ -166,7 +166,8 @@ Rough size: about 10,500 lines of EPANET C (hydraulics, input, rules, sparse, le
 ```bash
 oracle/fetch_epanet.sh && corpus/fetch_corpus.sh && make -C oracle   # once
 tools/verify_reference.sh quick                                      # reference still reproducible
-cargo run --release -p hm-cli -- check --manifest results/manifest.json --tier quick   # added in M1
+cargo run --release -p hm-cli -- check --tier quick                 # added in M1
+tools/check.sh                                                       # every merge gate at once (M1)
 ```
 `hm check` (added in M1) runs every case and compares run hashes with the manifest directly, so pass/fail needs no C build. The C oracle is only needed for drill-down.
 
