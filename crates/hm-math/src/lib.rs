@@ -108,9 +108,10 @@ mod tests {
     const LOG_BITS: u64 = 0x4013_4377_4f3e_2362;
     const EXP_BITS: u64 = 0x3fb5_0385_c094_f425;
 
-    /// On the reference platform glibc's pow (correctly rounded since glibc
-    /// 2.28) gives a result one ULP away from the soft libm for this input:
-    /// the reason D0 and the portable mode are separate.
+    /// On the reference platform glibc's pow (accurate to about 0.52 ULP
+    /// since glibc 2.28, but not guaranteed correctly rounded) gives a result
+    /// one ULP away from the soft libm for this input: the reason D0 and the
+    /// portable mode are separate.
     #[test]
     #[cfg(all(target_os = "linux", target_env = "gnu", target_arch = "x86_64"))]
     fn system_differs_from_soft_by_one_ulp() {
