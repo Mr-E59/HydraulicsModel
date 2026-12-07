@@ -1,10 +1,11 @@
-//! `hm model-dump`: the `open` stage of the oracle's model dump
-//! (docs/MODEL_DUMP.md), written from an imported [`Model`].
+//! `hm model-dump`: the `open` and `openh` stages of the oracle's model
+//! dump (docs/MODEL_DUMP.md), written from an imported [`Model`] and its
+//! [`Prepared`] data.
 //!
-//! Values EPANET only computes when hydraulics open (`r`, `rc`, pump curve
-//! parameters, run-time times) are 0 at this stage, and a tank's `v` is its
-//! `v0`; they are written that way here.
+//! Values EPANET computes only later (`r`, `rc`, run-time times; pump
+//! curve fits before `openh`) are 0, and a tank's `v` is its `v0`.
 
+use hm_core::Prepared;
 use hm_core::model::*;
 use serde_json::{Map, Value, json};
 
@@ -35,6 +36,31 @@ fn strs(v: &[String]) -> Value {
 
 /// The `open` stage of `m` as a JSON object.
 pub fn open_stage(m: &Model) -> Value {
+    network_stage(m, "open", None)
+}
+
+/// The `openh` stage: the network after `EN_openH` (pump curve fits, curve
+/// types) plus the sparse structures and adjacency lists.
+pub fn openh_stage(m: &Model, p: &Prepared) -> Value {
+    let mut v = network_stage(m, "openh", Some(p));
+    let s = &p.sparse;
+    let tail = |v: &[u32]| ints(&v[1..]);
+    let nj = m.njuncs();
+    let nnz = s.xlnz[nj + 1] as usize - 1;
+    let o = v.as_object_mut().unwrap();
+    o.insert(
+        "sparse".into(),
+        json!({
+            "ncoeffs": s.ncoeffs, "order": tail(&s.order), "row": tail(&s.row), "ndx": tail(&s.ndx),
+            "xlnz": ints(&s.xlnz[1..=nj + 1]), "nzsub": ints(&s.nzsub[1..=nnz]), "lnz": ints(&s.lnz[1..=nnz]),
+        }),
+    );
+    let a = &p.adjacency;
+    o.insert("adjacency".into(), json!({ "start": ints(&a.start), "node": ints(&a.node), "link": ints(&a.link) }));
+    v
+}
+
+fn network_stage(m: &Model, stage: &str, prep: Option<&Prepared>) -> Value {
     let (nn, nl) = (m.nodes.len(), m.links.len());
     let nodes = &m.nodes;
     let links = &m.links;
@@ -44,7 +70,7 @@ pub fn open_stage(m: &Model) -> Value {
     let h = &m.hyd;
     let q = &m.qual;
     let mut st = Map::new();
-    st.insert("stage".into(), json!("open"));
+    st.insert("stage".into(), json!(stage));
     st.insert(
         "counts".into(),
         json!({
@@ -99,11 +125,34 @@ pub fn open_stage(m: &Model) -> Value {
         }),
     );
     let np = p.link.len();
+    let (ptype, q0, qmax, hmax, h0, r, n) = match prep {
+        Some(pp) => {
+            let pf = &pp.pumps;
+            (
+                codes(&pf.ptype, |k: PumpType| k.code() as i64),
+                hexes(&pf.q0),
+                hexes(&pf.qmax),
+                hexes(&pf.hmax),
+                hexes(&pf.h0),
+                hexes(&pf.r),
+                hexes(&pf.n),
+            )
+        }
+        None => (
+            codes(&p.ptype, |k: PumpType| k.code() as i64),
+            zeros(np),
+            zeros(np),
+            zeros(np),
+            zeros(np),
+            zeros(np),
+            zeros(np),
+        ),
+    };
     st.insert(
         "pumps".into(),
         json!({
-            "link": idx1(&p.link), "ptype": codes(&p.ptype, |k: PumpType| k.code() as i64),
-            "q0": zeros(np), "qmax": zeros(np), "hmax": zeros(np), "h0": zeros(np), "r": zeros(np), "n": zeros(np),
+            "link": idx1(&p.link), "ptype": ptype,
+            "q0": q0, "qmax": qmax, "hmax": hmax, "h0": h0, "r": r, "n": n,
             "hcurve": opt1(&p.hcurve), "ecurve": opt1(&p.ecurve), "upat": ints(&p.upat), "epat": ints(&p.epat),
             "ecost": hexes(&p.ecost),
         }),
@@ -126,7 +175,11 @@ pub fn open_stage(m: &Model) -> Value {
             m.curves
                 .iter()
                 .zip(&m.meta.curve_ids)
-                .map(|(cv, id)| json!({ "id": id, "type": cv.kind.code(), "x": hexes(&cv.x), "y": hexes(&cv.y) }))
+                .enumerate()
+                .map(|(i, (cv, id))| {
+                    let kind = prep.map(|pp| pp.curve_kind[i]).unwrap_or(cv.kind);
+                    json!({ "id": id, "type": kind.code(), "x": hexes(&cv.x), "y": hexes(&cv.y) })
+                })
                 .collect(),
         ),
     );
@@ -254,15 +307,17 @@ pub struct ModelDumpInfo {
 }
 
 /// The whole model dump: header, the `open` stage (if the input opened),
-/// and the codes. `openh_error` covers only the checks implemented so far
-/// (`openh_checks` names them).
+/// the `openh` stage (if hydraulics opened) and the codes.
 pub fn model_dump(opened: &crate::engine::Opened, info: &ModelDumpInfo) -> Value {
     let settings: Map<String, Value> = info
         .settings
         .iter()
         .map(|(k, v)| (k.clone(), serde_json::from_str(v).unwrap_or(Value::String(v.clone()))))
         .collect();
-    let stages: Vec<Value> = opened.model.iter().map(open_stage).collect();
+    let mut stages: Vec<Value> = opened.model.iter().map(open_stage).collect();
+    if let (Some(m), Some(p)) = (&opened.model, &opened.prepared) {
+        stages.push(openh_stage(m, p));
+    }
     json!({
         "format": "epanet-oracle-model",
         "format_version": 1,
@@ -282,6 +337,5 @@ pub fn model_dump(opened: &crate::engine::Opened, info: &ModelDumpInfo) -> Value
         "setting_error": opened.codes.setting_error,
         "stages": stages,
         "openh_error": opened.codes.openh_error,
-        "openh_checks": "unlinked junctions (233) only; full EN_openH validation arrives in M3",
     })
 }

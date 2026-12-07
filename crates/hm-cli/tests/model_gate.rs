@@ -1,7 +1,11 @@
-//! The M2 gate: for every case in `corpus/cases.json`, the imported model
-//! (`.inp` importer, unit conversion, `--set` overrides, quality off) equals
-//! the `open` stage of the oracle's model dump bit for bit, and the expected
-//! errors are reproduced (EXNET: 200 at input, 233 when hydraulics open).
+//! The M2 and M3 gates: for every case in `corpus/cases.json`,
+//! - M2: the imported model (`.inp` importer, unit conversion, `--set`
+//!   overrides, quality off) equals the `open` stage of the oracle's model
+//!   dump bit for bit;
+//! - M3: the prepared data (validation and pump curve fits, minimum-degree
+//!   ordering, symbolic factorisation, adjacency lists) equals the `openh`
+//!   stage: `Order`, `Row`, `Ndx`, `XLNZ`, `NZSUB`, `LNZ` and the network;
+//! - the error codes match (EXNET: 200 at input, 233 when hydraulics open).
 //!
 //! Needs `tools/setup.sh` (oracle built, full corpus fetched).
 
@@ -42,28 +46,27 @@ fn check_case(c: &Value) -> Result<(), String> {
         &ModelDumpInfo { case: name.into(), input: inp, settings, mode: "D0".into(), ..Default::default() },
     );
 
-    for k in ["open_error", "setting_error"] {
+    for k in ["open_error", "setting_error", "openh_error"] {
         if oracle[k] != ours[k] {
             return Err(format!("{name}: {k} {} (oracle) vs {} (hm)", oracle[k], ours[k]));
         }
     }
-    // openh: only the unlinked-junction check (233) exists before M3
-    let oh = oracle["openh_error"].as_i64().unwrap();
-    if (oh == 233) != (ours["openh_error"] == 233) {
-        return Err(format!("{name}: openh_error {oh} (oracle) vs {} (hm)", ours["openh_error"]));
+    let (a, b) = (oracle["stages"].as_array().unwrap(), ours["stages"].as_array().unwrap());
+    // the oracle also has `inith` (M4); compare the stages hm writes
+    let want: Vec<&Value> = a.iter().filter(|s| s["stage"] != "inith").collect();
+    if want.len() != b.len() {
+        return Err(format!("{name}: {} stages (oracle, without inith) vs {} (hm)", want.len(), b.len()));
     }
-    match (oracle["stages"].get(0), ours["stages"].get(0)) {
-        (None, None) => Ok(()),
-        (Some(a), Some(b)) => match first_difference(a, b, "stages[open]") {
-            None => Ok(()),
-            Some(d) => Err(format!("{name}: {d}")),
-        },
-        (a, b) => Err(format!("{name}: open stage present: oracle {} hm {}", a.is_some(), b.is_some())),
+    for (x, y) in want.iter().zip(b) {
+        if let Some(d) = first_difference(x, y, &format!("stages[{}]", x["stage"].as_str().unwrap())) {
+            return Err(format!("{name}: {d}"));
+        }
     }
+    Ok(())
 }
 
 #[test]
-fn imported_model_equals_oracle_open_stage_on_every_case() {
+fn model_and_sparse_setup_equal_the_oracle_on_every_case() {
     let cases: Value = serde_json::from_slice(&std::fs::read(root().join("corpus/cases.json")).unwrap()).unwrap();
     let cases = cases["cases"].as_array().unwrap();
     assert_eq!(cases.len(), 23);

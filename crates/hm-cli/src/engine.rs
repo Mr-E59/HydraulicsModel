@@ -5,7 +5,8 @@
 //! say "not run" instead of failing.
 
 use crate::dump::{DumpSource, OpenCodes};
-use hm_core::{Mode, Model, ModelSource, TimeParam};
+use hm_core::{Mode, Model, ModelSource, Prepared, TimeParam};
+use hm_math::{Libm, SoftLibm, SystemLibm};
 use hm_oracle_format::{ArrayData, Counts, StepArray};
 use std::fmt;
 
@@ -69,9 +70,9 @@ impl fmt::Display for Unavailable {
 pub struct Opened {
     /// The model, if the input opened (`open_error` <= 100).
     pub model: Option<Model>,
-    /// Codes so far. `openh_error` covers only the checks implemented yet
-    /// (unconnected junctions, error 233); the rest of `EN_openH`'s
-    /// validation arrives with the sparse set-up (M3).
+    /// What `EN_openH` derives, if it succeeded.
+    pub prepared: Option<Prepared>,
+    /// Codes from `EN_open`, the settings and `EN_openH`.
     pub codes: OpenCodes,
 }
 
@@ -83,7 +84,7 @@ pub fn import(input: &[u8], settings: &[(String, String)], mode: Mode) -> Result
         Ok(m) => m,
         Err(e) => {
             codes.open_error = e.code;
-            return Ok(Opened { model: None, codes });
+            return Ok(Opened { model: None, prepared: None, codes });
         }
     };
     for (k, v) in settings {
@@ -99,10 +100,18 @@ pub fn import(input: &[u8], settings: &[(String, String)], mode: Mode) -> Result
         }
     }
     model.set_quality_none();
-    if model.unlinked_junctions() > 0 {
-        codes.openh_error = 233;
-    }
-    Ok(Opened { model: Some(model), codes })
+    let libm: &dyn Libm = match mode {
+        Mode::D0 => &SystemLibm,
+        Mode::Portable => &SoftLibm,
+    };
+    let prepared = match Prepared::new(&model, libm) {
+        Ok(p) => Some(p),
+        Err(code) => {
+            codes.openh_error = code;
+            None
+        }
+    };
+    Ok(Opened { model: Some(model), prepared, codes })
 }
 
 /// Open a case for a run: import, apply settings, prepare hydraulics.
