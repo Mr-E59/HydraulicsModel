@@ -9,7 +9,7 @@
 //! | kind | module | mutability |
 //! |---|---|---|
 //! | [`Model`] | [`model`] | immutable after import |
-//! | `Prepared` | (M3) | immutable during a run |
+//! | [`Prepared`] | [`prepare`] | immutable during a run |
 //! | `State` | (M5/M7) | every value a step reads that an earlier step wrote; serialisable |
 //! | `Workspace` | (M4) | scratch, never carries information to the next step |
 //!
@@ -18,9 +18,11 @@
 
 pub mod mode;
 pub mod model;
+pub mod prepare;
 
 pub use mode::Mode;
 pub use model::{ImportError, Model, ModelSource, TimeParam};
+pub use prepare::Prepared;
 
 /// The EPANET commit whose results this engine reproduces in [`Mode::D0`].
 pub const EPANET_COMMIT: &str = "57d8bd8ad60e89b57f2a1ac591f05c8e13589866";

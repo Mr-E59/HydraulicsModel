@@ -1,0 +1,162 @@
+//! Values derived once from a [`Model`] when hydraulics open (`EN_openH`):
+//! validation and pump curve fits, the sparse matrix structure
+//! (minimum-degree ordering and symbolic factorisation) and adjacency, plus
+//! flattened patterns and curves for streaming lookups. Immutable during a
+//! run.
+
+mod genmmd;
+pub mod sparse;
+mod validate;
+
+pub use sparse::{Adjacency, Sparse};
+pub use validate::PumpParams;
+
+use crate::model::{CurveType, Model};
+use hm_math::Libm;
+
+/// Everything `EN_openH` derives from the model.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Prepared {
+    /// Pump curve fits.
+    pub pumps: PumpParams,
+    /// Curve types after validation (pump head curves become `Pump`).
+    pub curve_kind: Vec<CurveType>,
+    /// Sparse matrix structure.
+    pub sparse: Sparse,
+    /// Adjacency lists as `buildadjlists` leaves them, in list order.
+    pub adjacency: Adjacency,
+    /// Pattern `p`'s factors are `pattern_factor[pattern_start[p]..pattern_start[p + 1]]`
+    /// (index 0 is the built-in pattern).
+    pub pattern_start: Vec<u32>,
+    /// All pattern factors, pattern after pattern.
+    pub pattern_factor: Vec<f64>,
+    /// Curve `c`'s points are `curve_start[c]..curve_start[c + 1]` in `curve_x`/`curve_y`.
+    pub curve_start: Vec<u32>,
+    /// All curve x values.
+    pub curve_x: Vec<f64>,
+    /// All curve y values.
+    pub curve_y: Vec<f64>,
+}
+
+impl Prepared {
+    /// `EN_openH` up to and including the unconnected-node check. Returns
+    /// EPANET's error code on failure: 223 (fewer than 2 nodes), 224 (no
+    /// tank or reservoir), 110 (invalid data), 233 (unconnected junction).
+    pub fn new(m: &Model, libm: &dyn Libm) -> Result<Prepared, i32> {
+        let (pumps, curve_kind) = validate::validate(m, libm)?;
+        // EPANET node numbers are 1-based
+        let n1: Vec<u32> = m.links.n1.iter().map(|&n| n + 1).collect();
+        let n2: Vec<u32> = m.links.n2.iter().map(|&n| n + 1).collect();
+        let topo = sparse::Topology { nnodes: m.nodes.len(), njuncs: m.njuncs(), n1: &n1, n2: &n2 };
+        let (sparse, lists) = sparse::createsparse(&topo);
+        let adjacency = lists.to_csr(m.nodes.len());
+        // unlinked(): a junction with an empty adjacency list
+        if (0..m.njuncs()).any(|i| adjacency.start[i] == adjacency.start[i + 1]) {
+            return Err(233);
+        }
+        let mut pattern_start = vec![0u32];
+        let mut pattern_factor = vec![];
+        for p in &m.patterns {
+            pattern_factor.extend_from_slice(&p.f);
+            pattern_start.push(pattern_factor.len() as u32);
+        }
+        let mut curve_start = vec![0u32];
+        let (mut curve_x, mut curve_y) = (vec![], vec![]);
+        for c in &m.curves {
+            curve_x.extend_from_slice(&c.x);
+            curve_y.extend_from_slice(&c.y);
+            curve_start.push(curve_x.len() as u32);
+        }
+        Ok(Prepared {
+            pumps,
+            curve_kind,
+            sparse,
+            adjacency,
+            pattern_start,
+            pattern_factor,
+            curve_start,
+            curve_x,
+            curve_y,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::*;
+    use hm_math::SystemLibm;
+
+    /// Junctions 0..nj, then one reservoir; links (a, b) 0-based.
+    fn net(nj: usize, links: &[(u32, u32)]) -> Model {
+        let mut m = Model::empty();
+        let n = nj + 1;
+        for i in 0..n {
+            m.nodes.kind.push(if i < nj { NodeType::Junction } else { NodeType::Reservoir });
+            m.nodes.el.push(0.0);
+            m.nodes.c0.push(0.0);
+            m.nodes.ke.push(0.0);
+            m.nodes.source.push(None);
+            m.nodes.demand_start.push(0);
+        }
+        m.nodes.demand_start.push(0);
+        m.tanks.node.push(nj as u32);
+        m.tanks.a.push(0.0);
+        for f in [
+            &mut m.tanks.hmin,
+            &mut m.tanks.hmax,
+            &mut m.tanks.h0,
+            &mut m.tanks.vmin,
+            &mut m.tanks.vmax,
+            &mut m.tanks.v0,
+            &mut m.tanks.kb,
+        ] {
+            f.push(0.0);
+        }
+        m.tanks.pat.push(0);
+        m.tanks.vcurve.push(None);
+        m.tanks.mix_model.push(MixModel::Mix1);
+        m.tanks.v1frac.push(1.0);
+        m.tanks.can_overflow.push(false);
+        for &(a, b) in links {
+            m.links.kind.push(LinkType::Pipe);
+            m.links.n1.push(a);
+            m.links.n2.push(b);
+            m.links.km.push(0.0);
+        }
+        m
+    }
+
+    #[test]
+    fn error_codes() {
+        let one = Model::empty();
+        assert_eq!(Prepared::new(&one, &SystemLibm).unwrap_err(), 223);
+        let mut no_tank = net(2, &[(0, 1)]);
+        no_tank.tanks = Tanks::default();
+        assert_eq!(Prepared::new(&no_tank, &SystemLibm).unwrap_err(), 224);
+        let unlinked = net(2, &[(2, 0)]);
+        assert_eq!(Prepared::new(&unlinked, &SystemLibm).unwrap_err(), 233);
+        let mut pump_without_curve = net(1, &[(1, 0)]);
+        pump_without_curve.links.kind[0] = LinkType::Pump;
+        pump_without_curve.pumps.link.push(0);
+        pump_without_curve.pumps.ptype.push(PumpType::NoCurve);
+        pump_without_curve.pumps.hcurve.push(None);
+        pump_without_curve.pumps.ecurve.push(None);
+        pump_without_curve.pumps.upat.push(0);
+        pump_without_curve.pumps.epat.push(0);
+        pump_without_curve.pumps.ecost.push(0.0);
+        assert_eq!(Prepared::new(&pump_without_curve, &SystemLibm).unwrap_err(), 110);
+    }
+
+    #[test]
+    fn parallel_links_share_a_coefficient_and_patterns_are_flattened() {
+        // reservoir 2 -> junction 0 twice (parallel), junction 0 -> junction 1
+        let mut m = net(2, &[(2, 0), (0, 2), (0, 1)]);
+        m.patterns.push(Pattern { f: vec![0.5, 1.5] });
+        let p = Prepared::new(&m, &SystemLibm).unwrap();
+        assert_eq!(&p.sparse.ndx[1..], &[1, 1, 3]);
+        assert_eq!(p.adjacency.start, [0, 3, 4, 6]);
+        assert_eq!(p.pattern_start, [0, 1, 3]);
+        assert_eq!(p.pattern_factor, [1.0, 0.5, 1.5]);
+    }
+}
