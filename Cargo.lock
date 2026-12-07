@@ -97,6 +97,7 @@ name = "hm-inp"
 version = "0.1.0"
 dependencies = [
  "hm-core",
+ "hm-math",
 ]
 
 [[package]]

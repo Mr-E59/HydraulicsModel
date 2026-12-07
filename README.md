@@ -22,6 +22,7 @@ tools/setup.sh                    # every fresh clone: EPANET, corpus, oracle bu
 tools/check.sh                    # the merge gate: fmt, clippy, tests, wasm32 build, hm check
 target/release/hm check           # run the corpus with the engine, compare run hashes with results/manifest.json
 target/release/hm dump --inp X.inp --out x.eor [--set HYDSTEP=1] [--level full]   # same options as the oracle
+target/release/hm model-dump --inp X.inp --out x.json           # the imported model, as oracle --level model writes it
 ```
 
 Work order: `docs/PHASE1_PLAN.md`; progress: `docs/STATUS.md`. Docker fallback for machines that are not the reference platform: `docker build -t hydraulicsmodel . && docker run --rm -v "$PWD":/src hydraulicsmodel`.
@@ -40,7 +41,7 @@ Work order: `docs/PHASE1_PLAN.md`; progress: `docs/STATUS.md`. Docker fallback f
 | `Cargo.toml`, `rust-toolchain.toml`, `clippy.toml` | Rust workspace; pinned rustc 1.97.0; clippy bans `mul_add` and direct transcendental calls |
 | `crates/hm-core` | engine core: model, setup, solver, state (no I/O; builds for wasm32) |
 | `crates/hm-math` | `Libm` trait: system libm (D0) or soft libm (portable/WASM) |
-| `crates/hm-inp` | `.inp` importer (M2) |
+| `crates/hm-inp` | `.inp` importer: a literal port of EPANET's reader |
 | `crates/hm-oracle-format` | read/write `.eor` v1; shared by `oracle-diff` and `hm` |
 | `crates/hm-cli` | the `hm` command: `dump`, `check` |
 | `crates/hm-wasm` | WebAssembly API (M8) |

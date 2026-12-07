@@ -5,6 +5,7 @@
 //!          [--mode D0|portable] [--level hashes|full] [--from-step N] [--to-step N]
 //! hm check [--tier quick|full] [--only NAME,...] [--root DIR] [--manifest FILE]
 //!          [--baseline FILE] [--update-baseline]
+//! hm model-dump --inp FILE --out FILE [--case NAME] [--set KEY=VALUE]... [--mode D0|portable]
 //! hm version
 //! ```
 //!
@@ -16,6 +17,7 @@
 
 use hm_cli::check::{self, CheckOptions, Status};
 use hm_cli::dump::{DumpOptions, write_dump};
+use hm_cli::model_dump::{ModelDumpInfo, model_dump};
 use hm_cli::{engine, platform};
 use hm_core::Mode;
 use hm_oracle_format::Level;
@@ -30,6 +32,7 @@ const USAGE: &str = "usage:
            [--mode D0|portable] [--level hashes|full] [--from-step N] [--to-step N]
   hm check [--tier quick|full] [--only NAME,...] [--root DIR] [--manifest FILE]
            [--baseline FILE] [--update-baseline]
+  hm model-dump --inp FILE --out FILE [--case NAME] [--set KEY=VALUE]... [--mode D0|portable]
   hm version";
 
 enum Fail {
@@ -101,6 +104,48 @@ fn cmd_dump(args: &[String]) -> Result<(), Fail> {
     let end = write_dump(src.as_mut(), &o, BufWriter::new(f)).map_err(|e| Fail::Runtime(e.to_string()))?;
     let name = if o.case.is_empty() { &o.input } else { &o.case };
     println!("{name}: {} steps, run hash {:016x}, last code {}", end.n_steps, end.run_hash, end.last_code);
+    Ok(())
+}
+
+/// `hm model-dump`: the imported model as the `open` stage of the oracle's
+/// `--level model` JSON (docs/MODEL_DUMP.md).
+fn cmd_model_dump(args: &[String]) -> Result<(), Fail> {
+    let mut inp = None;
+    let mut out = None;
+    let mut info = ModelDumpInfo::default();
+    let mut mode = Mode::D0;
+    let mut sha = None;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--inp" => inp = Some(value(args, &mut i)?.to_string()),
+            "--out" => out = Some(PathBuf::from(value(args, &mut i)?)),
+            "--case" => info.case = value(args, &mut i)?.to_string(),
+            "--input-sha256" => sha = Some(value(args, &mut i)?.to_string()),
+            "--set" => info.settings.push(engine::parse_setting(value(args, &mut i)?).map_err(Fail::Usage)?),
+            "--mode" => {
+                let v = value(args, &mut i)?;
+                mode = Mode::parse(v).ok_or_else(|| Fail::Usage(format!("unknown mode {v}")))?;
+            }
+            other => return Err(Fail::Usage(format!("unknown option {other}"))),
+        }
+        i += 1;
+    }
+    let inp = inp.ok_or_else(|| Fail::Usage("--inp is required".into()))?;
+    let out = out.ok_or_else(|| Fail::Usage("--out is required".into()))?;
+    let input = fs::read(&inp).map_err(|e| Fail::Runtime(format!("{inp}: {e}")))?;
+    info.input_sha256 = sha.unwrap_or_else(|| format!("{:x}", Sha256::digest(&input)));
+    info.input = inp;
+    info.mode = mode.name().into();
+    let opened = engine::import(&input, &info.settings, mode).map_err(|u| Fail::NotImplemented(u.to_string()))?;
+    let mut s = model_dump(&opened, &info).to_string();
+    s.push('\n');
+    fs::write(&out, s).map_err(|e| Fail::Runtime(format!("{}: {e}", out.display())))?;
+    let c = opened.codes;
+    println!(
+        "{}: open_error {}, setting_error {}, openh_error {}",
+        info.input, c.open_error, c.setting_error, c.openh_error
+    );
     Ok(())
 }
 
@@ -182,6 +227,7 @@ fn main() -> ExitCode {
     let res = match args.first().map(String::as_str) {
         Some("dump") => cmd_dump(rest),
         Some("check") => cmd_check(rest),
+        Some("model-dump") => cmd_model_dump(rest),
         Some("version") | Some("--version") => {
             println!(
                 "hm {} ({}; targets EPANET {})",

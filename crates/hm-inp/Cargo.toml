@@ -8,6 +8,7 @@ license.workspace = true
 
 [dependencies]
 hm-core.workspace = true
+hm-math.workspace = true
 
 [lints]
 workspace = true

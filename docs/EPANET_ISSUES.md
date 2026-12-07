@@ -39,3 +39,20 @@ With tanks, controls and rules, `EN_nextH` returns intermediate steps (tank fill
 ## Snapshot networks
 
 KY12 and NW_Model ship with `Duration 0` (one snapshot). The corpus runs each both as published and with `DURATION=86400`.
+
+## Input reader quirks the importer reproduces (M2)
+
+`crates/hm-inp` is a literal port of EPANET's reader. These behaviours look like bugs but change the model, so they are kept until a deliberate, documented break:
+
+- **Counting pass.** `netsize` tokenizes with `strtok` (no quotes, comments only at the start of a line) and creates patterns and curves in order of first appearance; that order is their index. Its `[OPTIONS] UNITS` and `HEADLOSS` handling calls `getunitsoption(pr, strtok(line, SEPSTR))`, which re-reads the first token, so it never changes anything.
+- **Defaults depend on file order.** A pipe line without length, diameter or roughness gets defaults for the unit system and head-loss formula in effect *when that line is read*. With `[OPTIONS]` after `[PIPES]`, an SI or D-W network gets US / H-W defaults.
+- **Node order.** Tanks and reservoirs are stored after the last junction position counted by the first pass, whatever the section order.
+- **Keywords** are matched case-insensitively as prefixes after leading blanks (`match()`): `DURATION` matches `DURA`, and so does `DURABLE`.
+- **Demands.** Every junction gets one demand from its own line. The first `[DEMANDS]` entry for it replaces that demand, later ones append. "Already replaced" is marked by setting the float `NodeDemand[j]` to `MISSING`. Demand category names come from the inline `;` comment (at most 31 characters).
+- **Tokenizer.** Text after the first `;` is a comment, even inside quotes. Quotes group a token. On a last line without a newline, a quoted last token without blanks keeps its quotes.
+- **Numbers** are `strtod` that must consume the whole token, minus hexadecimal, infinite and NaN values. Rust's `f64` parsing rounds identically; leading white space (possible in quoted tokens) is skipped as `strtod` does.
+- **Index arithmetic while reading.** `[REACTIONS] TANK` and `[MIXING]` compute the tank as `node - Njuncs` and `[QUALITY]` ranges loop over node positions `1..Nnodes`. Before every junction has been read (a section placed before the end of `[JUNCTIONS]`) these address the wrong objects, or, in C, memory outside the tank array. The port follows the same arithmetic and ignores out-of-range indexes.
+
+## Corpus coverage gaps found by the M2 gate
+
+- Only one pipe in the whole corpus (`coverage`) has a nonzero minor-loss coefficient, and for it the operation order of `Km = 0.02517 * Km / D² / D²` does not change the result. A reordering of that expression passes every corpus case. Differential fuzzing of the importer (M9) should include minor losses on pipes and valves, D-W roughness with a roughness correlation factor (the `log` in `adjustdata`), emitters (the `pow` in `convertunits`) and tank volume curves.
