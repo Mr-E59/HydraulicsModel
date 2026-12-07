@@ -8,7 +8,7 @@ Update this file in every milestone PR or commit series. Newest first in the log
 |---|---|---|
 | Phase 0: oracle, corpus, tools | done (1 Dec 2026) | reference reproducible: rerun, -O0, -O3, native without contraction, and the instrumented build all identical on 23/23 cases |
 | M1: workspace, `.eor` writer, `hm check` | **done**, merged into `dev` (PR #2, 7 Dec 2026) | met: `hm-oracle-format` re-encodes every quick-tier and error-case reference dump byte for byte with manifest run hashes (hashes, full and iter levels); `hm check` runs and reports 0/8 match, 8 not run, 0 regressions |
-| M2: model dump + `.inp` importer | **done on `feature/m2-model-dump-and-inp`** (5 Dec 2026), awaiting merge into `dev` | met: `hm model-dump` equals the oracle's `open` stage (docs/MODEL_DUMP.md) bit for bit on all 23 cases; EXNET fails with 200 and 233 |
+| M2: model dump + `.inp` importer | **done**, merged into `dev` (PR #4, 7 Dec 2026) | met: `hm model-dump` equals the oracle's `open` stage (docs/MODEL_DUMP.md) bit for bit on all 23 cases; EXNET fails with 200 and 233 |
 | M3: sparse setup | **next** | ordering and symbolic arrays identical |
 | M4: single-period GGA | — | step-0 Newton iterations identical; snapshot cases match |
 | M5: extended period | — | all rule-free cases match |
@@ -39,6 +39,7 @@ Filled in from M4 on (`hm check` output): `match`, `differs at step k`, or `—`
 
 ## Log
 
+- 2026-12-07: PRs #2 (M1), #3 (review follow-ups) and #4 (M2) reviewed in the planning chat and squash-merged into `dev`. Independent checks: oracle `.eor` files byte-identical on 23/23 after the oracle change; model dumps 0 differences over ~1.9M values on BWSN2_r100, L-TOWN 1-s, coverage and GRID57460; 30 truncated inputs give EPANET's error codes, no panics.
 - 2026-12-05: M2 on `feature/m2-model-dump-and-inp`: oracle `--level model` (open/openh/inith JSON snapshots; `.eor` hashes proven unchanged by `verify_reference.sh full`), `Model` as struct of arrays, a literal port of EPANET's `.inp` reader, `hm model-dump`, gate test over all 23 cases (bit-identical), EXNET cases matching in `hm check` and added to the D0 baseline.
 - 2026-12-05: Review follow-ups to PR #2 on `chore/m1-review-followups`: `hm check` also fails on matches missing from the D0 baseline; `hm-math` comment on glibc pow accuracy corrected; Docker base image pinned by digest (amd64, checked: READY, all gates pass).
 - 2026-12-04: M1 on `feature/m1-workspace-scaffold`: Cargo workspace (`hm-core`, `hm-math`, `hm-inp`, `hm-oracle-format`, `hm-cli`, `hm-wasm`, `oracle-diff`), rustc pinned to 1.97.0, clippy bans `mul_add` and direct transcendentals, `hm-oracle-format` shared by `oracle-diff` and `hm dump`, `hm check` with a D0 baseline, `tools/check.sh` (all gates), Dockerfile (built and checked: READY, all gates pass). `oracle-diff` now builds to `target/release/oracle-diff`.
