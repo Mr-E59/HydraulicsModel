@@ -1,6 +1,6 @@
 # epanet-oracle dump format, version 1
 
-One file (`.eor`) per simulation case. All integers and floats are little-endian; floats are IEEE-754 binary64 written bit for bit.
+One file (`.eor`) per simulation case. Written by the C oracle (`oracle/src/oracle.c`) and by the Rust engine (`hm dump`); both sides are read and written by one Rust implementation, `crates/hm-oracle-format`, which `oracle-diff` also uses. All integers and floats are little-endian; floats are IEEE-754 binary64 written bit for bit.
 
 ## Layout
 
@@ -21,8 +21,9 @@ records...            tagged records, in run order
 | `settings` | `--set` overrides applied after `EN_open`, in order (seconds for times) |
 | `force_no_quality` | `true` unless `--keep-quality` was given |
 | `epanet_commit` | pinned EPANET commit the oracle was built from |
-| `variant` | `pristine` or `instrumented` (with the iteration hook patch) |
-| `build` | `cc` (compiler version), `cflags`, `glibc` |
+| `variant` | `pristine` or `instrumented` (with the iteration hook patch) for the C oracle; `hm` for the Rust engine |
+| `mode` | Rust engine only: determinism mode, `D0` or `portable`. The C oracle does not write this key. |
+| `build` | `cc` (compiler version), `cflags`, `glibc`. For `hm`: `cc` is the rustc version, `cflags` is `hm <version> <profile>` |
 | `open_error`, `setting_error`, `openh_error` | EPANET codes from `EN_open`, `--set`, and `EN_openH`/`EN_initH` |
 | `level`, `from_step`, `to_step` | `hashes`, `full` or `iter`, and the step range for full/iter data (`to_step` -1 = to the end) |
 | `counts` | `nodes`, `links`, `junctions`, `tanks` (tanks + reservoirs), `pumps`, `coeffs` (off-diagonal matrix entries) |
@@ -84,3 +85,5 @@ for each 8-byte little-endian word w of the data (last partial word zero-padded)
 - run hash = hash of the concatenated step hashes
 
 This is a change detector, not a security hash. `tools/oracle-diff` recomputes the whole chain (`oracle-diff info FILE`).
+
+The run hash depends only on the records, not on the header, so an `hm` dump and an oracle dump of the same case have the same run hash when their states are identical. `crates/hm-oracle-format/tests/reference.rs` checks that reading a reference dump and writing it again reproduces it byte for byte, at every level.

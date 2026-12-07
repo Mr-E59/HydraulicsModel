@@ -1,0 +1,17 @@
+# Determinism guards (docs/DETERMINISM.md). Applies to every crate in the workspace.
+# hm-math is the one place allowed to call transcendentals; it opts in locally
+# with #[allow(clippy::disallowed_methods)] on each wrapper.
+disallowed-methods = [
+    { path = "f64::mul_add", reason = "FMA changes rounding; write a * b + c as EPANET does" },
+    { path = "f32::mul_add", reason = "FMA changes rounding; write a * b + c as EPANET does" },
+    { path = "f64::powf", reason = "call transcendentals through hm_math::Libm (D0 = glibc, portable = soft libm)" },
+    { path = "f64::powi", reason = "powi is not EPANET's pow; call hm_math::Libm::pow" },
+    { path = "f64::ln", reason = "use hm_math::Libm::log" },
+    { path = "f64::log10", reason = "use hm_math::Libm" },
+    { path = "f64::log", reason = "use hm_math::Libm" },
+    { path = "f64::exp", reason = "use hm_math::Libm::exp" },
+    { path = "f64::sin", reason = "use hm_math::Libm" },
+    { path = "f64::cos", reason = "use hm_math::Libm" },
+    { path = "f64::atan", reason = "use hm_math::Libm" },
+    { path = "f64::hypot", reason = "use hm_math::Libm" },
+]
