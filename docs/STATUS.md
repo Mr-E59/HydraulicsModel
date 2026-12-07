@@ -7,8 +7,8 @@ Update this file in every milestone PR or commit series. Newest first in the log
 | milestone | status | gate |
 |---|---|---|
 | Phase 0: oracle, corpus, tools | done (1 Dec 2026) | reference reproducible: rerun, -O0, -O3, native without contraction, and the instrumented build all identical on 23/23 cases |
-| M1: workspace, `.eor` writer, `hm check` | **done on `feature/m1-workspace-scaffold`** (4 Dec 2026), awaiting merge into `dev` | met: `hm-oracle-format` re-encodes every quick-tier and error-case reference dump byte for byte with manifest run hashes (hashes, full and iter levels); `hm check` runs and reports 0/8 match, 8 not run, 0 regressions |
-| M2: model dump + `.inp` importer | **done on `feature/m2-model-dump-and-inp`** (5 Dec 2026), awaiting merge into `dev` | met: `hm model-dump` equals the oracle's `open` stage (docs/MODEL_DUMP.md) bit for bit on all 23 cases; EXNET fails with 200 and 233 | model dump bit-identical on every network; EXNET errors 200/233 |
+| M1: workspace, `.eor` writer, `hm check` | **done**, merged into `dev` (PR #2, 7 Dec 2026) | met: `hm-oracle-format` re-encodes every quick-tier and error-case reference dump byte for byte with manifest run hashes (hashes, full and iter levels); `hm check` runs and reports 0/8 match, 8 not run, 0 regressions |
+| M2: model dump + `.inp` importer | **done on `feature/m2-model-dump-and-inp`** (5 Dec 2026), awaiting merge into `dev` | met: `hm model-dump` equals the oracle's `open` stage (docs/MODEL_DUMP.md) bit for bit on all 23 cases; EXNET fails with 200 and 233 |
 | M3: sparse setup | **next** | ordering and symbolic arrays identical |
 | M4: single-period GGA | — | step-0 Newton iterations identical; snapshot cases match |
 | M5: extended period | — | all rule-free cases match |
