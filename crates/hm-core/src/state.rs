@@ -38,6 +38,17 @@ pub struct State {
     pub tank_v: Vec<f64>,
     /// Leakage carry-overs per junction (`qfa`, `qva`), if any pipe leaks.
     pub leak_q: Option<(Vec<f64>, Vec<f64>)>,
+    /// Link resistance; a control that changes a PCV's setting changes its R.
+    pub link_r: Vec<f64>,
+    /// Pump head-loss coefficients: `pumpcoeff` rewrites them for custom
+    /// curves on every iteration.
+    pub pump_h0: Vec<f64>,
+    /// Pump flow coefficient.
+    pub pump_r: Vec<f64>,
+    /// Pump flow exponent.
+    pub pump_n: Vec<f64>,
+    /// Solver results of the last solve (`SolverScalars`, `IntScalars`).
+    pub solver: SolverScalars,
     /// Current hydraulic time (s).
     pub htime: i64,
     /// Actual hydraulic step (s).
@@ -46,13 +57,28 @@ pub struct State {
     pub rtime: i64,
 }
 
+/// Scalars the solver leaves behind (EPANET `Hydraul` fields).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[allow(missing_docs)]
+pub struct SolverScalars {
+    pub relative_error: f64,
+    pub max_head_error: f64,
+    pub max_flow_change: f64,
+    pub demand_reduction: f64,
+    pub leakage_loss: f64,
+    pub relax_factor: f64,
+    pub dsystem: f64,
+    pub emax: f64,
+    pub iterations: i64,
+    pub deficient_nodes: i64,
+}
+
 /// `initlinkflow(i, s, k)`.
 fn initlinkflow(m: &Model, p: &Prepared, link: usize, s: Status, k: f64) -> f64 {
     if s == Status::Closed {
         QZERO
     } else if m.links.kind[link] == LinkType::Pump {
-        let pump = m.pumps.link.iter().position(|&l| l as usize == link).expect("pump record");
-        k * p.pumps.q0[pump]
+        k * p.pumps.q0[p.pump_of_link[link] as usize]
     } else {
         let d = m.links.diam[link];
         PI * (d * d) / 4.0
@@ -126,6 +152,11 @@ impl State {
             old_status,
             tank_v,
             leak_q,
+            link_r: p.link_r.clone(),
+            pump_h0: p.pumps.h0.clone(),
+            pump_r: p.pumps.r.clone(),
+            pump_n: p.pumps.n.clone(),
+            solver: SolverScalars::default(),
             htime: 0,
             hydstep: 0,
             rtime,

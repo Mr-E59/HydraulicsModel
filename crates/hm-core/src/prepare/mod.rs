@@ -4,7 +4,7 @@
 //! flattened patterns and curves for streaming lookups. Immutable during a
 //! run.
 
-mod coeffs;
+pub(crate) mod coeffs;
 mod genmmd;
 pub mod sparse;
 mod validate;
@@ -41,6 +41,10 @@ pub struct Prepared {
     pub link_r: Vec<f64>,
     /// Node leakage coefficients per junction (`cfa`, `cva`), if any pipe leaks.
     pub leakage: Option<(Vec<f64>, Vec<f64>)>,
+    /// Pump index of each link (`u32::MAX` if not a pump): EPANET's `findpump`.
+    pub pump_of_link: Vec<u32>,
+    /// Valve index of each link (`u32::MAX` if not a valve): `findvalve`.
+    pub valve_of_link: Vec<u32>,
 }
 
 impl Prepared {
@@ -73,8 +77,18 @@ impl Prepared {
             curve_start.push(curve_x.len() as u32);
         }
         let link_r = coeffs::resistance(m, libm);
+        let mut pump_of_link = vec![u32::MAX; m.links.len()];
+        for (i, &l) in m.pumps.link.iter().enumerate() {
+            pump_of_link[l as usize] = i as u32;
+        }
+        let mut valve_of_link = vec![u32::MAX; m.links.len()];
+        for (i, &l) in m.valves.link.iter().enumerate() {
+            valve_of_link[l as usize] = i as u32;
+        }
         let leakage = coeffs::leakage(m, libm);
         Ok(Prepared {
+            pump_of_link,
+            valve_of_link,
             link_r,
             leakage,
             pumps,
