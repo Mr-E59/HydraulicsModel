@@ -55,4 +55,6 @@ KY12 and NW_Model ship with `Duration 0` (one snapshot). The corpus runs each bo
 
 ## Corpus coverage gaps found by the M2 gate
 
+Closed on 8 Dec 2026 by `corpus/networks/coverage_dw_si.inp` (cases `coverage_dw`, `coverage_dw_1s`): with it, the minor-loss reordering below fails the gate at `links.km[2]`. The original finding:
+
 - Only one pipe in the whole corpus (`coverage`) has a nonzero minor-loss coefficient, and for it the operation order of `Km = 0.02517 * Km / D² / D²` does not change the result. A reordering of that expression passes every corpus case. Differential fuzzing of the importer (M9) should include minor losses on pipes and valves, D-W roughness with a roughness correlation factor (the `log` in `adjustdata`), emitters (the `pow` in `convertunits`) and tank volume curves.

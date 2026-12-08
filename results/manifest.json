@@ -9,7 +9,7 @@
   "glibc": "2.39"
  },
  "oracle": "oracle/build/epanet-oracle",
- "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+ "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
  "cases": [
   {
    "case": "net1",
@@ -26,7 +26,7 @@
    "nodes": 11,
    "links": 13,
    "eor_sha256": "b89bc3ddbb11f64b70961fa832a131a0ae8853601c5ddff154e937a29cde6c0a",
-   "seconds": 0.004
+   "seconds": 0.005
   },
   {
    "case": "net2",
@@ -77,7 +77,7 @@
    "nodes": 9,
    "links": 18,
    "eor_sha256": "2e69c7ddbc08647a02edecaf3749488266cf79bb6cff6fcef8525430dac65e2f",
-   "seconds": 0.004
+   "seconds": 0.005
   },
   {
    "case": "net1_1s",
@@ -97,7 +97,7 @@
    "nodes": 11,
    "links": 13,
    "eor_sha256": "99923a6b37ad40d0c7335f8c54fad352488126a5a7ba9fa2e8ce9efbd180f2ac",
-   "seconds": 0.29
+   "seconds": 0.261
   },
   {
    "case": "net1_1s_inp",
@@ -114,7 +114,7 @@
    "nodes": 11,
    "links": 13,
    "eor_sha256": "48ff5ac789627b8d0fd80ad4a8ef15360b304ad4ff5840c1e679f3b552d365b3",
-   "seconds": 0.299
+   "seconds": 0.241
   },
   {
    "case": "net3_1s",
@@ -134,7 +134,7 @@
    "nodes": 97,
    "links": 119,
    "eor_sha256": "b1334a6912098b74393769633ddb4f750131d3ed9cbf179400f4da444a225155",
-   "seconds": 0.894
+   "seconds": 1.091
   },
   {
    "case": "coverage_1s",
@@ -154,7 +154,44 @@
    "nodes": 9,
    "links": 18,
    "eor_sha256": "ee9bac08a0ec7cedaceb23104b228bff75e33c15ed9e2bbbef52e3641f57816d",
-   "seconds": 0.485
+   "seconds": 0.686
+  },
+  {
+   "case": "coverage_dw",
+   "input": "networks/coverage_dw_si.inp",
+   "input_sha256": "79103fe4800013b2b8b7bc48d050d414c865feb06f6cc9096b5707157ab06b5a",
+   "set": [],
+   "steps": 26,
+   "run_hash": "9b56e4787c089720",
+   "last_warning": 5,
+   "open_error": 0,
+   "openh_error": 0,
+   "error": 0,
+   "expected_error": false,
+   "nodes": 14,
+   "links": 23,
+   "eor_sha256": "83871040b58b808258d34d515da9b18cbfdcc5cf93d065a1e3e1a47b13a91c5e",
+   "seconds": 0.004
+  },
+  {
+   "case": "coverage_dw_1s",
+   "input": "networks/coverage_dw_si.inp",
+   "input_sha256": "79103fe4800013b2b8b7bc48d050d414c865feb06f6cc9096b5707157ab06b5a",
+   "set": [
+    "HYDSTEP=1",
+    "RULESTEP=1"
+   ],
+   "steps": 86401,
+   "run_hash": "a915a46e6a47528c",
+   "last_warning": 5,
+   "open_error": 0,
+   "openh_error": 0,
+   "error": 0,
+   "expected_error": false,
+   "nodes": 14,
+   "links": 23,
+   "eor_sha256": "fe4915ca31071142cc92ac9f6c2a60a9089a784752898a4af647b877317d1738",
+   "seconds": 0.79
   },
   {
    "case": "ky12_snapshot",
@@ -171,7 +208,7 @@
    "nodes": 2355,
    "links": 2463,
    "eor_sha256": "612e95c33c5e98ed09a63b43f1da74c7bbed84309231506067f1f138636c4642",
-   "seconds": 0.012
+   "seconds": 0.014
   },
   {
    "case": "ky12_24h",
@@ -190,7 +227,7 @@
    "nodes": 2355,
    "links": 2463,
    "eor_sha256": "936534a38f419c02b54b2bd6d94fc687fa4fa8c3a43458603af2a7848a58e5ee",
-   "seconds": 0.069
+   "seconds": 0.083
   },
   {
    "case": "nw_model_snapshot",
@@ -207,7 +244,7 @@
    "nodes": 8569,
    "links": 9982,
    "eor_sha256": "dd3c08e69185f4e3125326d85cf25794ddbb69700f820cba3e45ffe35dca2778",
-   "seconds": 0.089
+   "seconds": 0.113
   },
   {
    "case": "nw_model_24h",
@@ -226,7 +263,7 @@
    "nodes": 8569,
    "links": 9982,
    "eor_sha256": "be267bc3a1d5d4e5f4a2497aeed81f0b61ba395ee311e6977c95d904e41bf453",
-   "seconds": 0.131
+   "seconds": 0.204
   },
   {
    "case": "pacific_city",
@@ -243,7 +280,7 @@
    "nodes": 8724,
    "links": 9660,
    "eor_sha256": "9260c5d627c64eedbd846734f44b2344c3028bc4ac186221a0312342ab9b0dc9",
-   "seconds": 1.152
+   "seconds": 1.255
   },
   {
    "case": "bwsn2",
@@ -260,7 +297,7 @@
    "nodes": 12527,
    "links": 14831,
    "eor_sha256": "a811051efae46b5f3346f2271d75a09e977ca119150850c899d3ee202249d3e2",
-   "seconds": 0.41
+   "seconds": 0.504
   },
   {
    "case": "bwsn2_r100",
@@ -277,7 +314,7 @@
    "nodes": 12527,
    "links": 14831,
    "eor_sha256": "b03cb0ae3d78a3311f63b326332d6b89c3a8537afc6f07d6335f878d73657d0d",
-   "seconds": 0.417
+   "seconds": 0.426
   },
   {
    "case": "grid57460",
@@ -294,7 +331,7 @@
    "nodes": 28900,
    "links": 57460,
    "eor_sha256": "ee65601f25fe830892fc4347e45815252d3c0bef5b85bbcbf1fd0069edd9bc02",
-   "seconds": 12.411
+   "seconds": 14.639
   },
   {
    "case": "ltown_7d",
@@ -311,7 +348,7 @@
    "nodes": 785,
    "links": 909,
    "eor_sha256": "f488631704b37cedd5174b3a39a149fe702b55f4bebeeea85d7babdbbf8d7d2a",
-   "seconds": 0.175
+   "seconds": 0.214
   },
   {
    "case": "ky12_1s_1h",
@@ -332,7 +369,7 @@
    "nodes": 2355,
    "links": 2463,
    "eor_sha256": "65e000225142c1fae03cbce287b5749a3fe1bf2fd605bab7e3e8224ddaad9cd2",
-   "seconds": 0.83
+   "seconds": 0.916
   },
   {
    "case": "bwsn2_r100_1s_1h",
@@ -353,7 +390,7 @@
    "nodes": 12527,
    "links": 14831,
    "eor_sha256": "b7c2329e7e8dc2593fee9ff816b11e084c1557ac67f2f5cace87d7f83d824132",
-   "seconds": 7.584
+   "seconds": 7.876
   },
   {
    "case": "ltown_1s_6h",
@@ -374,7 +411,7 @@
    "nodes": 785,
    "links": 909,
    "eor_sha256": "0932bca271d4d5e2ce66af23af7cdfab55225106829c3d89bb763a831b0573a8",
-   "seconds": 1.631
+   "seconds": 1.927
   },
   {
    "case": "pacific_1s_1h",
@@ -395,7 +432,7 @@
    "nodes": 8724,
    "links": 9660,
    "eor_sha256": "6409a318015de81e9652962a9aa6249d5642050b633e62cd5c9407d267071389",
-   "seconds": 5.812
+   "seconds": 5.872
   },
   {
    "case": "exnet_raw",
@@ -412,7 +449,7 @@
    "nodes": 1894,
    "links": 2467,
    "eor_sha256": "b3d1cc6878ad63f6cb111913b4bf0a25aa3f7aa1031948f38f4ef018a849e8ec",
-   "seconds": 0.005
+   "seconds": 0.006
   },
   {
    "case": "exnet_fixed",
@@ -429,7 +466,7 @@
    "nodes": 1894,
    "links": 2467,
    "eor_sha256": "c153a88c6cd8d7a95e873650cb1e6f03bebc1d7db7ac62ee69c3b30d8a7909a2",
-   "seconds": 0.007
+   "seconds": 0.009
   }
  ]
 }
