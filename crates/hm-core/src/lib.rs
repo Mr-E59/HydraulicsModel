@@ -19,6 +19,7 @@
 pub mod mode;
 pub mod model;
 pub mod prepare;
+pub mod solver;
 pub mod state;
 
 pub use mode::Mode;
