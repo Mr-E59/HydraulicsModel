@@ -87,3 +87,16 @@ Found while building `corpus/networks/features/` (see its README). All of these 
 - **A PSV goes ACTIVE only when its downstream head is below its setting**, and closes only on reverse flow. With fixed demands and no other supply downstream, a throttling PSV drives the downstream head to absurd values; `valves_all.inp` gives the PSV zone a low-head second supply for that reason.
 - **Two pressure valves may not share the same node pair** (error 220); parallel PRVs need a short pipe between them.
 - **`[DEMANDS]` category names are read from the trailing `;` comment.** A third token is always taken as a pattern name (error 205 if it doesn't exist).
+
+## `[REPORT] STATUS` changes exported state (found in M4 step 3)
+
+`runhyd` calls `writehydstat()` after every solve when `[REPORT] STATUS` is YES or FULL (`Statflag > 0`). Besides writing report lines, it updates `OldStatus`, and `OldStatus` is one of the exported step arrays:
+
+- each tank's old status becomes CLOSED (|net inflow| < 0.001), EMPTYING, OVERFLOWING (inflow and head within 0.001 of Hmax) or FILLING;
+- each link's old status becomes its current status.
+
+With `STATUS NO` (the default), `OldStatus` keeps its initial values (link statuses from `EN_initH`, tanks TEMPCLOSED). KY12 and NW_Model set `Status Full`, GRID57460 sets `No`. So the importer keeps this "report" option in the model (`Model::report_status`), and the oracle's model dump records it (`report.statflag`). Every other use of `Statflag` only writes to the report.
+
+## When energy and the flow balance first appear in a dump
+
+A step record is captured after `EN_runH` and before `EN_nextH`. Pump energy (`getallpumpsenergy`, `addenergy`) and the flow balance (`updateflowbalance`) are updated by `EN_nextH`, so step k's record shows them as accumulated up to step k-1: zeros at step 0. A one-step run never exports them, and the end-of-run normalisation (`endflowbalance`, the ratio) is never in any record. The engine's energy and flow-balance code is therefore first checked by the manifest from step 1 of a multi-step case (M5).
