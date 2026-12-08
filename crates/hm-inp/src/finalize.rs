@@ -452,6 +452,7 @@ pub(crate) fn finalize(mut p: Parser, libm: &dyn Libm) -> Result<Model, i32> {
     m.qual.trace_node = p.qual.trace_node.map(|t| t - 1);
     m.units = Units { system: p.unitsflag, flow: p.flowflag, pressure: p.pressflag, ucf };
     m.meta.title = std::mem::take(&mut p.title);
+    m.report_status = p.report_status;
     Ok(m)
 }
 

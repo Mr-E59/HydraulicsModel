@@ -16,7 +16,7 @@
 //! or failure; 2 = runtime error; 3 = the engine cannot run this yet.
 
 use hm_cli::check::{self, CheckOptions, Status};
-use hm_cli::dump::{DumpOptions, write_dump};
+use hm_cli::dump::{DumpError, DumpOptions, write_dump};
 use hm_cli::model_dump::{ModelDumpInfo, model_dump};
 use hm_cli::{engine, platform};
 use hm_core::Mode;
@@ -71,15 +71,7 @@ fn cmd_dump(args: &[String]) -> Result<(), Fail> {
             }
             "--level" => {
                 let v = value(args, &mut i)?;
-                o.level = match Level::parse(v) {
-                    Some(Level::Iter) => {
-                        return Err(Fail::NotImplemented(
-                            "--level iter needs the solver's iteration hook (milestone M4)".into(),
-                        ));
-                    }
-                    Some(l) => l,
-                    None => return Err(Fail::Usage(format!("unknown level {v}"))),
-                };
+                o.level = Level::parse(v).ok_or_else(|| Fail::Usage(format!("unknown level {v}")))?;
             }
             "--from-step" => o.from_step = int(value(args, &mut i)?, "--from-step")?,
             "--to-step" => o.to_step = int(value(args, &mut i)?, "--to-step")?,
@@ -101,7 +93,15 @@ fn cmd_dump(args: &[String]) -> Result<(), Fail> {
     }
     let mut src = engine::open(&input, &o.settings, mode).map_err(|u| Fail::NotImplemented(u.to_string()))?;
     let f = fs::File::create(&out).map_err(|e| Fail::Runtime(format!("{}: {e}", out.display())))?;
-    let end = write_dump(src.as_mut(), &o, BufWriter::new(f)).map_err(|e| Fail::Runtime(e.to_string()))?;
+    let end = match write_dump(src.as_mut(), &o, BufWriter::new(f)) {
+        Ok(end) => end,
+        Err(DumpError::Unavailable(m)) => {
+            // no partial dumps: a file without an end record is useless
+            let _ = fs::remove_file(&out);
+            return Err(Fail::NotImplemented(m));
+        }
+        Err(e) => return Err(Fail::Runtime(e.to_string())),
+    };
     let name = if o.case.is_empty() { &o.input } else { &o.case };
     println!("{name}: {} steps, run hash {:016x}, last code {}", end.n_steps, end.run_hash, end.last_code);
     Ok(())

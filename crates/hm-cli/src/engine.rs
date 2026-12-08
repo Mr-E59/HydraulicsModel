@@ -4,8 +4,9 @@
 //! solver in M4. [`open`] reports which part is missing, so `hm check` can
 //! say "not run" instead of failing.
 
-use crate::dump::{DumpSource, OpenCodes};
-use hm_core::{Mode, Model, ModelSource, Prepared, TimeParam};
+use crate::dump::{DumpSource, IterSink, OpenCodes};
+use hm_core::solver::{IterHook, NoHook, Workspace, next_hyd, run_hyd};
+use hm_core::{Mode, Model, ModelSource, Prepared, State, TimeParam};
 use hm_math::{Libm, SoftLibm, SystemLibm};
 use hm_oracle_format::{ArrayData, Counts, StepArray};
 use std::fmt;
@@ -114,7 +115,8 @@ pub fn import(input: &[u8], settings: &[(String, String)], mode: Mode) -> Result
     Ok(Opened { model: Some(model), prepared, codes })
 }
 
-/// Open a case for a run: import, apply settings, prepare hydraulics.
+/// Open a case for a run: import, apply settings, prepare hydraulics,
+/// initialise the state (`EN_open`, `--set`, `EN_openH`, `EN_initH`).
 pub fn open(input: &[u8], settings: &[(String, String)], mode: Mode) -> Result<Box<dyn DumpSource>, Unavailable> {
     let opened = import(input, settings, mode)?;
     // An input or set-up error is a result, not a failure: the dump gets an
@@ -122,7 +124,176 @@ pub fn open(input: &[u8], settings: &[(String, String)], mode: Mode) -> Result<B
     if opened.codes.fatal().is_some() {
         return Ok(Box::new(FailedOpen { codes: opened.codes }));
     }
-    Err(Unavailable::NotImplemented("the hydraulic solver (milestone M4) is not implemented yet".into()))
+    let (model, prepared) = (opened.model.unwrap(), opened.prepared.unwrap());
+    Ok(Box::new(EngineSource::new(model, prepared, opened.codes, mode)))
+}
+
+/// The engine behind the dump loop: one `run_h` is `EN_runH`, one `next_h`
+/// is `EN_nextH`.
+pub struct EngineSource {
+    model: Model,
+    prepared: Prepared,
+    state: State,
+    ws: Workspace,
+    mode: Mode,
+    codes: OpenCodes,
+    counts: Counts,
+    // step arrays that are not stored in this form in the state
+    int_scalars: [i64; 3],
+    solver_scalars: [f64; 8],
+    link_status: Vec<u8>,
+    old_status: Vec<u8>,
+    pump_energy: Vec<f64>,
+}
+
+impl EngineSource {
+    fn new(model: Model, prepared: Prepared, codes: OpenCodes, mode: Mode) -> Self {
+        let state = State::init(&model, &prepared);
+        let ws = Workspace::new(&model, &prepared);
+        let counts = Counts {
+            nodes: model.nodes.len(),
+            links: model.links.len(),
+            junctions: model.njuncs(),
+            tanks: model.tanks.len(),
+            pumps: model.pumps.link.len(),
+            coeffs: prepared.sparse.ncoeffs,
+        };
+        let mut e = EngineSource {
+            link_status: vec![0; model.links.len()],
+            old_status: vec![0; model.links.len() + model.tanks.len()],
+            pump_energy: vec![0.0; 8 * model.pumps.link.len()],
+            model,
+            prepared,
+            state,
+            ws,
+            mode,
+            codes,
+            counts,
+            int_scalars: [0; 3],
+            solver_scalars: [0.0; 8],
+        };
+        e.refresh();
+        e
+    }
+
+    fn libm(&self) -> &'static dyn Libm {
+        match self.mode {
+            Mode::D0 => &SystemLibm,
+            Mode::Portable => &SoftLibm,
+        }
+    }
+
+    /// Copy the state into the dump's array layouts.
+    fn refresh(&mut self) {
+        let s = &self.state;
+        self.int_scalars = [s.htime, s.solver.iterations, s.solver.deficient_nodes];
+        let v = &s.solver;
+        self.solver_scalars = [
+            v.relative_error,
+            v.max_head_error,
+            v.max_flow_change,
+            v.demand_reduction,
+            v.leakage_loss,
+            v.relax_factor,
+            v.dsystem,
+            v.emax,
+        ];
+        for (d, x) in self.link_status.iter_mut().zip(&s.link_status) {
+            *d = x.code() as u8;
+        }
+        for (d, x) in self.old_status.iter_mut().zip(&s.old_status) {
+            *d = x.code() as u8;
+        }
+        for (i, e) in s.energy.iter().enumerate() {
+            self.pump_energy[8 * i..8 * i + 8].copy_from_slice(&e.fields());
+        }
+    }
+}
+
+/// Forwards the solver's iteration hook to a dump's iteration sink.
+struct HookToSink<'a> {
+    sink: &'a mut dyn IterSink,
+    nj: usize,
+    ncoeffs: usize,
+    status: Vec<u8>,
+}
+
+impl IterHook for HookToSink<'_> {
+    fn iteration(&mut self, stage: u8, iter: i32, code: i32, s: &State, w: &Workspace) {
+        for (d, x) in self.status.iter_mut().zip(&s.link_status) {
+            *d = x.code() as u8;
+        }
+        let arrays = [
+            ArrayData::F64(&w.p),
+            ArrayData::F64(&w.y),
+            ArrayData::F64(&w.aii[1..=self.nj]),
+            ArrayData::F64(&w.aij[1..=self.ncoeffs]),
+            ArrayData::F64(&w.f[1..=self.nj]),
+            ArrayData::F64(&w.xflow),
+            ArrayData::F64(&s.link_flow),
+            ArrayData::F64(&s.node_head),
+            ArrayData::U8(&self.status),
+        ];
+        self.sink.record(iter, stage, code, &arrays);
+    }
+}
+
+impl DumpSource for EngineSource {
+    fn counts(&self) -> Counts {
+        self.counts
+    }
+    fn node_ids(&self) -> &[String] {
+        &self.model.meta.node_ids
+    }
+    fn link_ids(&self) -> &[String] {
+        &self.model.meta.link_ids
+    }
+    fn codes(&self) -> OpenCodes {
+        self.codes
+    }
+    fn run_h(&mut self, iters: Option<&mut dyn IterSink>) -> (i64, i32) {
+        let libm = self.libm();
+        let r = match iters {
+            Some(sink) => {
+                let mut hook = HookToSink {
+                    sink,
+                    nj: self.counts.junctions,
+                    ncoeffs: self.counts.coeffs,
+                    status: vec![0; self.counts.links],
+                };
+                run_hyd(&self.model, &self.prepared, &mut self.state, &mut self.ws, libm, &mut hook)
+            }
+            None => run_hyd(&self.model, &self.prepared, &mut self.state, &mut self.ws, libm, &mut NoHook),
+        };
+        self.refresh();
+        (r.t, r.code)
+    }
+    fn step_array(&self, a: StepArray) -> ArrayData<'_> {
+        let s = &self.state;
+        match a {
+            StepArray::IntScalars => ArrayData::I64(&self.int_scalars),
+            StepArray::SolverScalars => ArrayData::F64(&self.solver_scalars),
+            StepArray::FlowBalance => ArrayData::F64(&s.flow_balance),
+            StepArray::NodeHead => ArrayData::F64(&s.node_head),
+            StepArray::NodeDemand => ArrayData::F64(&s.node_demand),
+            StepArray::FullDemand => ArrayData::F64(&s.full_demand),
+            StepArray::DemandFlow => ArrayData::F64(&s.demand_flow),
+            StepArray::EmitterFlow => ArrayData::F64(&s.emitter_flow),
+            StepArray::LeakageFlow => ArrayData::F64(&s.leakage_flow),
+            StepArray::LinkFlow => ArrayData::F64(&s.link_flow),
+            StepArray::LinkSetting => ArrayData::F64(&s.link_setting),
+            StepArray::LinkStatus => ArrayData::U8(&self.link_status),
+            StepArray::OldStatus => ArrayData::U8(&self.old_status),
+            StepArray::TankVolume => ArrayData::F64(&s.tank_v),
+            StepArray::PumpEnergy => ArrayData::F64(&self.pump_energy),
+        }
+    }
+    fn next_h(&mut self) -> Result<(i64, i32), String> {
+        let libm = self.libm();
+        let r = next_hyd(&self.model, &self.prepared, &mut self.state, libm);
+        self.refresh();
+        r
+    }
 }
 
 /// A case that failed at input or set-up: its dump has only an `X` record.
@@ -144,13 +315,13 @@ impl DumpSource for FailedOpen {
     fn codes(&self) -> OpenCodes {
         self.codes
     }
-    fn run_h(&mut self) -> (i64, i32) {
+    fn run_h(&mut self, _: Option<&mut dyn IterSink>) -> (i64, i32) {
         unreachable!("a failed open has no steps")
     }
     fn step_array(&self, _: StepArray) -> ArrayData<'_> {
         unreachable!("a failed open has no steps")
     }
-    fn next_h(&mut self) -> (i64, i32) {
+    fn next_h(&mut self) -> Result<(i64, i32), String> {
         unreachable!("a failed open has no steps")
     }
 }
@@ -168,10 +339,15 @@ mod tests {
     }
 
     #[test]
-    fn engine_reports_missing_solver() {
-        let inp = b"[JUNCTIONS]\nJ1 10\n[RESERVOIRS]\nR1 100\n[PIPES]\nP1 R1 J1 100 12 100\n[END]\n";
-        let e = open(inp, &[], Mode::D0).err().unwrap();
-        assert!(matches!(e, Unavailable::NotImplemented(m) if m.contains("M4")));
+    fn snapshot_runs_and_extended_period_stops_cleanly() {
+        let inp = b"[JUNCTIONS]\nJ1 10 1\n[RESERVOIRS]\nR1 100\n[PIPES]\nP1 R1 J1 100 12 100\n[END]\n";
+        let mut src = open(inp, &[], Mode::D0).ok().unwrap();
+        let (t, code) = src.run_h(None);
+        assert_eq!((t, code), (0, 0));
+        assert_eq!(src.next_h(), Ok((0, 0)));
+        let mut src = open(inp, &[("DURATION".into(), "3600".into())], Mode::D0).ok().unwrap();
+        src.run_h(None);
+        assert!(src.next_h().unwrap_err().contains("M5"));
     }
 
     #[test]

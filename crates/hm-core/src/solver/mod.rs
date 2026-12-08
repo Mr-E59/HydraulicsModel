@@ -12,6 +12,7 @@
 
 mod coeffs;
 mod linsolve;
+mod outputs;
 mod status;
 
 use crate::model::field::{HEAD, VOLUME};
@@ -91,9 +92,8 @@ struct Hydbalance {
     maxflowchange: f64,
 }
 
-/// Result of one `runhyd`: the time and EPANET's code from `hydsolve`
-/// (0, or 110 for an ill-conditioned matrix). Warning codes come later
-/// (M4 step 3).
+/// Result of one `runhyd`: the time and EPANET's code: 110 for an
+/// ill-conditioned matrix, else the warning code (0, 1, 2, 4, 5, 6).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RunResult {
     /// Hydraulic time (s).
@@ -292,8 +292,8 @@ fn controls(c: &Ctx<'_>, s: &mut State) -> i32 {
     setsum
 }
 
-/// `runhyd()` up to and including `hydsolve`: demands, controls, the Newton
-/// iterations. (Warning codes and the halt flag are M4 step 3.)
+/// `runhyd()`: demands, controls, the Newton iterations, then the halt flag
+/// and the warning code.
 pub fn run_hyd(
     m: &Model,
     p: &Prepared,
@@ -306,8 +306,41 @@ pub fn run_hyd(
     let t = s.htime;
     demands(&c, s);
     controls(&c, s);
-    let (code, iter, relerr) = hydsolve(&c, s, w, hook);
+    let (mut code, iter, relerr) = hydsolve(&c, s, w, hook);
+    if code == 0 {
+        if m.report_status > 0 {
+            outputs::writehydstat(&c, s);
+        }
+        if relerr > m.hyd.hacc && m.hyd.extra_iter == -1 {
+            s.halt = true;
+        }
+        code = outputs::writehydwarn(&c, s, iter, relerr);
+    }
     RunResult { t, code, iterations: iter, relerr }
+}
+
+/// `nexthyd()`: pump energy, the next time step, energy and flow-balance
+/// accounting, the clock. Returns (time step, code). Only the end of a run
+/// is ported yet (a snapshot, or a halted run); advancing to another time
+/// (`timestep()`: tank levels, control and rule timing) is M5.
+pub fn next_hyd(m: &Model, p: &Prepared, s: &mut State, libm: &dyn Libm) -> Result<(i64, i32), String> {
+    let c = Ctx { m, p, libm, nj: m.njuncs() };
+    let tnow = s.htime;
+    outputs::getallpumpsenergy(&c, s);
+    if s.halt {
+        s.htime = m.times.dur;
+    }
+    let hydstep = 0;
+    if s.htime < m.times.dur {
+        return Err("advancing to the next time step (timestep(), milestone M5) is not implemented yet".into());
+    }
+    if m.times.dur == 0 {
+        outputs::addenergy(&c, s, 0);
+    }
+    outputs::updateflowbalance(&c, s, hydstep);
+    outputs::endflowbalance(s, tnow);
+    s.htime += 1;
+    Ok((hydstep, 0))
 }
 
 /// `hydsolve()`: returns (error code, trials, relative error).
@@ -380,7 +413,16 @@ fn hydsolve(c: &Ctx<'_>, s: &mut State, w: &mut Workspace, hook: &mut dyn IterHo
         }
         iter += 1;
     }
-    let code = if errcode > 0 { 110 } else { 0 };
+    // Iterations ended. On an ill-conditioned matrix EPANET calls
+    // writehyderr(), which calls writehydstat() unconditionally (whatever
+    // [REPORT] STATUS says), so OldStatus takes its report-time values here,
+    // before the junction outflows below are saved (docs/EPANET_ISSUES.md).
+    let code = if errcode > 0 {
+        outputs::writehydstat(c, s);
+        110
+    } else {
+        0
+    };
     for i in 0..nj {
         s.node_demand[i] = s.demand_flow[i] + s.emitter_flow[i] + s.leakage_flow[i];
     }

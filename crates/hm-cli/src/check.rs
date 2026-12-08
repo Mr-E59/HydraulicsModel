@@ -15,7 +15,7 @@
 //! Cases that do not match yet (and are not listed) are reported, not failed;
 //! until the engine runs (M4) every case is "not run".
 
-use crate::dump::{DumpOptions, write_dump};
+use crate::dump::{DumpError, DumpOptions, write_dump};
 use crate::engine;
 use hm_core::Mode;
 use hm_oracle_format::{Level, read_summary};
@@ -223,8 +223,13 @@ fn run_case(o: &CheckOptions, c: &Value, m: Option<&Value>) -> Status {
         Ok(f) => f,
         Err(e) => return Status::Failed(format!("{}: {e}", out.display())),
     };
-    if let Err(e) = write_dump(src.as_mut(), &opts, BufWriter::new(file)) {
-        return Status::Failed(e.to_string());
+    match write_dump(src.as_mut(), &opts, BufWriter::new(file)) {
+        Ok(_) => {}
+        Err(DumpError::Unavailable(m)) => {
+            let _ = fs::remove_file(&out);
+            return Status::NotRun(m);
+        }
+        Err(e) => return Status::Failed(e.to_string()),
     }
     compare(&out, m)
 }
@@ -238,7 +243,17 @@ pub fn compare(dump: &Path, m: &Value) -> Status {
     let mut diffs = vec![];
     if m["expected_error"].as_bool() == Some(true) {
         let want = m["error"].as_i64().unwrap_or(-1);
-        let got = if h.open_error > 100 { h.open_error } else { h.openh_error };
+        // Same rule as tools/run_cases.py: an input error, else a set-up error,
+        // else a run-time error (EN_runH code above 100, e.g. 110).
+        let got = if h.open_error > 100 {
+            h.open_error
+        } else if h.openh_error != 0 {
+            h.openh_error
+        } else if end.last_code > 100 {
+            end.last_code
+        } else {
+            0
+        };
         if got as i64 != want {
             diffs.push(format!("error {got}, expected {want}"));
         }

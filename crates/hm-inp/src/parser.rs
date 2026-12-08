@@ -322,6 +322,7 @@ pub(crate) struct Parser {
     pub times: Times,
     pub def_pat_id: Vec<u8>,
     pub title: Vec<String>,
+    pub report_status: u8,
     // current line
     tok: Vec<Vec<u8>>,
     comment: Vec<u8>,
@@ -402,6 +403,7 @@ impl Parser {
             times: Times::epanet_defaults(),
             def_pat_id: b"1".to_vec(),
             title: vec![],
+            report_status: 0,
             tok: vec![],
             comment: vec![],
         }
@@ -1750,7 +1752,22 @@ impl Parser {
             }
             return Ok(());
         }
-        if matches(t0, "STATUS") || matches(t0, "SUMM") || matches(t0, "MESS") || matches(t0, "ENER") {
+        if matches(t0, "STATUS") {
+            // three independent tests, as in input3.c
+            let tn = self.t(n).to_vec();
+            let tn = tn.as_slice();
+            if matches(tn, "NO") {
+                self.report_status = 0;
+            }
+            if matches(tn, "YES") {
+                self.report_status = 1;
+            }
+            if matches(tn, "FULL") {
+                self.report_status = 2;
+            }
+            return Ok(());
+        }
+        if matches(t0, "SUMM") || matches(t0, "MESS") || matches(t0, "ENER") {
             return Ok(());
         }
         if matches(t0, "NODE") {

@@ -53,6 +53,7 @@ Every stage holds a full network snapshot, so a later stage shows what that step
 | `times` | every `Times` field (s) |
 | `hydraul` | hydraulic options: tolerances, exponents, PDA limits, `dmult`, `viscos`, `spgrav`, energy defaults, `def_pat`, `epat`, `demand_model`, `formflag`, `emit_back_flag`, `max_iter`, `extra_iter`, `check_freq`, `max_check` |
 | `quality` | `qualflag`, `trace_node`, `chem_name`, `chem_units`, `ctol`, `diffus`, `rfactor`, reaction orders, `kbulk`, `kwall`, `climit` |
+| `report` | `statflag` (`[REPORT] STATUS`: 0 no, 1 yes, 2 full). Not a report-only option: with 1 or 2, `writehydstat` updates `OldStatus`, which is exported state |
 | `units` | `unitsflag`, `flowflag`, `pressflag`, `ucf` (all 21 `Ucf` factors) |
 
 Not included (cold data that never reaches hydraulics): comments, report options and fields, labels, backdrop, link vertices, title.

@@ -9,7 +9,7 @@
 //! Needs `tools/setup.sh` to have run.
 
 use hm_cli::check::{Status, compare};
-use hm_cli::dump::{DumpOptions, DumpSource, OpenCodes, write_dump};
+use hm_cli::dump::{DumpOptions, DumpSource, IterSink, OpenCodes, write_dump};
 use hm_cli::engine::FailedOpen;
 use hm_oracle_format::{ArrayData, Counts, Dump, Level, StepArray};
 use serde_json::Value;
@@ -58,7 +58,7 @@ impl DumpSource for ReplaySource {
         let h = &self.d.header;
         OpenCodes { open_error: h.open_error, setting_error: h.setting_error, openh_error: h.openh_error }
     }
-    fn run_h(&mut self) -> (i64, i32) {
+    fn run_h(&mut self, _: Option<&mut dyn IterSink>) -> (i64, i32) {
         let s = &self.d.steps[self.next].info;
         (s.t, s.run_code)
     }
@@ -66,10 +66,10 @@ impl DumpSource for ReplaySource {
         let k = StepArray::ALL.iter().position(|x| *x == a).unwrap();
         ArrayData::Raw(&self.d.steps[self.next].full.as_ref().unwrap()[k])
     }
-    fn next_h(&mut self) -> (i64, i32) {
+    fn next_h(&mut self) -> Result<(i64, i32), String> {
         let s = self.d.steps[self.next].info;
         self.next += 1;
-        (s.tstep, s.next_code)
+        Ok((s.tstep, s.next_code))
     }
 }
 

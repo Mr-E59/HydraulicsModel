@@ -49,6 +49,14 @@ pub struct State {
     pub pump_n: Vec<f64>,
     /// Solver results of the last solve (`SolverScalars`, `IntScalars`).
     pub solver: SolverScalars,
+    /// Pump energy statistics, one record per pump.
+    pub energy: Vec<PumpEnergy>,
+    /// Flow balance over the run: total inflow, total outflow, consumer,
+    /// emitter, leakage, deficit and storage demand, ratio.
+    pub flow_balance: [f64; 8],
+    /// Set when a step does not converge and `Unbalanced Stop` is in force:
+    /// the run ends after this step.
+    pub halt: bool,
     /// Current hydraulic time (s).
     pub htime: i64,
     /// Actual hydraulic step (s).
@@ -71,6 +79,36 @@ pub struct SolverScalars {
     pub emax: f64,
     pub iterations: i64,
     pub deficient_nodes: i64,
+}
+
+/// A pump's energy statistics (EPANET `Senergy`), in the dump's field order.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[allow(missing_docs)]
+pub struct PumpEnergy {
+    pub time_on_line: f64,
+    pub efficiency: f64,
+    pub kwhrs_per_flow: f64,
+    pub kwhrs: f64,
+    pub max_kwatts: f64,
+    pub total_cost: f64,
+    pub current_power: f64,
+    pub current_effic: f64,
+}
+
+impl PumpEnergy {
+    /// The eight fields as the dump writes them.
+    pub fn fields(&self) -> [f64; 8] {
+        [
+            self.time_on_line,
+            self.efficiency,
+            self.kwhrs_per_flow,
+            self.kwhrs,
+            self.max_kwatts,
+            self.total_cost,
+            self.current_power,
+            self.current_effic,
+        ]
+    }
 }
 
 /// `initlinkflow(i, s, k)`.
@@ -157,6 +195,9 @@ impl State {
             pump_r: p.pumps.r.clone(),
             pump_n: p.pumps.n.clone(),
             solver: SolverScalars::default(),
+            energy: vec![PumpEnergy::default(); m.pumps.link.len()],
+            flow_balance: [0.0; 8],
+            halt: false,
             htime: 0,
             hydstep: 0,
             rtime,
