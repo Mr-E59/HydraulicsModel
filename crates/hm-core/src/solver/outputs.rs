@@ -235,7 +235,8 @@ pub(crate) fn endflowbalance(s: &mut State, tfinal: i64) {
 }
 
 /// The state effect of `writehydstat()` (report.c), which runs after every
-/// solve when `[REPORT] STATUS` is YES or FULL: old tank statuses become
+/// solve when `[REPORT] STATUS` is YES or FULL, and also, unconditionally,
+/// when a solve fails with error 110 (via `writehyderr()`): old tank statuses become
 /// FILLING/EMPTYING/OVERFLOWING/CLOSED from the tank's net inflow, and old
 /// link statuses become the current ones. `OldStatus` is exported, so this
 /// report option changes results (docs/EPANET_ISSUES.md).

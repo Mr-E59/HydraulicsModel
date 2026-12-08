@@ -413,7 +413,16 @@ fn hydsolve(c: &Ctx<'_>, s: &mut State, w: &mut Workspace, hook: &mut dyn IterHo
         }
         iter += 1;
     }
-    let code = if errcode > 0 { 110 } else { 0 };
+    // Iterations ended. On an ill-conditioned matrix EPANET calls
+    // writehyderr(), which calls writehydstat() unconditionally (whatever
+    // [REPORT] STATUS says), so OldStatus takes its report-time values here,
+    // before the junction outflows below are saved (docs/EPANET_ISSUES.md).
+    let code = if errcode > 0 {
+        outputs::writehydstat(c, s);
+        110
+    } else {
+        0
+    };
     for i in 0..nj {
         s.node_demand[i] = s.demand_flow[i] + s.emitter_flow[i] + s.leakage_flow[i];
     }

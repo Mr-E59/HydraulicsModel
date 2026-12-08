@@ -100,3 +100,8 @@ With `STATUS NO` (the default), `OldStatus` keeps its initial values (link statu
 ## When energy and the flow balance first appear in a dump
 
 A step record is captured after `EN_runH` and before `EN_nextH`. Pump energy (`getallpumpsenergy`, `addenergy`) and the flow balance (`updateflowbalance`) are updated by `EN_nextH`, so step k's record shows them as accumulated up to step k-1: zeros at step 0. A one-step run never exports them, and the end-of-run normalisation (`endflowbalance`, the ratio) is never in any record. The engine's energy and flow-balance code is therefore first checked by the manifest from step 1 of a multi-step case (M5).
+
+## Error 110 also runs the status report's state effect (found reviewing #10, 8 Dec 2026)
+
+When the linear solve fails (ill-conditioned matrix), `hydsolve()` calls `writehyderr()`, and that calls **`writehydstat(pr, 0, 0)` unconditionally**, whatever `[REPORT] STATUS` says. So on error 110 the exported `OldStatus` takes its report-time values: tanks become FILLING, EMPTYING, OVERFLOWING or CLOSED from their net inflow, and links take their current status. This happens before `hydsolve()` saves the junction outflows. Found with a gdb watchpoint on a tank's `OldStatus` while testing 229 random networks: all 33 that fail with 110 differed in `OldStatus` only, and none of the 45 corpus cases reached this path. `writehyderr()` also calls `disconnected()`, which only writes report lines (local arrays, no state). Case: `feat_ill_conditioned_110`.
+
