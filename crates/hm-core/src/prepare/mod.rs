@@ -4,6 +4,7 @@
 //! flattened patterns and curves for streaming lookups. Immutable during a
 //! run.
 
+mod coeffs;
 mod genmmd;
 pub mod sparse;
 mod validate;
@@ -36,6 +37,10 @@ pub struct Prepared {
     pub curve_x: Vec<f64>,
     /// All curve y values.
     pub curve_y: Vec<f64>,
+    /// Link flow resistance (`resistcoeff`, computed by `EN_initH`).
+    pub link_r: Vec<f64>,
+    /// Node leakage coefficients per junction (`cfa`, `cva`), if any pipe leaks.
+    pub leakage: Option<(Vec<f64>, Vec<f64>)>,
 }
 
 impl Prepared {
@@ -67,7 +72,11 @@ impl Prepared {
             curve_y.extend_from_slice(&c.y);
             curve_start.push(curve_x.len() as u32);
         }
+        let link_r = coeffs::resistance(m, libm);
+        let leakage = coeffs::leakage(m, libm);
         Ok(Prepared {
+            link_r,
+            leakage,
             pumps,
             curve_kind,
             sparse,
@@ -122,7 +131,20 @@ mod tests {
             m.links.kind.push(LinkType::Pipe);
             m.links.n1.push(a);
             m.links.n2.push(b);
-            m.links.km.push(0.0);
+            for f in [
+                &mut m.links.km,
+                &mut m.links.kb,
+                &mut m.links.kw,
+                &mut m.links.leak_area,
+                &mut m.links.leak_expan,
+                &mut m.links.init_setting,
+            ] {
+                f.push(0.0);
+            }
+            m.links.diam.push(1.0);
+            m.links.len.push(1000.0);
+            m.links.kc.push(100.0);
+            m.links.init_status.push(Status::Open);
         }
         m
     }
@@ -152,6 +174,7 @@ mod tests {
     fn parallel_links_share_a_coefficient_and_patterns_are_flattened() {
         // reservoir 2 -> junction 0 twice (parallel), junction 0 -> junction 1
         let mut m = net(2, &[(2, 0), (0, 2), (0, 1)]);
+        m.hyd.hexp = 1.852;
         m.patterns.push(Pattern { f: vec![0.5, 1.5] });
         let p = Prepared::new(&m, &SystemLibm).unwrap();
         assert_eq!(&p.sparse.ndx[1..], &[1, 1, 3]);

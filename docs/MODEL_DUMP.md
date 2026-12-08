@@ -64,4 +64,4 @@ Not included (cold data that never reaches hydraulics): comments, report options
 
 ### `inith` additions
 
-`state`: `node_head`, `node_demand`, `demand_flow`, `emitter_flow`, `leakage_flow`, `link_flow`, `link_setting`, `link_status`, `old_status` (links + tanks), `has_leakage`, and if there is leakage, `leak_cfa`, `leak_cva`.
+`state`: `node_head`, `node_demand`, `demand_flow`, `emitter_flow`, `leakage_flow`, `link_flow`, `link_setting`, `link_status`, `old_status` (links + tanks), `has_leakage`, and if there is leakage, `leak_cfa`, `leak_cva`, `leak_qfa`, `leak_qva` (junctions only: EPANET's `Leakage` array has `Njuncs + 1` entries; before 8 Dec 2026 the dump wrote `Nnodes` values and so read past its end for tanks and reservoirs).

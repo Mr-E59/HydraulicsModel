@@ -5,6 +5,9 @@
 //! - M3: the prepared data (validation and pump curve fits, minimum-degree
 //!   ordering, symbolic factorisation, adjacency lists) equals the `openh`
 //!   stage: `Order`, `Row`, `Ndx`, `XLNZ`, `NZSUB`, `LNZ` and the network;
+//! - M4 (first step): the initial hydraulic state (link resistance, initial
+//!   flows, statuses and settings, tank volumes, leakage coefficients)
+//!   equals the `inith` stage;
 //! - the error codes match (EXNET: 200 at input, 233 when hydraulics open).
 //!
 //! Needs `tools/setup.sh` (oracle built, full corpus fetched).
@@ -52,10 +55,14 @@ fn check_case(c: &Value) -> Result<(), String> {
         }
     }
     let (a, b) = (oracle["stages"].as_array().unwrap(), ours["stages"].as_array().unwrap());
-    // the oracle also has `inith` (M4); compare the stages hm writes
-    let want: Vec<&Value> = a.iter().filter(|s| s["stage"] != "inith").collect();
+    let want: Vec<&Value> = a.iter().collect();
+    for k in ["inith_error"] {
+        if oracle[k] != ours[k] {
+            return Err(format!("{name}: {k} {} (oracle) vs {} (hm)", oracle[k], ours[k]));
+        }
+    }
     if want.len() != b.len() {
-        return Err(format!("{name}: {} stages (oracle, without inith) vs {} (hm)", want.len(), b.len()));
+        return Err(format!("{name}: {} stages (oracle) vs {} (hm)", want.len(), b.len()));
     }
     for (x, y) in want.iter().zip(b) {
         if let Some(d) = first_difference(x, y, &format!("stages[{}]", x["stage"].as_str().unwrap())) {

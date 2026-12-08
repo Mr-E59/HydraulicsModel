@@ -59,6 +59,10 @@ Closed on 8 Dec 2026 by `corpus/networks/coverage_dw_si.inp` (cases `coverage_dw
 
 - Only one pipe in the whole corpus (`coverage`) has a nonzero minor-loss coefficient, and for it the operation order of `Km = 0.02517 * Km / D² / D²` does not change the result. A reordering of that expression passes every corpus case. Differential fuzzing of the importer (M9) should include minor losses on pipes and valves, D-W roughness with a roughness correlation factor (the `log` in `adjustdata`), emitters (the `pow` in `convertunits`) and tank volume curves.
 
+## `PI` depends on include order
+
+`types.h` defines `PI` as `M_PI` only if `<math.h>` was included before it, and as `3.141592654` otherwise. Every EPANET source file that uses `PI` includes `<math.h>` first (checked at 57d8bd8), so the engine uses `std::f64::consts::PI` throughout. Re-check this if the pinned commit changes.
+
 ## Warning codes and rule evaluation: what the feature networks showed (8 Dec 2026)
 
 Found while building `corpus/networks/features/` (see its README). All of these come from `report.c` (`writehydwarn`) and `rules.c` at 57d8bd8, and are visible in the feature cases.
