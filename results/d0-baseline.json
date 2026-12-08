@@ -3,7 +3,9 @@
   "matching": [
     "exnet_fixed",
     "exnet_raw",
+    "feat_ill_conditioned_110",
     "feat_pumps_halt",
+    "feat_random_cm_flowchange",
     "grid57460",
     "ky12_snapshot",
     "nw_model_snapshot"
