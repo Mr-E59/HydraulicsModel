@@ -51,6 +51,10 @@ pub struct Model {
     pub qual: QualOptions,
     /// Unit system, flow and pressure units, conversion factors.
     pub units: Units,
+    /// `[REPORT] STATUS` (0 no, 1 yes, 2 full). Not only a report option:
+    /// with 1 or 2 EPANET's status report updates `OldStatus` after every
+    /// solve, and `OldStatus` is exported state.
+    pub report_status: u8,
     /// Cold data.
     pub meta: ModelMeta,
 }
@@ -72,6 +76,7 @@ impl Model {
             hyd: HydOptions::default(),
             qual: QualOptions::default(),
             units: Units::default(),
+            report_status: 0,
             meta: ModelMeta { pattern_ids: vec![String::new()], ..Default::default() },
         }
     }

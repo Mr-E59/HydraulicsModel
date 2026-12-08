@@ -272,6 +272,7 @@ fn network_stage(m: &Model, stage: &str, prep: Option<&Prepared>, state: Option<
             "tank_order": hex(q.tank_order), "kbulk": hex(q.kbulk), "kwall": hex(q.kwall), "climit": hex(q.climit),
         }),
     );
+    st.insert("report".into(), json!({ "statflag": m.report_status }));
     let u = &m.units;
     st.insert(
         "units".into(),

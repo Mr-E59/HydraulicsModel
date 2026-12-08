@@ -270,6 +270,11 @@ static void md_options(Project *pr)
     mj_dbl("bulk_order", q->BulkOrder); mj_dbl("wall_order", q->WallOrder); mj_dbl("tank_order", q->TankOrder);
     mj_dbl("kbulk", q->Kbulk); mj_dbl("kwall", q->Kwall); mj_dbl("climit", q->Climit);
     mj_close('}');
+    /* Report status flag: with Status YES/FULL, writehydstat() updates
+       OldStatus, which is exported state (docs/EPANET_ISSUES.md). */
+    mj_okey("report");
+    mj_int("statflag", pr->report.Statflag);
+    mj_close('}');
     mj_okey("units");
     mj_int("unitsflag", ps->Unitsflag); mj_int("flowflag", ps->Flowflag); mj_int("pressflag", ps->Pressflag);
     mj_akey("ucf"); for (i = 0; i < MAXVAR; i++) mj_dblv(pr->Ucf[i]); mj_close(']');
