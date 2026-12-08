@@ -14,6 +14,7 @@ mod coeffs;
 mod linsolve;
 mod outputs;
 mod status;
+mod timestep;
 
 use crate::model::field::{HEAD, VOLUME};
 use crate::model::{ControlType, DemandModel, LinkType, Model, PumpType, Status};
@@ -319,27 +320,41 @@ pub fn run_hyd(
     RunResult { t, code, iterations: iter, relerr }
 }
 
-/// `nexthyd()`: pump energy, the next time step, energy and flow-balance
-/// accounting, the clock. Returns (time step, code). Only the end of a run
-/// is ported yet (a snapshot, or a halted run); advancing to another time
-/// (`timestep()`: tank levels, control and rule timing) is M5.
+/// `nexthyd()`: pump energy, the next time step (which also moves tank
+/// levels), energy and flow-balance accounting, the clock. Returns (time
+/// step, code). Rule-based controls (`ruletimestep`) are M6: a model with
+/// rules returns an error when it must advance.
 pub fn next_hyd(m: &Model, p: &Prepared, s: &mut State, libm: &dyn Libm) -> Result<(i64, i32), String> {
     let c = Ctx { m, p, libm, nj: m.njuncs() };
+    let t = &m.times;
     let tnow = s.htime;
     outputs::getallpumpsenergy(&c, s);
     if s.halt {
-        s.htime = m.times.dur;
+        s.htime = t.dur;
     }
-    let hydstep = 0;
-    if s.htime < m.times.dur {
-        return Err("advancing to the next time step (timestep(), milestone M5) is not implemented yet".into());
+    let mut hydstep = 0;
+    if s.htime < t.dur {
+        if !m.rules.is_empty() {
+            return Err("rule-based controls (ruletimestep, milestone M6) are not implemented yet".into());
+        }
+        hydstep = timestep::timestep(&c, s);
     }
-    if m.times.dur == 0 {
+    if t.dur == 0 {
         outputs::addenergy(&c, s, 0);
+    } else if s.htime < t.dur {
+        outputs::addenergy(&c, s, hydstep);
     }
     outputs::updateflowbalance(&c, s, hydstep);
-    outputs::endflowbalance(s, tnow);
-    s.htime += 1;
+    if s.htime < t.dur {
+        s.htime += hydstep;
+        // water quality is never opened (hydraulics only)
+        if s.htime >= s.rtime {
+            s.rtime += t.rstep;
+        }
+    } else {
+        outputs::endflowbalance(s, tnow);
+        s.htime += 1;
+    }
     Ok((hydstep, 0))
 }
 
