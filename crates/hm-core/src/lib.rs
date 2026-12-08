@@ -10,7 +10,7 @@
 //! |---|---|---|
 //! | [`Model`] | [`model`] | immutable after import |
 //! | [`Prepared`] | [`prepare`] | immutable during a run |
-//! | `State` | (M5/M7) | every value a step reads that an earlier step wrote; serialisable |
+//! | [`State`] | [`state`] | every value a step reads that an earlier step wrote; serialisable |
 //! | `Workspace` | (M4) | scratch, never carries information to the next step |
 //!
 //! Milestone M1 only fixes the crate boundaries; the content arrives from M2.
@@ -19,10 +19,12 @@
 pub mod mode;
 pub mod model;
 pub mod prepare;
+pub mod state;
 
 pub use mode::Mode;
 pub use model::{ImportError, Model, ModelSource, TimeParam};
 pub use prepare::Prepared;
+pub use state::State;
 
 /// The EPANET commit whose results this engine reproduces in [`Mode::D0`].
 pub const EPANET_COMMIT: &str = "57d8bd8ad60e89b57f2a1ac591f05c8e13589866";
