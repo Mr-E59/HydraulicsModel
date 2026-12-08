@@ -18,10 +18,19 @@ fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap()
 }
 
+/// Expected-error cases that fail before the solver runs (input or set-up
+/// error in the manifest) have no iterations to compare. A run-time error
+/// (e.g. 110 from an ill-conditioned matrix) is still compared up to the failure.
+fn fails_before_solve(name: &str) -> bool {
+    let m: Value = serde_json::from_slice(&std::fs::read(root().join("results/manifest.json")).unwrap()).unwrap();
+    let e = m["cases"].as_array().unwrap().iter().find(|e| e["case"] == name).expect("case in manifest");
+    e["open_error"].as_i64().unwrap_or(0) > 100 || e["openh_error"].as_i64().unwrap_or(0) != 0
+}
+
 fn check_case(c: &Value) -> Result<Option<i32>, String> {
     let r = root();
     let name = c["name"].as_str().unwrap();
-    if c["expect_error"] == true {
+    if c["expect_error"] == true && fails_before_solve(name) {
         return Ok(None);
     }
     let inp = format!("corpus/{}", c["inp"].as_str().unwrap());

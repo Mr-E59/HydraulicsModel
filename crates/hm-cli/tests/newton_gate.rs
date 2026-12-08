@@ -67,10 +67,19 @@ fn first_diff(name: &str, dtype_u8: bool, a: &[u8], b: &[u8]) -> String {
     format!("{name}[{i}]: {:e} (oracle) vs {:e} (hm), {n} of {} elements differ", fa[i], fb[i], fa.len())
 }
 
+/// Expected-error cases that fail before the solver runs (input or set-up
+/// error in the manifest) have no iterations to compare. A run-time error
+/// (e.g. 110 from an ill-conditioned matrix) is still compared up to the failure.
+fn fails_before_solve(name: &str) -> bool {
+    let m: Value = serde_json::from_slice(&std::fs::read(root().join("results/manifest.json")).unwrap()).unwrap();
+    let e = m["cases"].as_array().unwrap().iter().find(|e| e["case"] == name).expect("case in manifest");
+    e["open_error"].as_i64().unwrap_or(0) > 100 || e["openh_error"].as_i64().unwrap_or(0) != 0
+}
+
 fn check_case(c: &Value) -> Result<usize, String> {
     let r = root();
     let name = c["name"].as_str().unwrap();
-    if c["expect_error"] == true {
+    if c["expect_error"] == true && fails_before_solve(name) {
         return Ok(0);
     }
     let inp = format!("corpus/{}", c["inp"].as_str().unwrap());

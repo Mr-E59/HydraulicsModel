@@ -243,7 +243,17 @@ pub fn compare(dump: &Path, m: &Value) -> Status {
     let mut diffs = vec![];
     if m["expected_error"].as_bool() == Some(true) {
         let want = m["error"].as_i64().unwrap_or(-1);
-        let got = if h.open_error > 100 { h.open_error } else { h.openh_error };
+        // Same rule as tools/run_cases.py: an input error, else a set-up error,
+        // else a run-time error (EN_runH code above 100, e.g. 110).
+        let got = if h.open_error > 100 {
+            h.open_error
+        } else if h.openh_error != 0 {
+            h.openh_error
+        } else if end.last_code > 100 {
+            end.last_code
+        } else {
+            0
+        };
         if got as i64 != want {
             diffs.push(format!("error {got}, expected {want}"));
         }

@@ -92,7 +92,10 @@ fn check(c: &Case, path: &Path, bytes: &[u8]) -> Dump {
     assert_eq!(d.header.counts.links as u64, m["links"].as_u64().unwrap());
     let err = m["error"].as_i64().unwrap();
     if m["expected_error"].as_bool().unwrap() {
-        assert_eq!(d.error.map(i64::from), Some(err), "{}: X record", c.name);
+        // An input or set-up error is an X record; a run-time error (EN_runH
+        // above 100, e.g. 110) ends the run with that code instead.
+        let got = d.error.map(i64::from).or_else(|| (d.end.last_code > 100).then_some(d.end.last_code as i64));
+        assert_eq!(got, Some(err), "{}: error", c.name);
     } else {
         assert_eq!(d.error, None);
     }
