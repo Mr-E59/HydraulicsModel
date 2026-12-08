@@ -1,0 +1,153 @@
+[TITLE]
+Coverage network 2: SI units, Darcy-Weisbach, minor losses, emitters,
+volume-curve tank, pressure-driven demand and leakage (written for this project)
+
+[JUNCTIONS]
+;ID   Elev  Demand  Pattern
+ J1   32    4.0     DPAT
+ J2   30    3.5     DPAT
+ J3   28    5.0     DPAT
+ J4   26    2.5     DPAT
+ J5   24    3.0     DPAT
+ J6   27    2.0     DPAT
+ J7   25    1.5     DPAT
+ J8   22    2.5     DPAT
+ J9   30    0
+ J10  29    1.0     DPAT
+
+[RESERVOIRS]
+;ID   Head  Pattern
+ R1   80    RPAT
+ R2   30
+
+[TANKS]
+;ID  Elev  InitLvl  MinLvl  MaxLvl  Diam  MinVol  VolCurve  Overflow
+ T1   66    4        1       8       15    0       *         NO
+ T2   64    3        0.5     6       10    0       T2CURVE   NO
+
+[PIPES]
+;ID   N1   N2   Length  Diam  Rough(mm)  MLoss  Status
+ P1   R1   J1   1200    300   0.26       2.0    Open
+ P2   J1   J2   800     250   0.15       0.5    Open
+ P3   J2   J3   700     200   0.5        1.2    Open
+ P4   J3   J4   900     200   0.05       0.8    Open
+ P5   J4   J5   600     150   1.0        3.0    Open
+ P6   J5   J6   500     150   0.2        0      Open
+ P7   J6   J1   1000    200   0.3        1.5    Open
+ P8   J3   T1   400     250   0.1        0.6    Open
+ P9   J6   J7   450     100   0.03       4.0    CV
+ P10  J7   J8   300     100   0.8        0.2    Open
+ P11  J8   J5   350     100   0.1        2.5    Open
+ P12  J9   J2   500     200   0.26       1.0    Open
+ P13  J8   T2   300     150   0.26       0.9    Open
+ P14  J10  J4   400     150   0.4        1.1    Open
+
+[PUMPS]
+;ID   N1   N2   Parameters
+ PU1  R2   J9   HEAD C3PT
+ PU2  J7   J10  HEAD CMULTI
+ PU3  J1   J10  POWER 15
+
+[VALVES]
+;ID  N1   N2   Diam  Type  Setting  MLoss
+ V1   J2   J7   150   PRV   250      0.8
+ V2   J6   J4   150   FCV   3        0.5
+ V3   J3   J5   100   TCV   4        0
+ V4   J10  J6   100   PSV   150      1.5
+ V5   J9   J4   100   GPV   GCURVE   0.7
+ V6   J1   J5   100   PBV   30       0.3
+
+[DEMANDS]
+;Junction  Demand  Pattern  Category
+ J4         2.5     DPAT     ;Residential
+ J4         1.2     DPAT     ;Commercial
+
+[STATUS]
+ PU3  Closed
+
+[EMITTERS]
+ J3  0.3
+ J5  0.8
+ J8  0.5
+
+[LEAKAGE]
+;Pipe  Area  Expansion
+ P2   0.5   0.1
+ P5   1.0   0.2
+ P10  0.3   0.05
+ P13  0.2   0
+
+[PATTERNS]
+ DPAT  0.6  0.5  0.5  0.5  0.6  0.8  1.1  1.4  1.5  1.3  1.2  1.1
+ DPAT  1.0  1.0  1.0  1.1  1.2  1.4  1.6  1.5  1.2  1.0  0.8  0.7
+ RPAT  1.0  0.99 0.98 0.98 0.99 1.0
+
+[CURVES]
+;ID      X      Y
+ C3PT    0      62
+ C3PT    40     54
+ C3PT    80     36
+ CMULTI  0      25
+ CMULTI  5      24
+ CMULTI  10     21
+ CMULTI  20     12
+ T2CURVE 0      0
+ T2CURVE 2      150
+ T2CURVE 4      380
+ T2CURVE 6      650
+ GCURVE  0      0
+ GCURVE  10     2
+ GCURVE  30     12
+ ECURVE  10     55
+ ECURVE  40     75
+ ECURVE  80     60
+
+[CONTROLS]
+ LINK PU2 CLOSED IF NODE T2 ABOVE 5.5
+ LINK PU2 OPEN IF NODE T2 BELOW 2
+ LINK V1 300 AT TIME 6
+ LINK PU3 OPEN AT CLOCKTIME 7 AM
+ LINK PU3 CLOSED AT CLOCKTIME 9 AM
+
+[RULES]
+RULE T1HIGH
+IF TANK T1 LEVEL ABOVE 7.5
+THEN PIPE P8 STATUS IS CLOSED
+ELSE PIPE P8 STATUS IS OPEN
+PRIORITY 1
+
+[ENERGY]
+ Global Efficiency  70
+ Global Price       0.08
+ Pump PU1 Efficiency ECURVE
+
+[REACTIONS]
+ Global Wall           -0.1
+ Roughness Correlation  0.5
+
+[TIMES]
+ Duration            24:00
+ Hydraulic Timestep  1:00
+ Pattern Timestep    1:00
+ Report Timestep     1:00
+ Rule Timestep       0:06
+
+[OPTIONS]
+ Units              LPS
+ Pressure           kPa
+ Headloss           D-W
+ Specific Gravity   0.998
+ Viscosity          1.004e-6
+ Trials             60
+ Accuracy           0.0005
+ Unbalanced         Continue 10
+ Emitter Exponent   0.55
+ Backflow Allowed   NO
+ Demand Multiplier  1.1
+ Demand Model       PDA
+ Minimum Pressure   100
+ Required Pressure  450
+ Pressure Exponent  0.5
+ Quality            None
+
+[END]
