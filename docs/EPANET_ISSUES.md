@@ -58,3 +58,28 @@ KY12 and NW_Model ship with `Duration 0` (one snapshot). The corpus runs each bo
 Closed on 8 Dec 2026 by `corpus/networks/coverage_dw_si.inp` (cases `coverage_dw`, `coverage_dw_1s`): with it, the minor-loss reordering below fails the gate at `links.km[2]`. The original finding:
 
 - Only one pipe in the whole corpus (`coverage`) has a nonzero minor-loss coefficient, and for it the operation order of `Km = 0.02517 * Km / D² / D²` does not change the result. A reordering of that expression passes every corpus case. Differential fuzzing of the importer (M9) should include minor losses on pipes and valves, D-W roughness with a roughness correlation factor (the `log` in `adjustdata`), emitters (the `pow` in `convertunits`) and tank volume curves.
+
+## Warning codes and rule evaluation: what the feature networks showed (8 Dec 2026)
+
+Found while building `corpus/networks/features/` (see its README). All of these come from `report.c` (`writehydwarn`) and `rules.c` at 57d8bd8, and are visible in the feature cases.
+
+**Warning codes returned by `EN_runH`**
+- **3 is never returned.** `writehydwarn` calls `disconnected()` only to write report lines; the code it returns is unchanged. A stranded junction with demand returns 6 (`feat_isolation`), not 3. The engine must not return 3.
+- **The last applicable check wins**, in this order: 2 (converged only during the extra trials: `iter > MaxIter` and `relerr <= Hacc`), then 6 (DDA: some junction has head below elevation and positive demand), then 5 (a valve status `>= XFCV`), then 4 (pump), then 1 (unbalanced). In `feat_pumps_trials3`, steps that converge late *and* have a pump out of range return 4, not 2.
+- **Pump warning 4 is not only the XHEAD status.** For a pump with status `>= OPEN` it also fires when `flow > setting * Qmax` (XFLOW) or `flow < 0` (XHEAD). That is why `feat_pumps_energy` has 22 warning-4 steps but only 7 steps with an XHEAD status.
+- **`Unbalanced Stop` halts the whole run** at the first non-converged step: one step, code 1 (`feat_pumps_halt`).
+
+**Rules (`rules.c`)**
+- **`AND` short-circuits and `OR` only rescues a false result.** `evalpremises` returns FALSE at an AND premise whose running result is already false, and evaluates an OR premise only if the running result is false.
+- **`=` / `<>` against TIME or CLOCKTIME test an interval**, `[Htime - dt + 1, Htime]` for the rule step just completed, with the wrap past midnight handled. The rule intervals are counted from the start of the run, not aligned to the clock, so `CLOCKTIME = 2:00 AM` with a 7-min rule step and a 10 PM start fires at 2:05 AM (`feat_timing_rules`, rule BoostOn2AM).
+- **Numeric comparisons use a 0.001 tolerance asymmetrically:** `<` fails when `x > v + tol`; `<=` fails when `x > v - tol`; `>` fails when `x < v - tol`; `>=` fails when `x < v + tol`. So `<=` and `>=` are slightly *stricter* than `<` and `>`. Don't "fix" this.
+- **Conflicts on one link:** the action list keeps one action per link. A later rule replaces it only with a strictly higher priority, so on equal priority the earlier rule wins. Actions are taken from the head of a list built by prepending (reverse order of rules). In `feat_timing_rules`, LateFlowCut (priority 1) is overruled by PumpOnLowOrPeak (priority 3) whenever both are true; get the priorities wrong and the main pump visibly closes.
+- **An action changes something only if it differs:** opening an open link, or setting a value within 0.001 of the current one, is not an action (not reported, no status change).
+- **A pipe action given as a setting becomes a status:** `PIPE P9 SETTING IS 0` closes the pipe; any other value opens it.
+- **FILLTIME / DRAINTIME premises are false** (not just unmet) when the tank is not filling or draining, or has no area. So a rule with an ELSE branch on FILLTIME flips back as soon as its action stops the filling. That chattered in an early draft of `timing_rules.inp`.
+- **`DISABLED` rules are skipped** entirely.
+
+**Valves and input**
+- **A PSV goes ACTIVE only when its downstream head is below its setting**, and closes only on reverse flow. With fixed demands and no other supply downstream, a throttling PSV drives the downstream head to absurd values; `valves_all.inp` gives the PSV zone a low-head second supply for that reason.
+- **Two pressure valves may not share the same node pair** (error 220); parallel PRVs need a short pipe between them.
+- **`[DEMANDS]` category names are read from the trailing `;` comment.** A third token is always taken as a pattern name (error 205 if it doesn't exist).
