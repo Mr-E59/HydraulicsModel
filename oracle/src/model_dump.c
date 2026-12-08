@@ -332,9 +332,12 @@ static void md_initial_state(Project *pr)
     COL_I("link_status", nl, h->LinkStatus[i]);
     COL_I("old_status", nl + net->Ntanks, h->OldStatus[i]);
     mj_int("has_leakage", h->HasLeakage);
+    /* Leakage[] has Njuncs + 1 entries (create_leakage_objects) */
     if (h->HasLeakage && h->Leakage) {
-        COL_D("leak_cfa", nn, h->Leakage[i].cfa);
-        COL_D("leak_cva", nn, h->Leakage[i].cva);
+        COL_D("leak_cfa", net->Njuncs, h->Leakage[i].cfa);
+        COL_D("leak_cva", net->Njuncs, h->Leakage[i].cva);
+        COL_D("leak_qfa", net->Njuncs, h->Leakage[i].qfa);
+        COL_D("leak_qva", net->Njuncs, h->Leakage[i].qva);
     }
     mj_close('}');
 }
