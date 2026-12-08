@@ -129,7 +129,7 @@ Work follows `docs/BRANCHING.md`: each piece of work goes on its own `feature/m<
 
 ### M6 — Rules
 - Rule parser (premises, AND/OR, THEN/ELSE actions, priorities) and evaluation on the rule step, including clock time, time of day, tank and node conditions, link status and setting, and EPANET's action conflict resolution.
-- **Gate:** all 23 cases match the manifest. **This is D0.**
+- **Gate:** every case in `corpus/cases.json` (25 since 8 Dec 2026) matches the manifest. **This is D0.**
 
 ### M7 — Pause and resume
 - `State` and `StateBlob` as in §1. Audit every EPANET global that hydraulics writes during a run, and classify each one as `State` or `Workspace`.
