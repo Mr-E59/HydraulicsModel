@@ -339,15 +339,26 @@ mod tests {
     }
 
     #[test]
-    fn snapshot_runs_and_extended_period_stops_cleanly() {
+    fn extended_period_runs_and_rules_stop_cleanly() {
         let inp = b"[JUNCTIONS]\nJ1 10 1\n[RESERVOIRS]\nR1 100\n[PIPES]\nP1 R1 J1 100 12 100\n[END]\n";
         let mut src = open(inp, &[], Mode::D0).ok().unwrap();
-        let (t, code) = src.run_h(None);
-        assert_eq!((t, code), (0, 0));
+        assert_eq!(src.run_h(None), (0, 0));
         assert_eq!(src.next_h(), Ok((0, 0)));
-        let mut src = open(inp, &[("DURATION".into(), "3600".into())], Mode::D0).ok().unwrap();
+        // two hours at the default 1-h step: t = 0, 3600, 7200
+        let mut src = open(inp, &[("DURATION".into(), "7200".into())], Mode::D0).ok().unwrap();
+        let mut times = vec![];
+        loop {
+            times.push(src.run_h(None).0);
+            let (tstep, _) = src.next_h().unwrap();
+            if tstep == 0 {
+                break;
+            }
+        }
+        assert_eq!(times, [0, 3600, 7200]);
+        let with_rule = b"[JUNCTIONS]\nJ1 10 1\n[RESERVOIRS]\nR1 100\n[PIPES]\nP1 R1 J1 100 12 100\n[RULES]\nRULE 1\nIF SYSTEM TIME > 1\nTHEN PIPE P1 STATUS IS CLOSED\n[TIMES]\nDuration 2\n[END]\n";
+        let mut src = open(with_rule, &[], Mode::D0).ok().unwrap();
         src.run_h(None);
-        assert!(src.next_h().unwrap_err().contains("M5"));
+        assert!(src.next_h().unwrap_err().contains("M6"));
     }
 
     #[test]
