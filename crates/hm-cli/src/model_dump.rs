@@ -5,8 +5,8 @@
 //! Values EPANET computes only later (`r`, `rc`, run-time times; pump
 //! curve fits before `openh`) are 0, and a tank's `v` is its `v0`.
 
-use hm_core::Prepared;
 use hm_core::model::*;
+use hm_core::{Prepared, State};
 use serde_json::{Map, Value, json};
 
 fn hex(v: f64) -> Value {
@@ -36,13 +36,40 @@ fn strs(v: &[String]) -> Value {
 
 /// The `open` stage of `m` as a JSON object.
 pub fn open_stage(m: &Model) -> Value {
-    network_stage(m, "open", None)
+    network_stage(m, "open", None, None)
 }
 
 /// The `openh` stage: the network after `EN_openH` (pump curve fits, curve
 /// types) plus the sparse structures and adjacency lists.
 pub fn openh_stage(m: &Model, p: &Prepared) -> Value {
-    let mut v = network_stage(m, "openh", Some(p));
+    with_sparse(network_stage(m, "openh", Some(p), None), m, p)
+}
+
+/// The `inith` stage: after `EN_initH` (link resistance, initial state).
+pub fn inith_stage(m: &Model, p: &Prepared, st: &State) -> Value {
+    let mut v = with_sparse(network_stage(m, "inith", Some(p), Some(st)), m, p);
+    let o = v.as_object_mut().unwrap();
+    let mut s = json!({
+        "node_head": hexes(&st.node_head), "node_demand": hexes(&st.node_demand),
+        "demand_flow": hexes(&st.demand_flow), "emitter_flow": hexes(&st.emitter_flow),
+        "leakage_flow": hexes(&st.leakage_flow), "link_flow": hexes(&st.link_flow),
+        "link_setting": hexes(&st.link_setting),
+        "link_status": codes(&st.link_status, |x: Status| x.code() as i64),
+        "old_status": codes(&st.old_status, |x: Status| x.code() as i64),
+        "has_leakage": p.leakage.is_some() as i64,
+    });
+    if let (Some((cfa, cva)), Some((qfa, qva))) = (&p.leakage, &st.leak_q) {
+        let so = s.as_object_mut().unwrap();
+        so.insert("leak_cfa".into(), hexes(cfa));
+        so.insert("leak_cva".into(), hexes(cva));
+        so.insert("leak_qfa".into(), hexes(qfa));
+        so.insert("leak_qva".into(), hexes(qva));
+    }
+    o.insert("state".into(), s);
+    v
+}
+
+fn with_sparse(mut v: Value, m: &Model, p: &Prepared) -> Value {
     let s = &p.sparse;
     let tail = |v: &[u32]| ints(&v[1..]);
     let nj = m.njuncs();
@@ -60,7 +87,7 @@ pub fn openh_stage(m: &Model, p: &Prepared) -> Value {
     v
 }
 
-fn network_stage(m: &Model, stage: &str, prep: Option<&Prepared>) -> Value {
+fn network_stage(m: &Model, stage: &str, prep: Option<&Prepared>, state: Option<&State>) -> Value {
     let (nn, nl) = (m.nodes.len(), m.links.len());
     let nodes = &m.nodes;
     let links = &m.links;
@@ -107,7 +134,8 @@ fn network_stage(m: &Model, stage: &str, prep: Option<&Prepared>) -> Value {
             "type": codes(&links.kind, |k: LinkType| k.code() as i64),
             "n1": idx1(&links.n1), "n2": idx1(&links.n2),
             "diam": hexes(&links.diam), "len": hexes(&links.len), "kc": hexes(&links.kc), "km": hexes(&links.km),
-            "kb": hexes(&links.kb), "kw": hexes(&links.kw), "r": zeros(nl), "rc": zeros(nl),
+            "kb": hexes(&links.kb), "kw": hexes(&links.kw),
+            "r": if state.is_some() { hexes(&prep.unwrap().link_r) } else { zeros(nl) }, "rc": zeros(nl),
             "leak_area": hexes(&links.leak_area), "leak_expan": hexes(&links.leak_expan),
             "init_status": codes(&links.init_status, |s: Status| s.code() as i64),
             "init_setting": hexes(&links.init_setting),
@@ -119,7 +147,7 @@ fn network_stage(m: &Model, stage: &str, prep: Option<&Prepared>) -> Value {
         json!({
             "node": idx1(&t.node), "a": hexes(&t.a), "hmin": hexes(&t.hmin), "hmax": hexes(&t.hmax),
             "h0": hexes(&t.h0), "vmin": hexes(&t.vmin), "vmax": hexes(&t.vmax), "v0": hexes(&t.v0),
-            "kb": hexes(&t.kb), "v": hexes(&t.v0), "pat": ints(&t.pat), "vcurve": opt1(&t.vcurve),
+            "kb": hexes(&t.kb), "v": hexes(state.map(|s| &s.tank_v).unwrap_or(&t.v0)), "pat": ints(&t.pat), "vcurve": opt1(&t.vcurve),
             "mix_model": codes(&t.mix_model, |k: MixModel| k.code() as i64), "v1frac": hexes(&t.v1frac),
             "can_overflow": codes(&t.can_overflow, |b: bool| b as i64),
         }),
@@ -219,7 +247,7 @@ fn network_stage(m: &Model, stage: &str, prep: Option<&Prepared>) -> Value {
         "times".into(),
         json!({
             "tstart": tm.tstart, "hstep": tm.hstep, "pstep": tm.pstep, "pstart": tm.pstart, "rstep": tm.rstep,
-            "rstart": tm.rstart, "rtime": 0, "htime": 0, "hydstep": 0, "qstep": tm.qstep, "qtime": 0,
+            "rstart": tm.rstart, "rtime": state.map(|s| s.rtime).unwrap_or(0), "htime": 0, "hydstep": 0, "qstep": tm.qstep, "qtime": 0,
             "rulestep": tm.rulestep, "dur": tm.dur,
         }),
     );
@@ -317,6 +345,7 @@ pub fn model_dump(opened: &crate::engine::Opened, info: &ModelDumpInfo) -> Value
     let mut stages: Vec<Value> = opened.model.iter().map(open_stage).collect();
     if let (Some(m), Some(p)) = (&opened.model, &opened.prepared) {
         stages.push(openh_stage(m, p));
+        stages.push(inith_stage(m, p, &State::init(m, p)));
     }
     json!({
         "format": "epanet-oracle-model",
@@ -337,5 +366,6 @@ pub fn model_dump(opened: &crate::engine::Opened, info: &ModelDumpInfo) -> Value
         "setting_error": opened.codes.setting_error,
         "stages": stages,
         "openh_error": opened.codes.openh_error,
+        "inith_error": 0,
     })
 }
