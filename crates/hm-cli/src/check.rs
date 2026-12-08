@@ -15,7 +15,7 @@
 //! Cases that do not match yet (and are not listed) are reported, not failed;
 //! until the engine runs (M4) every case is "not run".
 
-use crate::dump::{DumpOptions, write_dump};
+use crate::dump::{DumpError, DumpOptions, write_dump};
 use crate::engine;
 use hm_core::Mode;
 use hm_oracle_format::{Level, read_summary};
@@ -223,8 +223,13 @@ fn run_case(o: &CheckOptions, c: &Value, m: Option<&Value>) -> Status {
         Ok(f) => f,
         Err(e) => return Status::Failed(format!("{}: {e}", out.display())),
     };
-    if let Err(e) = write_dump(src.as_mut(), &opts, BufWriter::new(file)) {
-        return Status::Failed(e.to_string());
+    match write_dump(src.as_mut(), &opts, BufWriter::new(file)) {
+        Ok(_) => {}
+        Err(DumpError::Unavailable(m)) => {
+            let _ = fs::remove_file(&out);
+            return Status::NotRun(m);
+        }
+        Err(e) => return Status::Failed(e.to_string()),
     }
     compare(&out, m)
 }

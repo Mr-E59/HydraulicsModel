@@ -14,7 +14,9 @@
 //!
 //! A run that fails at input or set-up writes an `X` record instead.
 
-use hm_oracle_format::{ArrayData, Build, Counts, EndRecord, Error, Header, Level, StepArray, StepInfo, Writer};
+use hm_oracle_format::{
+    ArrayData, Build, Counts, EndRecord, Error, Header, Level, StepArray, StepInfo, Writer, iter_registry,
+};
 use std::io::Write;
 
 /// EPANET codes from opening the model and hydraulics.
@@ -41,8 +43,39 @@ impl OpenCodes {
     }
 }
 
-/// A simulation that can be dumped: the engine (from M4), or a replay of an
-/// existing dump (tests).
+/// Receives the solver's arrays inside each Newton iteration (`--level iter`),
+/// in the iteration registry's order.
+pub trait IterSink {
+    /// One hook call.
+    fn record(&mut self, iteration: i32, stage: u8, code: i32, arrays: &[ArrayData<'_>]);
+}
+
+/// Why a dump could not be completed.
+#[derive(Debug)]
+pub enum DumpError {
+    /// Writing failed or the source broke the format.
+    Format(Error),
+    /// The engine cannot run this case to the end yet.
+    Unavailable(String),
+}
+
+impl From<Error> for DumpError {
+    fn from(e: Error) -> Self {
+        DumpError::Format(e)
+    }
+}
+
+impl std::fmt::Display for DumpError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            DumpError::Format(e) => write!(f, "{e}"),
+            DumpError::Unavailable(m) => f.write_str(m),
+        }
+    }
+}
+
+/// A simulation that can be dumped: the engine, or a replay of an existing
+/// dump (tests).
 pub trait DumpSource {
     /// Network sizes; `coeffs` is 0 if hydraulics did not open.
     fn counts(&self) -> Counts;
@@ -53,11 +86,13 @@ pub trait DumpSource {
     /// Codes from opening.
     fn codes(&self) -> OpenCodes;
     /// `EN_runH`: solve at the current time. Returns the time and the code.
-    fn run_h(&mut self) -> (i64, i32);
+    /// With a sink, report every Newton iteration to it.
+    fn run_h(&mut self, iters: Option<&mut dyn IterSink>) -> (i64, i32);
     /// One array of the solved state, exactly as the registry describes it.
     fn step_array(&self, a: StepArray) -> ArrayData<'_>;
-    /// `EN_nextH`: advance. Returns the time step (0 at the end) and the code.
-    fn next_h(&mut self) -> (i64, i32);
+    /// `EN_nextH`: advance. Returns the time step (0 at the end) and the
+    /// code, or why the source cannot advance.
+    fn next_h(&mut self) -> Result<(i64, i32), String>;
 }
 
 /// What to put into the dump besides the simulation.
@@ -110,16 +145,33 @@ pub fn header_for(src: &dyn DumpSource, o: &DumpOptions) -> Header {
     h.to_step = o.to_step;
     h.counts = counts;
     h.step_arrays = hm_oracle_format::step_registry(&counts);
+    if o.level == Level::Iter {
+        h.iter_arrays = iter_registry(&counts);
+    }
     h.node_ids = src.node_ids().to_vec();
     h.link_ids = src.link_ids().to_vec();
     h
 }
 
-/// Run `src` to the end and write the dump to `out`.
-pub fn write_dump<W: Write>(src: &mut dyn DumpSource, o: &DumpOptions, out: W) -> Result<EndRecord, Error> {
-    if o.level == Level::Iter {
-        return Err(Error::Format("hm dump: --level iter needs the solver's iteration hook (milestone M4)".into()));
+/// Writes `I` records for the current step.
+struct IterWriter<'w, W: Write> {
+    w: &'w mut Writer<W>,
+    step: u32,
+    err: Option<Error>,
+}
+
+impl<W: Write> IterSink for IterWriter<'_, W> {
+    fn record(&mut self, iteration: i32, stage: u8, code: i32, arrays: &[ArrayData<'_>]) {
+        if self.err.is_none()
+            && let Err(e) = self.w.write_iter(self.step, iteration, stage, code, arrays)
+        {
+            self.err = Some(e);
+        }
     }
+}
+
+/// Run `src` to the end and write the dump to `out`.
+pub fn write_dump<W: Write>(src: &mut dyn DumpSource, o: &DumpOptions, out: W) -> Result<EndRecord, DumpError> {
     let header = header_for(src, o);
     let mut w = Writer::new(out, &header)?;
     if let Some(code) = src.codes().fatal() {
@@ -128,11 +180,20 @@ pub fn write_dump<W: Write>(src: &mut dyn DumpSource, o: &DumpOptions, out: W) -
     }
     let mut step: u32 = 0;
     loop {
-        let (t, run_code) = src.run_h();
-        let full = o.level == Level::Full && header.in_range(step);
+        let (t, run_code) = if o.level == Level::Iter && header.in_range(step) {
+            let mut sink = IterWriter { w: &mut w, step, err: None };
+            let r = src.run_h(Some(&mut sink));
+            if let Some(e) = sink.err {
+                return Err(e.into());
+            }
+            r
+        } else {
+            src.run_h(None)
+        };
+        let full = o.level != Level::Hashes && header.in_range(step);
         // Capture the solved state now: nextH moves tank volumes and energy.
         w.stage_step(&StepArray::ALL.map(|a| src.step_array(a)), full)?;
-        let (tstep, next_code) = src.next_h();
+        let (tstep, next_code) = src.next_h().map_err(DumpError::Unavailable)?;
         w.write_staged_step(&StepInfo { step, t, tstep, run_code, next_code })?;
         step += 1;
         if run_code > 100 || next_code > 100 || tstep <= 0 {
