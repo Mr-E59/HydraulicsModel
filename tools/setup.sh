@@ -15,7 +15,7 @@ say() { printf '\n== %s\n' "$*"; }
 say "Toolchain"
 need() { command -v "$1" >/dev/null || { echo "missing: $1"; exit 1; }; }
 for t in gcc make patch git python3 cargo; do need "$t"; done
-GCC=$(gcc -dumpfullversion); GLIBC=$(ldd --version | head -1 | grep -oE '[0-9]+\.[0-9]+$'); ARCH=$(uname -m)
+GCC=$(gcc -dumpfullversion); GLIBC=$(getconf GNU_LIBC_VERSION | awk '{print $2}'); ARCH=$(uname -m)
 echo "gcc $GCC, glibc $GLIBC, $ARCH, $(cargo --version)"
 REF_OK=1
 [ "$ARCH" = x86_64 ] || REF_OK=0

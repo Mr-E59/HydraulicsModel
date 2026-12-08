@@ -1,0 +1,113 @@
+[TITLE]
+Variant of pumps_energy.inp with Trials 3 and Unbalanced Stop: the first step
+that fails to converge halts the run (EN_runH returns 1, the run ends at t=0).
+Base description follows.
+Feature network: every pump type (constant power, 1-point, 3-point and
+multi-point curves), a speed pattern, speed and status controls, tank-level
+pump control, a pump pushed past its shut-off head, and the [ENERGY] section
+(efficiency curve, global and per-pump prices, price pattern, demand charge).
+Written for the HydraulicsModel corpus; public domain.
+
+[JUNCTIONS]
+;ID   Elev   Demand  Pattern
+ S1    100    0
+ S2    100    0
+ S3    100    0
+ S4    100    0
+ J1    120    250     DIURNAL
+ J2    130    200     DIURNAL
+ J3    140    150     DIURNAL
+ J4    125    100     DIURNAL
+ H1    150    40      DIURNAL
+
+[RESERVOIRS]
+;ID   Head
+ R1    110
+
+[TANKS]
+;ID   Elev   InitLvl  MinLvl  MaxLvl  Diam  MinVol
+ T1    250    12       2       24      35    0
+ T2    300    35       2       40      20    0
+
+[PIPES]
+;ID   Node1  Node2  Length  Diam  Rough  MLoss  Status
+ P1    R1     S1     50      16    130    0      Open
+ P2    R1     S2     50      12    130    0      Open
+ P3    R1     S3     50      12    130    0      Open
+ P4    R1     S4     50      10    130    0      Open
+ P5    J1     J2     1500    12    120    0      Open
+ P6    J2     J3     1500    10    120    0      Open
+ P7    J3     J4     1200    10    120    0      Open
+ P8    J4     J1     1800    10    120    0      Open
+ P9    J3     T1     800     12    120    0      Open
+ P10   J4     H1     900     8     120    0      Open
+ P11   H1     T2     600     8     120    0      Open
+
+[PUMPS]
+;ID   Node1  Node2  Parameters
+ PU1   S1     J1     POWER 15
+ PU2   S2     J2     HEAD C1PT  PATTERN SPEEDPAT
+ PU3   S3     J3     HEAD C3PT
+ PU4   S4     H1     HEAD CMULTI  SPEED 1.0
+
+[PATTERNS]
+;ID       Multipliers (hourly)
+ DIURNAL   0.40 0.35 0.35 0.40 0.60 0.90 1.30 1.60 1.50 1.20 1.00 0.95
+ DIURNAL   0.95 0.90 0.90 1.00 1.20 1.50 1.70 1.50 1.10 0.80 0.60 0.45
+ SPEEDPAT  0.80 0.80 0.80 0.80 0.90 1.00 1.10 1.20 1.20 1.10 1.00 1.00
+ SPEEDPAT  1.00 1.00 1.00 1.00 1.10 1.20 1.20 1.10 1.00 0.90 0.80 0.80
+ PRICEPAT  0.60 0.60 0.60 0.60 0.60 0.80 1.00 1.20 1.40 1.40 1.20 1.00
+ PRICEPAT  1.00 1.00 1.20 1.40 1.60 1.60 1.40 1.20 1.00 0.80 0.60 0.60
+
+[CURVES]
+;ID      Flow (gpm)  Head (ft)
+;PUMP: single design point
+ C1PT    600         190
+;PUMP: three points
+ C3PT    0           260
+ C3PT    500         210
+ C3PT    1000        120
+;PUMP: multi-point; shut-off head 250 ft, below the head needed to fill T2 near its top
+ CMULTI  0           250
+ CMULTI  100         245
+ CMULTI  200         235
+ CMULTI  300         215
+ CMULTI  400         180
+;EFFICIENCY: flow vs percent efficiency
+ EFFC    0           20
+ EFFC    300         65
+ EFFC    600         80
+ EFFC    900         70
+
+[ENERGY]
+ Global Efficiency   72
+ Global Price        0.10
+ Global Pattern      PRICEPAT
+ Pump PU2 Efficiency EFFC
+ Pump PU3 Price      0.14
+ Demand Charge       12.5
+
+[CONTROLS]
+ LINK PU3 OPEN IF TANK T1 BELOW 10
+ LINK PU3 CLOSED IF TANK T1 ABOVE 18
+ LINK PU4 1.15 AT TIME 6
+ LINK PU4 0.85 AT TIME 18
+ LINK PU1 CLOSED AT CLOCKTIME 11 PM
+ LINK PU1 OPEN AT CLOCKTIME 5 AM
+
+[TIMES]
+ Duration           48:00
+ Hydraulic Timestep 1:00
+ Pattern Timestep   1:00
+ Report Timestep    1:00
+ Start ClockTime    6 AM
+
+[OPTIONS]
+ Units      GPM
+ Headloss   H-W
+ Trials     3
+ Accuracy   0.001
+ Demand Multiplier 2.0
+ Unbalanced Stop
+
+[END]

@@ -30,6 +30,27 @@
     {"name": "exnet_raw",         "inp": "networks/ext/EXNET.inp",            "set": [], "tier": "full", "expect_error": true,
      "note": "Invalid 'Start ClockTime 20 PM' in the published file: EPANET rejects it at input."},
     {"name": "exnet_fixed",       "inp": "networks/ext/EXNET_fixed.inp",      "set": [], "tier": "full", "expect_error": true,
-     "note": "After the clock-time fix EPANET reports unconnected nodes (error 233). Kept so the new engine reproduces the same rejection."}
+     "note": "After the clock-time fix EPANET reports unconnected nodes (error 233). Kept so the new engine reproduces the same rejection."},
+
+    {"name": "feat_valves_all",         "inp": "networks/features/valves_all.inp",               "set": [], "tier": "quick"},
+    {"name": "feat_pumps_energy",       "inp": "networks/features/pumps_energy.inp",             "set": [], "tier": "quick"},
+    {"name": "feat_pumps_trials3",      "inp": "networks/features/pumps_energy_trials3.inp",     "set": [], "tier": "quick"},
+    {"name": "feat_pumps_halt",         "inp": "networks/features/pumps_energy_halt.inp",        "set": [], "tier": "quick"},
+    {"name": "feat_isolation",          "inp": "networks/features/isolation.inp",                "set": [], "tier": "quick"},
+    {"name": "feat_timing_rules",       "inp": "networks/features/timing_rules.inp",             "set": [], "tier": "quick"},
+    {"name": "feat_unstable_valves",    "inp": "networks/features/unstable_valves.inp",          "set": [], "tier": "quick"},
+    {"name": "feat_units_afd",          "inp": "networks/features/units_AFD.inp",                "set": [], "tier": "quick"},
+    {"name": "feat_units_cfs",          "inp": "networks/features/units_CFS.inp",                "set": [], "tier": "quick"},
+    {"name": "feat_units_cmd",          "inp": "networks/features/units_CMD.inp",                "set": [], "tier": "quick"},
+    {"name": "feat_units_cmh",          "inp": "networks/features/units_CMH.inp",                "set": [], "tier": "quick"},
+    {"name": "feat_units_cms",          "inp": "networks/features/units_CMS.inp",                "set": [], "tier": "quick"},
+    {"name": "feat_units_gpm",          "inp": "networks/features/units_GPM.inp",                "set": [], "tier": "quick"},
+    {"name": "feat_units_imgd",         "inp": "networks/features/units_IMGD.inp",               "set": [], "tier": "quick"},
+    {"name": "feat_units_lpm",          "inp": "networks/features/units_LPM.inp",                "set": [], "tier": "quick"},
+    {"name": "feat_units_lps",          "inp": "networks/features/units_LPS.inp",                "set": [], "tier": "quick"},
+    {"name": "feat_units_mgd",          "inp": "networks/features/units_MGD.inp",                "set": [], "tier": "quick"},
+    {"name": "feat_units_mld",          "inp": "networks/features/units_MLD.inp",                "set": [], "tier": "quick"},
+    {"name": "feat_valves_all_1s_6h",   "inp": "networks/features/valves_all.inp",               "set": ["DURATION=21600", "HYDSTEP=1", "RULESTEP=1"], "tier": "full"},
+    {"name": "feat_timing_rules_1s_6h", "inp": "networks/features/timing_rules.inp",             "set": ["DURATION=21600", "HYDSTEP=1", "RULESTEP=1"], "tier": "full"}
   ]
 }
