@@ -9,6 +9,8 @@
     {"name": "net1_1s_inp",       "inp": "networks/Net1_1s.inp",              "set": [], "tier": "quick", "same_as": "net1_1s"},
     {"name": "net3_1s",           "inp": "networks/Net3.inp",                 "set": ["HYDSTEP=1", "RULESTEP=1"], "tier": "quick"},
     {"name": "coverage_1s",       "inp": "networks/coverage_all_sections.inp","set": ["HYDSTEP=1", "RULESTEP=1"], "tier": "quick"},
+    {"name": "coverage_dw",       "inp": "networks/coverage_dw_si.inp",       "set": [], "tier": "quick"},
+    {"name": "coverage_dw_1s",    "inp": "networks/coverage_dw_si.inp",       "set": ["HYDSTEP=1", "RULESTEP=1"], "tier": "quick"},
 
     {"name": "ky12_snapshot",     "inp": "networks/ext/KY12.inp",             "set": [], "tier": "full"},
     {"name": "ky12_24h",          "inp": "networks/ext/KY12.inp",             "set": ["DURATION=86400"], "tier": "full"},
