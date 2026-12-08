@@ -569,22 +569,3 @@ impl Times {
         Times { tstart: 0, hstep: 3600, pstep: 3600, pstart: 0, rstep: 3600, rstart: 0, qstep: 0, rulestep: 0, dur: 0 }
     }
 }
-
-impl Model {
-    /// Number of junctions with no link (EPANET's `unlinked()`, run by
-    /// `EN_openH`; any such junction fails with error 233). A junction is
-    /// linked if it is an end of at least one link, which is when EPANET's
-    /// adjacency list for it is non-empty.
-    pub fn unlinked_junctions(&self) -> usize {
-        let nj = self.njuncs();
-        let mut linked = vec![false; nj];
-        for (&a, &b) in self.links.n1.iter().zip(&self.links.n2) {
-            for n in [a as usize, b as usize] {
-                if n < nj {
-                    linked[n] = true;
-                }
-            }
-        }
-        linked.iter().filter(|l| !**l).count()
-    }
-}

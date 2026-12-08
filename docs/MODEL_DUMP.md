@@ -31,7 +31,7 @@ Taken in the order of a case run, each before the next step changes anything:
 | stage | after | adds | gate |
 |---|---|---|---|
 | `open` | `EN_open`, the `--set` overrides, `EN_setqualtype(NONE)` | network | M2 (importer and unit conversion) |
-| `openh` | `EN_openH` (validation, sparse set-up) | `sparse`, `adjacency` | M3 |
+| `openh` | `EN_openH` (validation, sparse set-up) | `sparse`, `adjacency` | M3 (`hm model-dump` writes `open` and `openh`) |
 | `inith` | `EN_initH` | `state` | M4 |
 
 Every stage holds a full network snapshot, so a later stage shows what that step changed. For example, `EN_openH` fills in the pump curve parameters (`pumps.ptype`, `q0`, `r`, `n`, ...) and may change curve types; `EN_initH` computes `links.r`.
