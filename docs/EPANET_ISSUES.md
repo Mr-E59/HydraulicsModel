@@ -56,3 +56,7 @@ KY12 and NW_Model ship with `Duration 0` (one snapshot). The corpus runs each bo
 ## Corpus coverage gaps found by the M2 gate
 
 - Only one pipe in the whole corpus (`coverage`) has a nonzero minor-loss coefficient, and for it the operation order of `Km = 0.02517 * Km / D² / D²` does not change the result. A reordering of that expression passes every corpus case. Differential fuzzing of the importer (M9) should include minor losses on pipes and valves, D-W roughness with a roughness correlation factor (the `log` in `adjustdata`), emitters (the `pow` in `convertunits`) and tank volume curves.
+
+## `PI` depends on include order
+
+`types.h` defines `PI` as `M_PI` only if `<math.h>` was included before it, and as `3.141592654` otherwise. Every EPANET source file that uses `PI` includes `<math.h>` first (checked at 57d8bd8), so the engine uses `std::f64::consts::PI` throughout. Re-check this if the pinned commit changes.
