@@ -1,6 +1,6 @@
 //! The next time step and tank levels: a port of `timestep`,
 //! `tanktimestep`, `controltimestep`, `tanklevels` and `tankgrade`
-//! (hydraul.c). Rule-based controls (`ruletimestep`) are M6.
+//! (hydraul.c). Rule-based controls (`ruletimestep`) are in `rules.rs`.
 
 // A literal port: loops, assignments and if/else chains keep the shape of
 // the C code so it can be reviewed line by line against it.
@@ -42,8 +42,8 @@ pub(crate) fn tankgrade(c: &Ctx<'_>, i: usize, v: f64) -> f64 {
     }
 }
 
-/// `timestep()`, without rules: the next step length; tank levels are
-/// advanced by it.
+/// `timestep()`: the next step length; tank levels are advanced by it
+/// (through the rule-step walk when there are rules).
 pub(crate) fn timestep(c: &Ctx<'_>, s: &mut State) -> i64 {
     let t = &c.m.times;
     let mut tstep = t.hstep;
@@ -62,7 +62,11 @@ pub(crate) fn timestep(c: &Ctx<'_>, s: &mut State) -> i64 {
     }
     tanktimestep(c, s, &mut tstep);
     controltimestep(c, s, &mut tstep);
-    tanklevels(c, s, tstep);
+    if !c.m.rules.is_empty() {
+        tstep = super::rules::ruletimestep(c, s, tstep);
+    } else {
+        tanklevels(c, s, tstep);
+    }
     tstep
 }
 

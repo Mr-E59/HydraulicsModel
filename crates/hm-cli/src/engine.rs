@@ -339,7 +339,7 @@ mod tests {
     }
 
     #[test]
-    fn extended_period_runs_and_rules_stop_cleanly() {
+    fn extended_period_runs_with_and_without_rules() {
         let inp = b"[JUNCTIONS]\nJ1 10 1\n[RESERVOIRS]\nR1 100\n[PIPES]\nP1 R1 J1 100 12 100\n[END]\n";
         let mut src = open(inp, &[], Mode::D0).ok().unwrap();
         assert_eq!(src.run_h(None), (0, 0));
@@ -356,9 +356,18 @@ mod tests {
         }
         assert_eq!(times, [0, 3600, 7200]);
         let with_rule = b"[JUNCTIONS]\nJ1 10 1\n[RESERVOIRS]\nR1 100\n[PIPES]\nP1 R1 J1 100 12 100\n[RULES]\nRULE 1\nIF SYSTEM TIME > 1\nTHEN PIPE P1 STATUS IS CLOSED\n[TIMES]\nDuration 2\n[END]\n";
+        // The default rule step is 360 s (a tenth of the hydraulic step); the
+        // rule first holds at 3960 s, where the step is cut short.
         let mut src = open(with_rule, &[], Mode::D0).ok().unwrap();
-        src.run_h(None);
-        assert!(src.next_h().unwrap_err().contains("M6"));
+        let mut times = vec![];
+        loop {
+            times.push(src.run_h(None).0);
+            let (tstep, _) = src.next_h().unwrap();
+            if tstep == 0 {
+                break;
+            }
+        }
+        assert_eq!(times, [0, 3600, 3960, 7200]);
     }
 
     #[test]
