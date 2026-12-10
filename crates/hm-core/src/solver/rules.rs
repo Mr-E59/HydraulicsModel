@@ -46,7 +46,7 @@ const IS_ACTIVE: i32 = 3;
 /// `ruletimestep(tstep)`: step through the period in rule steps, moving
 /// tank levels, until a rule takes an action or the period ends. Returns
 /// the (possibly shortened) time step; the clock is left unchanged.
-pub(crate) fn ruletimestep(c: &Ctx<'_>, s: &mut State, tstep: i64) -> i64 {
+pub(crate) fn ruletimestep(c: &Ctx<'_>, s: &mut State, tstep: i64, list: &mut Vec<(usize, bool, usize)>) -> i64 {
     let t = &c.m.times;
     let tnow = s.htime;
     let tmax = tnow + tstep;
@@ -66,7 +66,7 @@ pub(crate) fn ruletimestep(c: &Ctx<'_>, s: &mut State, tstep: i64) -> i64 {
     loop {
         s.htime += dt1;
         tanklevels(c, s, dt1);
-        if checkrules(c, s, dt1) > 0 {
+        if checkrules(c, s, dt1, list) > 0 {
             break;
         }
         dt = dt.min(tmax - s.htime);
@@ -82,26 +82,27 @@ pub(crate) fn ruletimestep(c: &Ctx<'_>, s: &mut State, tstep: i64) -> i64 {
 
 /// `checkrules(dt)`: evaluate every enabled rule at the current time and
 /// take the resulting actions. Returns the number of actions taken.
-fn checkrules(c: &Ctx<'_>, s: &mut State, dt: i64) -> i32 {
+fn checkrules(c: &Ctx<'_>, s: &mut State, dt: i64, list: &mut Vec<(usize, bool, usize)>) -> i32 {
     let rules = &c.m.rules;
     let time1 = s.htime - dt + 1;
     // EPANET's action list: built by prepending, one entry per link.
-    // Entries are (rule index, then/else, action index).
-    let mut list: Vec<(usize, bool, usize)> = Vec::new();
+    // Entries are (rule index, then/else, action index); the buffer has
+    // room for every action (Workspace::actions), so this never allocates.
+    list.clear();
     for i in 0..rules.len() {
         if !rules[i].enabled {
             continue;
         }
         if evalpremises(c, s, &rules[i].premises, time1) {
-            updateactionlist(c, &mut list, i, true);
+            updateactionlist(c, list, i, true);
         } else if !rules[i].else_actions.is_empty() {
-            updateactionlist(c, &mut list, i, false);
+            updateactionlist(c, list, i, false);
         }
     }
     if list.is_empty() {
         return 0;
     }
-    takeactions(c, s, &list)
+    takeactions(c, s, list)
 }
 
 fn action<'a>(c: &'a Ctx<'_>, item: (usize, bool, usize)) -> &'a Action {

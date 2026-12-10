@@ -97,7 +97,7 @@ impl Simulation {
     /// [`Simulation::next_h`], reporting events (rule actions, the final
     /// flow balance) to `log`.
     pub fn next_h_logged(&mut self, log: &dyn RunLog) -> Result<(i64, i32), String> {
-        next_hyd(&self.model, &self.prepared, &mut self.state, libm_for(self.mode), log)
+        next_hyd(&self.model, &self.prepared, &mut self.state, &mut self.ws, libm_for(self.mode), log)
     }
 
     /// The complete run state as a blob (docs/STATE_FORMAT.md), with the

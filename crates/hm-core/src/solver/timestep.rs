@@ -44,7 +44,7 @@ pub(crate) fn tankgrade(c: &Ctx<'_>, i: usize, v: f64) -> f64 {
 
 /// `timestep()`: the next step length; tank levels are advanced by it
 /// (through the rule-step walk when there are rules).
-pub(crate) fn timestep(c: &Ctx<'_>, s: &mut State) -> i64 {
+pub(crate) fn timestep(c: &Ctx<'_>, s: &mut State, actions: &mut Vec<(usize, bool, usize)>) -> i64 {
     let t = &c.m.times;
     let mut tstep = t.hstep;
     let n = ((s.htime + t.pstart) / t.pstep) + 1;
@@ -63,7 +63,7 @@ pub(crate) fn timestep(c: &Ctx<'_>, s: &mut State) -> i64 {
     tanktimestep(c, s, &mut tstep);
     controltimestep(c, s, &mut tstep);
     if !c.m.rules.is_empty() {
-        tstep = super::rules::ruletimestep(c, s, tstep);
+        tstep = super::rules::ruletimestep(c, s, tstep, actions);
     } else {
         tanklevels(c, s, tstep);
     }
