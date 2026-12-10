@@ -97,7 +97,7 @@ pub fn import(input: &[u8], settings: &[(String, String)], mode: Mode) -> Result
         };
         // oracle.c: atof(value), then (long) for time parameters
         let x: f64 = v.trim().parse().unwrap_or(0.0);
-        if let Err(e) = model.set_time_param(p, x as i64)
+        if let Err(e) = model.set_time_param(p, hm_core::cconv::c_long(x))
             && codes.setting_error == 0
         {
             codes.setting_error = e;
@@ -127,7 +127,7 @@ pub fn import_model(input: &[u8], settings: &[(String, String)], mode: Mode) -> 
             return Err(Unavailable::NotImplemented(format!("setting {k} (EN_setoption) is not implemented yet")));
         };
         let x: f64 = v.trim().parse().unwrap_or(0.0);
-        if model.set_time_param(p, x as i64).is_err() {
+        if model.set_time_param(p, hm_core::cconv::c_long(x)).is_err() {
             return Ok(None);
         }
     }

@@ -6,6 +6,7 @@
 //! [`hm_core::Model`].
 
 use crate::text::*;
+use hm_core::cconv::{c_int, c_long};
 use hm_core::model::*;
 use std::collections::HashMap;
 
@@ -1383,7 +1384,7 @@ impl Parser {
             // Ncontrols++ then check > MaxControls
             return Err(200);
         }
-        let mut t = (3600.0 * time + 0.5) as i64;
+        let mut t = c_long(3600.0 * time + 0.5);
         if ctltype == ControlType::TimeOfDay {
             t %= SECPERDAY;
         }
@@ -2008,7 +2009,7 @@ impl Parser {
         if !(y >= 0.0 && y < i64::MAX as f64 / 7200.0) {
             return Err(self.set_error(n as isize, 213));
         }
-        let t = (3600.0 * y + 0.5) as i64;
+        let t = c_long(3600.0 * y + 0.5);
         let tm = &mut self.times;
         if matches(&t0, "DURA") {
             tm.dur = t;
@@ -2256,10 +2257,10 @@ impl Parser {
             self.qual.diffus = y;
             return Ok(());
         } else if matches(&t0, "CHECKFREQ") {
-            h.check_freq = y as i32;
+            h.check_freq = c_int(y);
             return Ok(());
         } else if matches(&t0, "MAXCHECK") {
-            h.max_check = y as i32;
+            h.max_check = c_int(y);
             return Ok(());
         }
         if matches(&t0, "DAMPLIMIT") {
@@ -2307,7 +2308,7 @@ impl Parser {
             if y < 1.0 {
                 return fail(213);
             }
-            h.max_iter = y as i32;
+            h.max_iter = c_int(y);
         } else if matches(&t0, "ACCU") {
             // C: MIN(MAX(y, 1e-5), 1e-1); y is finite, so clamp is identical
             let y = y.clamp(1.0e-5, 1.0e-1);

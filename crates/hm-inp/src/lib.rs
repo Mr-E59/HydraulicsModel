@@ -129,4 +129,17 @@ mod tests {
         assert_eq!(e.code, 252);
         assert_eq!(e.sizes, NetworkSizes::default());
     }
+
+    /// Found by the importer fuzz test: a number too large for C's (long)
+    /// or (int) cast gives the type's minimum on the reference platform,
+    /// not Rust's saturated maximum.
+    #[test]
+    fn oversized_numbers_cast_as_in_c() {
+        let inp = "[JUNCTIONS]\n J1 10 1\n[RESERVOIRS]\n R1 100\n[PIPES]\n P1 R1 J1 100 12 100\n\
+                   [CONTROLS]\n LINK P1 OPEN AT TIME 99999999999999999999\n\
+                   [OPTIONS]\n CHECKFREQ 99999999999999999999\n[END]\n";
+        let m = InpSource::default().load(inp.as_bytes()).unwrap();
+        assert_eq!(m.controls.time[0], i64::MIN);
+        assert_eq!(m.hyd.check_freq, i32::MIN);
+    }
 }

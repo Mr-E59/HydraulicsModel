@@ -16,6 +16,7 @@
 //! Milestone M1 only fixes the crate boundaries; the content arrives from M2.
 #![forbid(unsafe_code)]
 
+pub mod cconv;
 pub mod mode;
 pub mod model;
 pub mod prepare;
