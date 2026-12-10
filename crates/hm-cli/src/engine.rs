@@ -6,7 +6,7 @@
 
 use crate::dump::{DumpSource, IterSink, OpenCodes};
 use hm_core::solver::{IterHook, NoHook, Workspace, next_hyd, run_hyd};
-use hm_core::{Mode, Model, ModelSource, Prepared, State, TimeParam};
+use hm_core::{Mode, Model, ModelSource, NetworkSizes, Prepared, State, TimeParam};
 use hm_math::{Libm, SoftLibm, SystemLibm};
 use hm_oracle_format::{ArrayData, Counts, StepArray};
 use std::fmt;
@@ -75,6 +75,8 @@ pub struct Opened {
     pub prepared: Option<Prepared>,
     /// Codes from `EN_open`, the settings and `EN_openH`.
     pub codes: OpenCodes,
+    /// The counts EPANET keeps after a failed `EN_open` (no model then).
+    pub open_sizes: NetworkSizes,
 }
 
 /// Import `input` and apply `settings` as the oracle does. Settings that are
@@ -85,7 +87,7 @@ pub fn import(input: &[u8], settings: &[(String, String)], mode: Mode) -> Result
         Ok(m) => m,
         Err(e) => {
             codes.open_error = e.code;
-            return Ok(Opened { model: None, prepared: None, codes });
+            return Ok(Opened { model: None, prepared: None, codes, open_sizes: e.sizes });
         }
     };
     for (k, v) in settings {
@@ -112,7 +114,7 @@ pub fn import(input: &[u8], settings: &[(String, String)], mode: Mode) -> Result
             None
         }
     };
-    Ok(Opened { model: Some(model), prepared, codes })
+    Ok(Opened { model: Some(model), prepared, codes, open_sizes: NetworkSizes::default() })
 }
 
 /// Open a case for a run: import, apply settings, prepare hydraulics,
@@ -122,7 +124,7 @@ pub fn open(input: &[u8], settings: &[(String, String)], mode: Mode) -> Result<B
     // An input or set-up error is a result, not a failure: the dump gets an
     // X record with EPANET's code (the expected-error corpus cases).
     if opened.codes.fatal().is_some() {
-        return Ok(Box::new(FailedOpen { codes: opened.codes }));
+        return Ok(Box::new(FailedOpen::new(&opened)));
     }
     let (model, prepared) = (opened.model.unwrap(), opened.prepared.unwrap());
     Ok(Box::new(EngineSource::new(model, prepared, opened.codes, mode)))
@@ -296,21 +298,64 @@ impl DumpSource for EngineSource {
     }
 }
 
-/// A case that failed at input or set-up: its dump has only an `X` record.
+/// A case that failed at input or set-up: its dump has only an `X` record,
+/// after the header the oracle writes for it (oracle.c): the counts EPANET
+/// holds, the step arrays registered at those sizes, `coeffs` 0, and the
+/// node and link IDs only if the input opened (`open_error` <= 100).
 pub struct FailedOpen {
     /// The failure codes.
     pub codes: OpenCodes,
+    /// The header counts (`coeffs` 0).
+    pub counts: Counts,
+    /// Node IDs; empty after an input error.
+    pub node_ids: Vec<String>,
+    /// Link IDs; empty after an input error.
+    pub link_ids: Vec<String>,
+}
+
+impl FailedOpen {
+    /// The failed case as `import` left it.
+    pub fn new(opened: &Opened) -> Self {
+        let (counts, node_ids, link_ids) = match &opened.model {
+            // EN_open succeeded, EN_openH failed: Ncoeffs is not used
+            Some(m) => (
+                Counts {
+                    nodes: m.nodes.len(),
+                    links: m.links.len(),
+                    junctions: m.njuncs(),
+                    tanks: m.tanks.len(),
+                    pumps: m.pumps.link.len(),
+                    coeffs: 0,
+                },
+                m.meta.node_ids.clone(),
+                m.meta.link_ids.clone(),
+            ),
+            None => {
+                let s = opened.open_sizes;
+                let counts = Counts {
+                    nodes: s.nodes,
+                    links: s.links,
+                    junctions: s.junctions,
+                    tanks: s.tanks,
+                    pumps: s.pumps,
+                    coeffs: 0,
+                };
+                (counts, vec![], vec![])
+            }
+        };
+        FailedOpen { codes: opened.codes, counts, node_ids, link_ids }
+    }
 }
 
 impl DumpSource for FailedOpen {
     fn counts(&self) -> Counts {
-        Counts::default()
+        self.counts
     }
     fn node_ids(&self) -> &[String] {
-        &[]
+        &self.node_ids
     }
     fn link_ids(&self) -> &[String] {
-        &[]
+        &self.link_ids
     }
     fn codes(&self) -> OpenCodes {
         self.codes

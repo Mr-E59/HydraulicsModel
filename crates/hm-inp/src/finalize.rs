@@ -343,11 +343,11 @@ fn s(b: &[u8]) -> String {
 }
 
 /// Run `getdata`'s post-processing and build the [`Model`].
-pub(crate) fn finalize(mut p: Parser, libm: &dyn Libm) -> Result<Model, i32> {
+pub(crate) fn finalize(mut p: Parser, libm: &dyn Libm) -> Result<Model, (i32, NetworkSizes)> {
     // reindextanks: only needed when some junction lines did not create a
     // junction, which always comes with an input error (already reported).
     if p.max_juncs != p.njuncs {
-        return Err(200);
+        return Err((200, p.sizes()));
     }
     adjustdata(&mut p, libm);
     inittanks(&mut p);

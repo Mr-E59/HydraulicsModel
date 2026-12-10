@@ -16,7 +16,7 @@ mod finalize;
 mod parser;
 pub mod text;
 
-use hm_core::{ImportError, Mode, Model, ModelSource};
+use hm_core::{ImportError, Mode, Model, ModelSource, NetworkSizes};
 use hm_math::{Libm, SoftLibm, SystemLibm};
 
 /// Reads EPANET `.inp` text.
@@ -39,8 +39,13 @@ impl ModelSource for InpSource {
             Mode::D0 => &SystemLibm,
             Mode::Portable => &SoftLibm,
         };
-        let err =
-            |code: i32| ImportError { code, section: None, line: None, message: format!("EPANET input error {code}") };
+        let err = |(code, sizes): (i32, NetworkSizes)| ImportError {
+            code,
+            section: None,
+            line: None,
+            message: format!("EPANET input error {code}"),
+            sizes,
+        };
         let p = parser::read(input).map_err(err)?;
         finalize::finalize(p, libm).map_err(err)
     }
@@ -74,5 +79,21 @@ mod tests {
         assert_eq!(e.code, 200);
         let e = InpSource::default().load(b"[NOSUCH]\n").unwrap_err();
         assert_eq!(e.code, 200);
+    }
+
+    /// The counts EPANET keeps after a failed `EN_open` (checked against the
+    /// oracle's dump headers): `readdata` adds J2 although its elevation is
+    /// bad, but not P2, whose end node does not exist; a `netsize` failure
+    /// leaves every count at 0.
+    #[test]
+    fn failed_open_keeps_epanets_counts() {
+        let inp = b"[JUNCTIONS]\n J1 10\n J2 abc\n J3 10\n[RESERVOIRS]\n R1 100\n[TANKS]\n T1 10 5 0 20 30 0\n[PIPES]\n P1 R1 J1 1 1 1\n P2 J1 J9 1 1 1\n[PUMPS]\n PU1 R1 J3 POWER 5\n[END]\n";
+        let e = InpSource::default().load(inp).unwrap_err();
+        assert_eq!(e.code, 200);
+        assert_eq!(e.sizes, NetworkSizes { nodes: 5, links: 2, junctions: 3, tanks: 2, pumps: 1 });
+        let long_id = b"[JUNCTIONS]\n J1 10\n[PATTERNS]\n P123456789012345678901234567890123 1\n[END]\n";
+        let e = InpSource::default().load(long_id).unwrap_err();
+        assert_eq!(e.code, 252);
+        assert_eq!(e.sizes, NetworkSizes::default());
     }
 }

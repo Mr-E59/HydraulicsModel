@@ -468,12 +468,37 @@ pub struct ImportError {
     pub line: Option<u32>,
     /// Human-readable description.
     pub message: String,
+    /// The network sizes EPANET holds after the failed `EN_open` (the
+    /// oracle writes them into the dump header of an expected-error case).
+    pub sizes: NetworkSizes,
+}
+
+/// Element counts as EPANET's `Network` holds them (`Nnodes`, `Nlinks`,
+/// `Njuncs`, `Ntanks`, `Npumps`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct NetworkSizes {
+    /// All nodes.
+    pub nodes: usize,
+    /// All links.
+    pub links: usize,
+    /// Junctions.
+    pub junctions: usize,
+    /// Tanks plus reservoirs.
+    pub tanks: usize,
+    /// Pumps.
+    pub pumps: usize,
 }
 
 impl ImportError {
     /// The importer exists as a boundary but cannot parse yet.
     pub fn not_implemented(what: &str) -> Self {
-        ImportError { code: 0, section: None, line: None, message: format!("{what} is not implemented yet") }
+        ImportError {
+            code: 0,
+            section: None,
+            line: None,
+            message: format!("{what} is not implemented yet"),
+            sizes: NetworkSizes::default(),
+        }
     }
 
     /// True for [`ImportError::not_implemented`] errors.

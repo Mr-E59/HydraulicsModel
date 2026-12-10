@@ -23,7 +23,7 @@ pub mod solver;
 pub mod state;
 
 pub use mode::Mode;
-pub use model::{ImportError, Model, ModelSource, TimeParam};
+pub use model::{ImportError, Model, ModelSource, NetworkSizes, TimeParam};
 pub use prepare::Prepared;
 pub use state::State;
 
