@@ -221,6 +221,8 @@ static void usage(void)
       "usage: epanet-oracle --inp FILE --out FILE [--case NAME] [--input-sha256 HEX]\n"
       "                     [--set KEY=VALUE]... [--keep-quality]\n"
       "                     [--level hashes|full|iter|model] [--from-step N] [--to-step N]\n"
+      "                     [--epanet-files PREFIX]\n"
+      "  --epanet-files also writes EPANET's own PREFIX.rpt and PREFIX.out (M10)\n"
       "  --level model writes JSON (docs/MODEL_DUMP.md) instead of a .eor dump\n");
     exit(1);
 }
@@ -229,6 +231,7 @@ int main(int argc, char **argv)
 {
     const char *inp = NULL, *out = NULL, *casename = "", *sha = "";
     const char *sets[64]; int nsets = 0, keepq = 0, level = 0;
+    const char *files = NULL;   /* --epanet-files PREFIX */
     for (int a = 1; a < argc; a++) {
         if (!strcmp(argv[a], "--inp") && a + 1 < argc) inp = argv[++a];
         else if (!strcmp(argv[a], "--out") && a + 1 < argc) out = argv[++a];
@@ -242,6 +245,7 @@ int main(int argc, char **argv)
         }
         else if (!strcmp(argv[a], "--from-step") && a + 1 < argc) FROM_STEP = atoi(argv[++a]);
         else if (!strcmp(argv[a], "--to-step") && a + 1 < argc) TO_STEP = atoi(argv[++a]);
+        else if (!strcmp(argv[a], "--epanet-files") && a + 1 < argc) files = argv[++a];
         else usage();
     }
     if (!inp || !out) usage();
@@ -251,7 +255,16 @@ int main(int argc, char **argv)
     if (level != 3) { OUT = fopen(out, "wb"); if (!OUT) { perror(out); return 2; } }
 
     EN_Project ph; EN_createproject(&ph);
-    int openerr = EN_open(ph, inp, "/dev/null", "");
+    /* With --epanet-files, EPANET writes its report and binary output files
+     * as EN_runproject would: EN_open with both files, hydraulics saved
+     * (EN_SAVE), then EN_closeH, EN_saveH and EN_report after the loop.
+     * The solver runs exactly as without them (EN_SAVE only adds savehyd). */
+    char rptname[1024] = "/dev/null", outname[1024] = "";
+    if (files) {
+        snprintf(rptname, sizeof rptname, "%s.rpt", files);
+        snprintf(outname, sizeof outname, "%s.out", files);
+    }
+    int openerr = EN_open(ph, inp, rptname, outname);
     Project *pr = (Project *)ph;
     Network *net = &pr->network;
 
@@ -293,7 +306,7 @@ int main(int argc, char **argv)
 
     /* Open hydraulics now so the sparse structure (Ncoeffs) exists */
     int herr = 0;
-    if (openerr <= 100) { herr = EN_openH(ph); if (!herr) herr = EN_initH(ph, EN_NOSAVE); }
+    if (openerr <= 100) { herr = EN_openH(ph); if (!herr) herr = EN_initH(ph, files ? EN_SAVE : EN_NOSAVE); }
     int ncoef = (openerr <= 100 && !herr) ? pr->hydraul.smatrix.Ncoeffs : 0;
     if (level == 2) {
         add_spec(ITER_ARR, &NITER_ARR, "P", "link", DT_F64, nl);
@@ -338,7 +351,9 @@ int main(int argc, char **argv)
     if (openerr > 100 || herr) {
         put_u8('X'); put_i32(openerr > 100 ? openerr : herr);
         put_u8('E'); put_u32(0); put_u64(hash_init()); put_i32(openerr > 100 ? openerr : herr);
-        fclose(OUT); return 0;
+        fclose(OUT);
+        EN_close(ph); EN_deleteproject(ph);   /* flushes the report file */
+        return 0;
     }
 
 #ifdef ORACLE_INSTRUMENTED
@@ -380,6 +395,10 @@ int main(int argc, char **argv)
         if (e > 100 || ne > 100) break;
     } while (tstep > 0);
     EN_closeH(ph);
+    if (files && lasterr <= 100) {
+        int se = EN_saveH(ph);
+        if (!se) EN_report(ph);
+    }
     put_u8('E'); put_u32((uint32_t)step); put_u64(runhash); put_i32(lasterr);
     fclose(OUT);
     printf("%s: %d steps, run hash %016llx, last code %d\n", casename[0] ? casename : inp, step, (unsigned long long)runhash, lasterr);
