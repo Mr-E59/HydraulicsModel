@@ -19,6 +19,7 @@ hm-core.workspace = true
 hm-math.workspace = true
 hm-inp.workspace = true
 hm-oracle-format.workspace = true
+hm-run.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 

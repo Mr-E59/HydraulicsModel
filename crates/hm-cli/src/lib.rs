@@ -5,11 +5,27 @@
 //!   same loop as `oracle/src/oracle.c`.
 //! - [`check`]: runs the corpus and compares run hashes with
 //!   `results/manifest.json`.
-//! - [`engine`]: connects the dump loop to the engine (an importer and,
-//!   from M4, the solver).
+//! - [`engine`]: connects the dump loop to the engine.
+//!
+//! `dump` and `engine` live in `hm-run` (no OS access, shared with the WASM
+//! build) and are re-exported here under their old paths.
 
 pub mod check;
-pub mod dump;
-pub mod engine;
 pub mod model_dump;
 pub mod platform;
+
+pub use hm_run::{dump, engine};
+
+/// This build's information for dump headers: rustc, `hm` version and
+/// profile, and the glibc version.
+pub fn build_info() -> hm_oracle_format::Build {
+    hm_oracle_format::Build {
+        cc: env!("HM_RUSTC_VERSION").to_string(),
+        cflags: format!(
+            "hm {} {}",
+            env!("CARGO_PKG_VERSION"),
+            if cfg!(debug_assertions) { "debug" } else { "release" }
+        ),
+        glibc: platform::glibc_version(),
+    }
+}

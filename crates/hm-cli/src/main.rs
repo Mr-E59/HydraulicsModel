@@ -67,7 +67,8 @@ fn cmd_dump(args: &[String], resume: bool) -> Result<(), Fail> {
     let mut inp = None;
     let mut out = None;
     let mut sha = None;
-    let mut o = DumpOptions { mode: Mode::D0.name().into(), to_step: -1, ..Default::default() };
+    let mut o =
+        DumpOptions { mode: Mode::D0.name().into(), to_step: -1, build: hm_cli::build_info(), ..Default::default() };
     let mut mode = Mode::D0;
     let mut i = 0;
     while i < args.len() {
@@ -134,7 +135,7 @@ fn cmd_run(args: &[String]) -> Result<(), Fail> {
     let mut inp = None;
     let mut save = None;
     let mut pause_at = None;
-    let mut o = DumpOptions { to_step: -1, ..Default::default() };
+    let mut o = DumpOptions { to_step: -1, build: hm_cli::build_info(), ..Default::default() };
     let mut mode = Mode::D0;
     let mut i = 0;
     while i < args.len() {

@@ -164,6 +164,9 @@ pub struct DumpOptions {
     pub from_step: i32,
     /// Last step with full arrays; -1 = to the end.
     pub to_step: i32,
+    /// The producer's build information for the header (`hm` fills in
+    /// rustc, its version and profile, and glibc; the WASM build its own).
+    pub build: Build,
     /// Set when the source was restored from a paused run: the dump starts
     /// at `resume.step` and continues its hash chain.
     pub resume: Option<Resume>,
@@ -182,15 +185,7 @@ pub fn header_for(src: &dyn DumpSource, o: &DumpOptions) -> Header {
     h.variant = "hm".into();
     h.mode = Some(o.mode.clone());
     h.resume = o.resume;
-    h.build = Build {
-        cc: env!("HM_RUSTC_VERSION").to_string(),
-        cflags: format!(
-            "hm {} {}",
-            env!("CARGO_PKG_VERSION"),
-            if cfg!(debug_assertions) { "debug" } else { "release" }
-        ),
-        glibc: crate::platform::glibc_version(),
-    };
+    h.build = o.build.clone();
     h.open_error = codes.open_error;
     h.setting_error = codes.setting_error;
     h.openh_error = codes.openh_error;
