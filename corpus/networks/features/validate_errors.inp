@@ -1,0 +1,66 @@
+[TITLE]
+Every network-validation message EPANET can write for an input file
+(validate.c): tank levels, volume curve, pump curves, curve x-values, GPV
+curve (written for this project)
+
+[JUNCTIONS]
+;ID  Elev  Demand
+ J1   10    50
+ J2   10    50
+ J3   10    0
+ J4   10    0
+ J5   10    20
+
+[RESERVOIRS]
+;ID  Head
+ R1   100
+
+[TANKS]
+;ID  Elev  InitLvl  MinLvl  MaxLvl  Diam  MinVol  VolCurve
+ T1   60    10       0       20      50    0       VBAD
+ T2   55    5        12      20      40    0
+ T3   50    5        0       30      40    0       VOL
+
+[PIPES]
+;ID  N1  N2  Length  Diam  Rough
+ P1   J1  J2  1000    12    100
+ P2   J2  T1  1000    12    100
+ P3   J1  J3  100     12    100
+ P4   J4  J2  100     12    100
+ P5   J2  T2  800     10    100
+ P6   J5  T3  800     10    100
+ P7   J2  J5  500     8     100
+
+[PUMPS]
+;ID  N1  N2  Parameters
+ PU1  R1  J1  HEAD PRISE
+ PU2  R1  J5
+
+[VALVES]
+;ID  N1  N2  Diam  Type  Setting  MinorLoss
+ G1   J3  J4  12    GPV   GONE     0
+
+[CURVES]
+;tank T1: volume rises, then falls (error 228), and its x-values go back (230)
+ VBAD  0    0
+ VBAD  10   5000
+ VBAD  5    9000
+;tank T3: the curve ends at 20 ft, the maximum level is 30 (error 225)
+ VOL   0    0
+ VOL   20   25000
+;pump PU1: head rises between the first two points (error 227)
+ PRISE 0    100
+ PRISE 50   120
+ PRISE 100  60
+ PRISE 150  10
+;GPV G1: a single point (error 231)
+ GONE  0    0
+;a curve nobody uses with a repeated x-value (error 230)
+ XDUP  10   5
+ XDUP  10   6
+
+[OPTIONS]
+ Units     GPM
+ Headloss  H-W
+
+[END]
