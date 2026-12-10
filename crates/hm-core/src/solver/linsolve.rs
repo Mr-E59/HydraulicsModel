@@ -1,6 +1,11 @@
 //! `linsolve()` (smatrix.c): numeric Cholesky factorisation and forward and
 //! back substitution of `A·H = F`, in EPANET's loop order. Solves in place:
 //! `aii`/`aij` receive the factor, `f` the solution. 1-based arrays.
+//!
+//! The inner loops walk `nzsub`/`lnz` as zipped slices (the same entries in
+//! the same order as C's `for (i = istrt; i <= istop; i++)`), which saves
+//! bounds checks without changing the floating-point sequence (M9: the
+//! grid's steps went from 1.4x EPANET's time to par).
 
 // A literal port: index loops mirror the C loops index for index.
 #![allow(clippy::needless_range_loop)]
@@ -38,9 +43,8 @@ pub(crate) fn linsolve(sp: &Sparse, w: &mut Workspace, n: usize) -> usize {
                 let isub = nzsub[istrt] as usize;
                 link[k] = link[isub];
                 link[isub] = k as u32;
-                for i in istrt..=istop {
-                    let isub = nzsub[i] as usize;
-                    temp[isub] += aij[lnz[i] as usize] * ljk;
+                for (&isub, &l) in nzsub[istrt..istop + 1].iter().zip(&lnz[istrt..istop + 1]) {
+                    temp[isub as usize] += aij[l as usize] * ljk;
                 }
             }
             k = newk;
@@ -58,10 +62,10 @@ pub(crate) fn linsolve(sp: &Sparse, w: &mut Workspace, n: usize) -> usize {
             let isub = nzsub[istrt] as usize;
             link[j] = link[isub];
             link[isub] = j as u32;
-            for i in istrt..=istop {
-                let isub = nzsub[i] as usize;
-                let bj = (aij[lnz[i] as usize] - temp[isub]) / diagj;
-                aij[lnz[i] as usize] = bj;
+            for (&isub, &l) in nzsub[istrt..istop + 1].iter().zip(&lnz[istrt..istop + 1]) {
+                let (isub, l) = (isub as usize, l as usize);
+                let bj = (aij[l] - temp[isub]) / diagj;
+                aij[l] = bj;
                 temp[isub] = 0.0;
             }
         }
@@ -74,9 +78,8 @@ pub(crate) fn linsolve(sp: &Sparse, w: &mut Workspace, n: usize) -> usize {
         let istrt = xlnz[j] as usize;
         let istop = xlnz[j + 1] as usize - 1;
         if istop >= istrt {
-            for i in istrt..=istop {
-                let isub = nzsub[i] as usize;
-                b[isub] -= aij[lnz[i] as usize] * bj;
+            for (&isub, &l) in nzsub[istrt..istop + 1].iter().zip(&lnz[istrt..istop + 1]) {
+                b[isub as usize] -= aij[l as usize] * bj;
             }
         }
     }
@@ -87,9 +90,8 @@ pub(crate) fn linsolve(sp: &Sparse, w: &mut Workspace, n: usize) -> usize {
         let istrt = xlnz[j] as usize;
         let istop = xlnz[j + 1] as usize - 1;
         if istop >= istrt {
-            for i in istrt..=istop {
-                let isub = nzsub[i] as usize;
-                bj -= aij[lnz[i] as usize] * b[isub];
+            for (&isub, &l) in nzsub[istrt..istop + 1].iter().zip(&lnz[istrt..istop + 1]) {
+                bj -= aij[l as usize] * b[isub as usize];
             }
         }
         b[j] = bj / aii[j];
