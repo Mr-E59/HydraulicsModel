@@ -4,6 +4,8 @@
 //! Arrays are 0-based (node, link, tank order as in the model). Statuses
 //! keep EPANET's codes.
 
+pub mod blob;
+
 use crate::model::{LinkType, MISSING, Model, Status};
 use crate::prepare::Prepared;
 
@@ -59,8 +61,6 @@ pub struct State {
     pub halt: bool,
     /// Current hydraulic time (s).
     pub htime: i64,
-    /// Actual hydraulic step (s).
-    pub hydstep: i64,
     /// Next reporting time (s).
     pub rtime: i64,
 }
@@ -108,6 +108,20 @@ impl PumpEnergy {
             self.current_power,
             self.current_effic,
         ]
+    }
+
+    /// The inverse of [`PumpEnergy::fields`].
+    pub fn from_fields(f: [f64; 8]) -> Self {
+        PumpEnergy {
+            time_on_line: f[0],
+            efficiency: f[1],
+            kwhrs_per_flow: f[2],
+            kwhrs: f[3],
+            max_kwatts: f[4],
+            total_cost: f[5],
+            current_power: f[6],
+            current_effic: f[7],
+        }
     }
 }
 
@@ -199,7 +213,6 @@ impl State {
             flow_balance: [0.0; 8],
             halt: false,
             htime: 0,
-            hydstep: 0,
             rtime,
         }
     }

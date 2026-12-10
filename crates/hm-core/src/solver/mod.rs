@@ -64,6 +64,19 @@ impl Workspace {
             first: vec![0; nn + 1],
         }
     }
+
+    /// Overwrite every scratch value: floats with NaN, indices with
+    /// `u32::MAX`. Nothing a step reads may come from here, so a run must
+    /// give the same results after this; the pause/resume gate scrambles
+    /// the workspace of every restored run to prove it.
+    pub fn scramble(&mut self) {
+        for v in [&mut self.p, &mut self.y, &mut self.aii, &mut self.aij, &mut self.f, &mut self.xflow, &mut self.temp]
+        {
+            v.fill(f64::NAN);
+        }
+        self.link.fill(u32::MAX);
+        self.first.fill(u32::MAX);
+    }
 }
 
 /// Receives the solver state inside each Newton iteration.
