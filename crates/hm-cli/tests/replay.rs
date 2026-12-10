@@ -140,7 +140,7 @@ fn expected_error_cases_match_the_manifest() {
         } else {
             OpenCodes { open_error: m["open_error"].as_i64().unwrap() as i32, openh_error: code, ..Default::default() }
         };
-        let mut src = FailedOpen { codes };
+        let mut src = FailedOpen { codes, counts: Counts::default(), node_ids: vec![], link_ids: vec![] };
         let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("hm-{case}.eor"));
         let o = DumpOptions { case: case.into(), mode: "D0".into(), to_step: -1, ..Default::default() };
         write_dump(&mut src, &o, std::fs::File::create(&path).unwrap()).unwrap();
@@ -151,7 +151,12 @@ fn expected_error_cases_match_the_manifest() {
 #[test]
 fn compare_reports_differences() {
     let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("hm-wrong.eor");
-    let mut src = FailedOpen { codes: OpenCodes { open_error: 200, ..Default::default() } };
+    let mut src = FailedOpen {
+        codes: OpenCodes { open_error: 200, ..Default::default() },
+        counts: Counts::default(),
+        node_ids: vec![],
+        link_ids: vec![],
+    };
     write_dump(&mut src, &DumpOptions { to_step: -1, ..Default::default() }, std::fs::File::create(&path).unwrap())
         .unwrap();
     assert!(matches!(compare(&path, &manifest_entry("net1")), Status::Differs(_)));
