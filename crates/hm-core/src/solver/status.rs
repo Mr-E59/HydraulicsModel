@@ -6,7 +6,7 @@
 // the C code so it can be reviewed line by line against it.
 #![allow(clippy::needless_range_loop, clippy::assign_op_pattern, clippy::if_same_then_else)]
 
-use super::Ctx;
+use super::{Ctx, Event};
 use crate::model::{ControlType, LinkType, MISSING, PumpType, Status};
 use crate::state::State;
 
@@ -37,6 +37,7 @@ pub(crate) fn valvestatus(c: &Ctx<'_>, s: &mut State) -> bool {
             _ => continue,
         }
         if status != s.link_status[k] {
+            c.event(s, Event::StatChange { link: k, old: status, new: s.link_status[k] });
             change = true;
         }
     }
@@ -73,6 +74,7 @@ pub(crate) fn linkstatus(c: &Ctx<'_>, s: &mut State) -> bool {
         }
         if status != s.link_status[k] {
             change = true;
+            c.event(s, Event::StatChange { link: k, old: status, new: s.link_status[k] });
         }
     }
     change
@@ -242,6 +244,7 @@ pub(crate) fn badvalve(c: &Ctx<'_>, s: &mut State, n: usize) -> bool {
         if n == n1 || n == n2 {
             let t = m.links.kind[k];
             if matches!(t, LinkType::Prv | LinkType::Psv | LinkType::Fcv) && s.link_status[k] == Status::Active {
+                c.event(s, Event::BadValve { link: k });
                 s.link_status[k] = if t == LinkType::Fcv { Status::XFcv } else { Status::XPressure };
                 return true;
             }
@@ -293,6 +296,7 @@ pub(crate) fn pswitch(c: &Ctx<'_>, s: &mut State) -> bool {
                 if kind > LinkType::Pipe {
                     s.link_setting[k] = ctl.setting[i];
                 }
+                c.event(s, Event::StatChange { link: k, old: st, new: s.link_status[k] });
                 anychange = true;
             }
         }
