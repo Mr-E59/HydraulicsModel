@@ -26,7 +26,9 @@
 //!   it; and the first boundary where a link setting changed;
 //! - the first boundary at half past an hour (mid-hour in the 1-s cases).
 
-use crate::dump::{Boundary, DumpError, DumpOptions, DumpSource, parse_chain_ext, write_dump, write_dump_observed};
+use crate::dump::{
+    Boundary, DumpError, DumpOptions, DumpSource, chain_ext_with, ext_extra, parse_chain_ext, write_dump_observed,
+};
 use crate::engine;
 use crate::epanet_files::{EpanetFiles, EpanetPaths};
 use hm_core::Mode;
@@ -324,11 +326,21 @@ fn run_case(o: &CheckOptions, c: &Value, m: Option<&Value>) -> (Status, usize) {
     // A case that fails at open has no steps, so nothing to pause.
     let resume = o.resume && src.codes().fatal().is_none();
     let mut picker = PausePicker::new(if resume { n_steps } else { 0 }, src.as_ref(), resume);
-    let paths = EpanetPaths { out: o.epanet_files.then(|| out_dir.join(format!("{name}.out"))) };
-    let mut files = match EpanetFiles::attach(paths.clone(), src.as_ref(), &opts.input, Mode::D0) {
-        Ok(f) => f,
-        Err(e) => return (Status::Failed(e), 0),
+    let paths = EpanetPaths {
+        out: o.epanet_files.then(|| out_dir.join(format!("{name}.out"))),
+        rpt: o.epanet_files.then(|| out_dir.join(format!("{name}.rpt"))),
     };
+    let files = if o.epanet_files {
+        match EpanetFiles::attach(paths.clone(), src.as_mut(), &input, &opts.input, Mode::D0) {
+            Ok(f) => Some(f),
+            Err(e) => return (Status::Failed(e), 0),
+        }
+    } else {
+        None
+    };
+    // shared by the boundary hook (pauses) and the per-step callback
+    let files = std::cell::RefCell::new(files);
+    let mut copy_err = None;
     let r = if resume {
         write_dump_observed(
             src.as_mut(),
@@ -339,11 +351,24 @@ fn run_case(o: &CheckOptions, c: &Value, m: Option<&Value>) -> (Status, usize) {
                 picker.at(chain.step, src);
                 if picker.pauses.len() > before {
                     let p = picker.pauses.last_mut().unwrap();
-                    p.blob = src.save_state(&crate::dump::chain_ext(chain)).unwrap_or_default();
+                    let mut extra = vec![];
+                    if let Some(f) = files.borrow_mut().as_mut() {
+                        // the files as they stand at the pause, for the resumed run
+                        let r = f.flush().and_then(|()| copy_partial(&paths, chain.step));
+                        if let Err(e) = r {
+                            copy_err.get_or_insert(e);
+                        }
+                        extra = f.state_bytes();
+                    }
+                    p.blob = src.save_state(&chain_ext_with(chain, &extra)).unwrap_or_default();
                 }
                 Boundary::Continue
             },
-            &mut |s, code| files.solved(s, code),
+            &mut |s, code| {
+                if let Some(f) = files.borrow_mut().as_mut() {
+                    f.solved(s, code)
+                }
+            },
         )
     } else {
         write_dump_observed(
@@ -351,14 +376,23 @@ fn run_case(o: &CheckOptions, c: &Value, m: Option<&Value>) -> (Status, usize) {
             &opts,
             BufWriter::new(file),
             &mut |_, _| Boundary::Continue,
-            &mut |s, code| files.solved(s, code),
+            &mut |s, code| {
+                if let Some(f) = files.borrow_mut().as_mut() {
+                    f.solved(s, code)
+                }
+            },
         )
     };
+    if let Some(e) = copy_err {
+        return (Status::Failed(e), 0);
+    }
     let last_code = match &r {
         Ok(end) => end.last_code,
         Err(_) => 0,
     };
-    if let Err(e) = files.finish(src.as_ref(), last_code) {
+    if let Some(f) = files.into_inner()
+        && let Err(e) = f.finish(src.as_mut(), last_code)
+    {
         return (Status::Failed(e), 0);
     }
     match r {
@@ -375,12 +409,17 @@ fn run_case(o: &CheckOptions, c: &Value, m: Option<&Value>) -> (Status, usize) {
     {
         status = compare_file(p, &o.path(&o.epanet_ref).join(format!("{name}.out")));
     }
+    if status == Status::Match
+        && let Some(p) = &paths.rpt
+    {
+        status = compare_report(p, &o.path(&o.epanet_ref).join(format!("{name}.rpt")));
+    }
     if status != Status::Match || !resume {
         return (status, 0);
     }
     let mut resumed = 0;
     for p in &picker.pauses {
-        match resume_case(o, &input, &opts, p, m) {
+        match resume_case(o, &input, &opts, p, m, &paths) {
             Status::Match => resumed += 1,
             s => {
                 let d = format!("resumed at step {} ({}): {s}", p.step, p.why);
@@ -391,19 +430,62 @@ fn run_case(o: &CheckOptions, c: &Value, m: Option<&Value>) -> (Status, usize) {
     (Status::Match, resumed)
 }
 
-/// Restore `p` into an engine opened afresh and run it to the end.
-fn resume_case(o: &CheckOptions, input: &[u8], opts: &DumpOptions, p: &Pause, m: &Value) -> Status {
+/// The partial files of a pause at `step`: where they are copied to and
+/// where the resumed run continues them.
+fn partial_paths(paths: &EpanetPaths, step: u32) -> EpanetPaths {
+    let at = |p: &Option<PathBuf>| {
+        p.as_ref().map(|p| p.with_file_name(format!("{}.{step}", p.file_name().unwrap().to_string_lossy())))
+    };
+    EpanetPaths { out: at(&paths.out), rpt: at(&paths.rpt) }
+}
+
+/// Copy the files written so far (flushed) for a pause at `step`.
+fn copy_partial(paths: &EpanetPaths, step: u32) -> Result<(), String> {
+    let to = partial_paths(paths, step);
+    for (from, to) in [(&paths.out, &to.out), (&paths.rpt, &to.rpt)] {
+        if let (Some(a), Some(b)) = (from, to) {
+            fs::copy(a, b).map_err(|e| format!("{}: {e}", a.display()))?;
+        }
+    }
+    Ok(())
+}
+
+/// Restore `p` into an engine opened afresh and run it to the end; with
+/// EPANET's files, continue the partial files of the pause and compare
+/// them with the oracle's too.
+fn resume_case(
+    o: &CheckOptions,
+    input: &[u8],
+    opts: &DumpOptions,
+    p: &Pause,
+    m: &Value,
+    paths: &EpanetPaths,
+) -> Status {
     let mut src = match engine::open(input, &opts.settings, Mode::D0) {
         Ok(s) => s,
         Err(u) => return Status::NotRun(u.to_string()),
     };
-    let chain = match src.restore_state(&p.blob).and_then(|ext| parse_chain_ext(&ext)) {
+    let ext = match src.restore_state(&p.blob) {
+        Ok(e) => e,
+        Err(e) => return Status::Failed(format!("restore at step {}: {e}", p.step)),
+    };
+    let chain = match parse_chain_ext(&ext) {
         Ok(c) => c,
         Err(e) => return Status::Failed(format!("restore at step {}: {e}", p.step)),
     };
     if chain.step != p.step {
         return Status::Failed(format!("blob saved at step {} says step {}", p.step, chain.step));
     }
+    let parts = partial_paths(paths, p.step);
+    let files = if o.epanet_files {
+        match EpanetFiles::resume(parts.clone(), src.as_mut(), ext_extra(&ext), Mode::D0) {
+            Ok(f) => Some(f),
+            Err(e) => return Status::Failed(e),
+        }
+    } else {
+        None
+    };
+    let files = std::cell::RefCell::new(files);
     let dir = o.path(&o.out_dir).with_file_name("hm-resume");
     if let Err(e) = fs::create_dir_all(&dir) {
         return Status::Failed(format!("{}: {e}", dir.display()));
@@ -414,10 +496,39 @@ fn resume_case(o: &CheckOptions, input: &[u8], opts: &DumpOptions, p: &Pause, m:
         Err(e) => return Status::Failed(format!("{}: {e}", out.display())),
     };
     let o2 = DumpOptions { resume: Some(chain), ..opts.clone() };
-    match write_dump(src.as_mut(), &o2, BufWriter::new(file)) {
-        Ok(_) => compare(&out, m),
-        Err(e) => Status::Failed(e.to_string()),
+    let r =
+        write_dump_observed(src.as_mut(), &o2, BufWriter::new(file), &mut |_, _| Boundary::Continue, &mut |s, c| {
+            if let Some(f) = files.borrow_mut().as_mut() {
+                f.solved(s, c)
+            }
+        });
+    let end = match r {
+        Ok(end) => end,
+        Err(e) => return Status::Failed(e.to_string()),
+    };
+    if let Some(f) = files.into_inner()
+        && let Err(e) = f.finish(src.as_mut(), end.last_code)
+    {
+        return Status::Failed(e);
     }
+    let mut status = compare(&out, m);
+    let name = &opts.case;
+    if status == Status::Match
+        && let Some(p) = &parts.out
+    {
+        status = compare_file(p, &o.path(&o.epanet_ref).join(format!("{name}.out")));
+    }
+    if status == Status::Match
+        && let Some(p) = &parts.rpt
+    {
+        status = compare_report(p, &o.path(&o.epanet_ref).join(format!("{name}.rpt")));
+    }
+    if status == Status::Match {
+        for p in [&parts.out, &parts.rpt].into_iter().flatten() {
+            let _ = fs::remove_file(p);
+        }
+    }
+    status
 }
 
 /// Compare one of EPANET's files written by hm with the oracle's: equal
@@ -441,6 +552,46 @@ pub fn compare_file(got: &Path, want: &Path) -> Status {
             ))
         }
     }
+}
+
+/// True for the report lines that carry the run's date and time: the
+/// first page header and "Analysis begun" / "Analysis ended".
+fn date_line(l: &[u8]) -> bool {
+    l.starts_with(b"  Page 1  ") || l.starts_with(b"  Analysis begun ") || l.starts_with(b"  Analysis ended ")
+}
+
+/// Compare a report written by hm with the oracle's, line by line, apart
+/// from the lines with the date and time.
+pub fn compare_report(got: &Path, want: &Path) -> Status {
+    let (a, b) = match (fs::read(got), fs::read(want)) {
+        (Ok(a), Ok(b)) => (a, b),
+        (Err(e), _) => return Status::Failed(format!("{}: {e}", got.display())),
+        (_, Err(e)) => return Status::Failed(format!("{}: {e}", want.display())),
+    };
+    let la: Vec<&[u8]> = a.split(|&c| c == b'\n').collect();
+    let lb: Vec<&[u8]> = b.split(|&c| c == b'\n').collect();
+    for (k, (x, y)) in la.iter().zip(&lb).enumerate() {
+        if x != y && !(date_line(x) && date_line(y)) {
+            return Status::Differs(format!(
+                "{} line {} differs from {}: {:?} vs {:?}",
+                got.display(),
+                k + 1,
+                want.display(),
+                String::from_utf8_lossy(x),
+                String::from_utf8_lossy(y)
+            ));
+        }
+    }
+    if la.len() != lb.len() {
+        return Status::Differs(format!(
+            "{} has {} lines, {} has {}",
+            got.display(),
+            la.len(),
+            want.display(),
+            lb.len()
+        ));
+    }
+    Status::Match
 }
 
 /// Compare a dump with its manifest entry.

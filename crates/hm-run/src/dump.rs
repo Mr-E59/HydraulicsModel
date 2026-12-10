@@ -115,6 +115,9 @@ pub trait DumpSource {
     fn simulation(&self) -> Option<&hm_core::Simulation> {
         None
     }
+    /// Send the run's report events (what EPANET writes to its report file
+    /// during `runH` and `nextH`) to `log`. Sources without a solver ignore it.
+    fn set_run_log(&mut self, _log: std::rc::Rc<dyn hm_core::solver::RunLog>) {}
 }
 
 const CHAIN_TAG: &[u8; 8] = b"EORCHAIN";
@@ -129,9 +132,22 @@ pub fn chain_ext(r: &Resume) -> Vec<u8> {
     v
 }
 
-/// The inverse of [`chain_ext`].
+/// [`chain_ext`] followed by `extra` bytes (a caller's own writer state,
+/// e.g. EPANET's output files; see [`ext_extra`]).
+pub fn chain_ext_with(r: &Resume, extra: &[u8]) -> Vec<u8> {
+    let mut v = chain_ext(r);
+    v.extend_from_slice(extra);
+    v
+}
+
+/// The bytes after the hash chain in an extension ([`chain_ext_with`]).
+pub fn ext_extra(b: &[u8]) -> &[u8] {
+    b.get(24..).unwrap_or(&[])
+}
+
+/// The hash chain at the start of an extension ([`chain_ext`]).
 pub fn parse_chain_ext(b: &[u8]) -> Result<Resume, String> {
-    if b.len() != 24 || &b[..8] != CHAIN_TAG {
+    if b.len() < 24 || &b[..8] != CHAIN_TAG {
         return Err("the state blob carries no dump hash chain (not written by `hm run --pause-at`)".into());
     }
     Ok(Resume {

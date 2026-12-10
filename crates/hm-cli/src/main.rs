@@ -41,7 +41,7 @@ use std::process::ExitCode;
 const USAGE: &str = "usage:
   hm dump  --inp FILE --out FILE [--case NAME] [--input-sha256 HEX] [--set KEY=VALUE]...
            [--mode D0|portable] [--level hashes|full] [--from-step N] [--to-step N]
-           [--epanet-out FILE.out]
+           [--epanet-out FILE.out] [--epanet-rpt FILE.rpt]
   hm check [--tier quick|full] [--only NAME,...] [--root DIR] [--manifest FILE]
            [--baseline FILE] [--update-baseline] [--resume] [--epanet-files]
   hm model-dump --inp FILE --out FILE [--case NAME] [--set KEY=VALUE]... [--mode D0|portable]
@@ -69,6 +69,7 @@ fn int(s: &str, what: &str) -> Result<i32, Fail> {
 fn cmd_dump(args: &[String], resume: bool) -> Result<(), Fail> {
     let mut state = None;
     let mut epanet_out: Option<PathBuf> = None;
+    let mut epanet_rpt: Option<PathBuf> = None;
     let mut inp = None;
     let mut out = None;
     let mut sha = None;
@@ -95,6 +96,7 @@ fn cmd_dump(args: &[String], resume: bool) -> Result<(), Fail> {
             "--to-step" => o.to_step = int(value(args, &mut i)?, "--to-step")?,
             "--state" if resume => state = Some(PathBuf::from(value(args, &mut i)?)),
             "--epanet-out" => epanet_out = Some(PathBuf::from(value(args, &mut i)?)),
+            "--epanet-rpt" => epanet_rpt = Some(PathBuf::from(value(args, &mut i)?)),
             other => return Err(Fail::Usage(format!("unknown option {other}"))),
         }
         i += 1;
@@ -122,14 +124,22 @@ fn cmd_dump(args: &[String], resume: bool) -> Result<(), Fail> {
     }
     let f = fs::File::create(&out).map_err(|e| Fail::Runtime(format!("{}: {e}", out.display())))?;
     // EPANET's own output files, written as the run goes (M10)
-    let mut files = EpanetFiles::attach(EpanetPaths { out: epanet_out.clone() }, src.as_ref(), &o.input, mode)
-        .map_err(Fail::Runtime)?;
+    let paths = EpanetPaths { out: epanet_out.clone(), rpt: epanet_rpt.clone() };
+    let mut files = if paths.out.is_some() || paths.rpt.is_some() {
+        Some(EpanetFiles::attach(paths, src.as_mut(), &input, &o.input, mode).map_err(Fail::Runtime)?)
+    } else {
+        None
+    };
     let end = match write_dump_observed(
         src.as_mut(),
         &o,
         BufWriter::new(f),
         &mut |_, _| Boundary::Continue,
-        &mut |s, code| files.solved(s, code),
+        &mut |s, code| {
+            if let Some(f) = files.as_mut() {
+                f.solved(s, code)
+            }
+        },
     ) {
         Ok(end) => end,
         Err(DumpError::Unavailable(m)) => {
@@ -139,7 +149,9 @@ fn cmd_dump(args: &[String], resume: bool) -> Result<(), Fail> {
         }
         Err(e) => return Err(Fail::Runtime(e.to_string())),
     };
-    files.finish(src.as_ref(), end.last_code).map_err(Fail::Runtime)?;
+    if let Some(f) = files {
+        f.finish(src.as_mut(), end.last_code).map_err(Fail::Runtime)?;
+    }
     let name = if o.case.is_empty() { &o.input } else { &o.case };
     println!("{name}: {} steps, run hash {:016x}, last code {}", end.n_steps, end.run_hash, end.last_code);
     Ok(())

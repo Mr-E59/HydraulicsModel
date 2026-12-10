@@ -6,10 +6,11 @@
 
 use crate::dump::{DumpSource, IterSink, OpenCodes};
 use hm_core::simulation::libm_for;
-use hm_core::solver::{IterHook, Workspace};
+use hm_core::solver::{IterHook, NoHook, RunLog, Workspace};
 use hm_core::{Mode, Model, ModelSource, NetworkSizes, Prepared, Simulation, State, TimeParam};
 use hm_oracle_format::{ArrayData, Counts, StepArray};
 use std::fmt;
+use std::rc::Rc;
 
 /// The `--set` keys the oracle accepts (`KEYS` in oracle.c), in the same
 /// spelling. `true` = a time parameter (seconds).
@@ -135,6 +136,7 @@ pub fn source(opened: Opened, mode: Mode) -> Box<dyn DumpSource> {
 /// is `EN_nextH`.
 pub struct EngineSource {
     sim: Simulation,
+    log: Option<Rc<dyn RunLog>>,
     codes: OpenCodes,
     counts: Counts,
     // step arrays that are not stored in this form in the state
@@ -161,6 +163,7 @@ impl EngineSource {
             old_status: vec![0; model.links.len() + model.tanks.len()],
             pump_energy: vec![0.0; 8 * model.pumps.link.len()],
             sim: Simulation::new(model, prepared, mode),
+            log: None,
             codes,
             counts,
             int_scalars: [0; 3],
@@ -252,9 +255,15 @@ impl DumpSource for EngineSource {
                     ncoeffs: self.counts.coeffs,
                     status: vec![0; self.counts.links],
                 };
-                self.sim.run_h_with(&mut hook)
+                match &self.log {
+                    Some(l) => self.sim.run_h_logged(&mut hook, l.as_ref()),
+                    None => self.sim.run_h_with(&mut hook),
+                }
             }
-            None => self.sim.run_h(),
+            None => match &self.log {
+                Some(l) => self.sim.run_h_logged(&mut NoHook, l.as_ref()),
+                None => self.sim.run_h(),
+            },
         };
         self.refresh();
         (r.t, r.code)
@@ -280,7 +289,10 @@ impl DumpSource for EngineSource {
         }
     }
     fn next_h(&mut self) -> Result<(i64, i32), String> {
-        let r = self.sim.next_h();
+        let r = match &self.log {
+            Some(l) => self.sim.next_h_logged(l.as_ref()),
+            None => self.sim.next_h(),
+        };
         self.refresh();
         r
     }
@@ -289,6 +301,9 @@ impl DumpSource for EngineSource {
     }
     fn simulation(&self) -> Option<&Simulation> {
         Some(&self.sim)
+    }
+    fn set_run_log(&mut self, log: Rc<dyn RunLog>) {
+        self.log = Some(log);
     }
     fn restore_state(&mut self, blob: &[u8]) -> Result<Vec<u8>, String> {
         let ext = self.sim.restore_state(blob).map_err(|e| e.to_string())?;

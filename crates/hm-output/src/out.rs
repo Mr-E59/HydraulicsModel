@@ -280,6 +280,11 @@ impl<W: Write + Seek> OutFile<W> {
         &self.st
     }
 
+    /// Flush buffered bytes (before the file is copied or the run paused).
+    pub fn flush(&mut self) -> io::Result<()> {
+        self.w.flush()
+    }
+
     /// One solved hydraulic step: `s` right after `EN_runH`, with the code
     /// it returned. Writes a reporting period if the step's time has reached
     /// the next report time (at most one period per step, as in EPANET).
@@ -435,7 +440,7 @@ impl<W: Write + Seek> OutFile<W> {
         let mut b = Vec::with_capacity(energy_len(m));
         for (i, &link) in m.pumps.link.iter().enumerate() {
             b.extend_from_slice(&(link as i32 + 1).to_le_bytes());
-            put_f32s(&mut b, &pumpenergystats(m, s, i));
+            put_f32s(&mut b, &pump_energy_stats(m, s, i).map(|x| x as f32));
         }
         let dcharge = (s.solver.emax * m.hyd.dcost) as f32;
         put_f32s(&mut b, &[dcharge]);
@@ -485,9 +490,14 @@ impl<W: Write + Seek> OutFile<W> {
     }
 }
 
-/// `pumpenergystats`: time on line and efficiency in percent, averages per
-/// hour on line, cost per day, energy per volume.
-fn pumpenergystats(m: &Model, s: &State, i: usize) -> [f32; 6] {
+/// Byte offset of the first reporting period (`OutOffset2`).
+pub fn periods_offset(m: &Model) -> u64 {
+    OutFile::<io::Cursor<Vec<u8>>>::prolog_len(m) + energy_len(m) as u64
+}
+
+/// `pumpenergystats` for pump `i`: time on line and efficiency in percent,
+/// kWh per volume, average kW, peak kW, cost per day.
+pub fn pump_energy_stats(m: &Model, s: &State, i: usize) -> [f64; 6] {
     let e = &s.energy[i];
     let (mut time_on_line, mut efficiency, mut kwhrs_per_flow, mut kwhrs) =
         (e.time_on_line, e.efficiency, e.kwhrs_per_flow, e.kwhrs);
@@ -512,12 +522,5 @@ fn pumpenergystats(m: &Model, s: &State, i: usize) -> [f32; 6] {
     } else {
         kwhrs_per_flow *= 1.0e6 / GPM_PER_CFS / 60.;
     }
-    [
-        time_on_line as f32,
-        efficiency as f32,
-        kwhrs_per_flow as f32,
-        kwhrs as f32,
-        e.max_kwatts as f32,
-        total_cost as f32,
-    ]
+    [time_on_line, efficiency, kwhrs_per_flow, kwhrs, e.max_kwatts, total_cost]
 }
