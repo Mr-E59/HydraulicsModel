@@ -14,9 +14,9 @@ Update this file in every milestone PR or commit series. Newest first in the log
 | M5: extended period | **done**, merged into `dev` (PR #11, 8 Dec 2026) | met: all 38 cases without rules match the manifest (every step, the timeline, warning codes, energy and flow balance), 1-s cases included; the 9 cases with rules wait for M6 |
 | M6: rules (= D0) | **done**, merged into `dev` (PR #12, 9 Dec 2026) | met: **D0** — all 48 cases match the manifest (run hash, steps, last code), 1-s and full-tier cases included |
 | M7: pause/resume | **done**, merged into `dev` (PR #14, 10 Dec 2026) | met: `hm check --tier full --resume` pauses all 49 cases at up to 7 points each (25/50/90 % of the steps, the first status or setting change and the step after it, the first setting change, mid-hour); all 226 resumed runs, each restored into a freshly opened engine with a scrambled workspace, reproduce the manifest's run hash, steps and last code. Blob format and audit: docs/STATE_FORMAT.md. CLI→WASM restore is M8. |
-| M8: WASM + portable mode | **done on `feature/m8-wasm-portable`** (10 Dec 2026), awaiting merge into `dev` | met: on all 49 cases (the plan asks for the quick tier), native `--mode portable` and WASM under node give the same steps, run hash and last code, recorded in `results/manifest-portable.json`. In both directions (native → WASM, WASM → native), 82 state blobs restore on the other side and reproduce the run. The module imports nothing and declares no SIMD or relaxed-SIMD. API: docs/WASM_API.md |
+| M8: WASM + portable mode | **done**, merged into `dev` (PR #16, 10 Dec 2026) | met: on all 49 cases (the plan asks for the quick tier), native `--mode portable` and WASM under node give the same steps, run hash and last code, recorded in `results/manifest-portable.json`. In both directions (native → WASM, WASM → native), 82 state blobs restore on the other side and reproduce the run. The module imports nothing and declares no SIMD or relaxed-SIMD. API: docs/WASM_API.md |
 | M9: baseline + hardening | **next** | benchmarks recorded, zero allocations per step |
-| M10: EPANET output files | — (added 10 Dec 2026, owner decision) | `.out` byte-identical to the oracle's on every case; `.rpt` identical apart from date and time lines |
+| M10: EPANET output files | **done on `feature/m10-epanet-output`** (10 Dec 2026), awaiting merge into `dev` | met: on all 54 cases `.out` is byte-identical to the oracle's (`--epanet-files`) and `.rpt` identical apart from the three date lines, also for all 251 paused-and-resumed runs; five report feature networks with non-default `[REPORT]` options added. Details: docs/EPANET_OUTPUT.md |
 
 ## D0 per case
 
@@ -24,7 +24,7 @@ Filled in from M4 on (`hm check` output): `match`, `differs at step k`, or `—`
 
 | case | status |
 |---|---|
-| all 49 cases (error cases included) | match, and every paused-and-resumed run matches too; listed in `results/d0-baseline.json` |
+| all 54 cases (error cases included) | match, and every paused-and-resumed run matches too; listed in `results/d0-baseline.json` |
 
 ## Set-up time (M3)
 
@@ -62,6 +62,14 @@ The speed-up on the grid comes from one change that keeps the arrays identical: 
 
 ## Log
 
+- 2026-12-10: M10 on `feature/m10-epanet-output` (docs/EPANET_OUTPUT.md):
+  - **Oracle:** `--epanet-files PREFIX` makes EPANET write its own `.rpt` and `.out` (`EN_SAVE`, then `EN_closeH`, `EN_saveH`, `EN_report`); all run hashes unchanged.
+  - **Importer:** the full `[REPORT]` section and `[TIMES] Statistic` are now in the model (`ReportOptions`). The state blob's format version goes to 3, since the model encoding changed.
+  - **`.out` (`hm-output::out`):** matched EPANET on the first run on all cases (46 files; the 3 failing cases write none, as EPANET).
+  - **`.rpt` (`hm-output::rpt`):** the solver now emits run events at every point EPANET writes text, and the report writer formats them under EPANET's gates. It also writes the summary, set-up errors, the energy and results tables with page breaks, and input errors (`ImportError::report_lines`). The input errors were ported by a subagent and checked on 8,501 erroneous inputs reaching all 138 `setError` sites; that work also found that a NUL byte in a line hides its newline, as in EPANET.
+  - **Gate:** `hm check --tier full --resume --epanet-files`, 54/54 and 251 resumed runs. The files of resumed runs continue from copies taken at each pause; `hm run`/`hm resume` with `--epanet-out`/`--epanet-rpt` carry the writer state in the blob.
+  - **Mutations:** two report behaviours were not covered by the corpus: page breaks across a resume, and the closed-link search order of `disconnected()`. Five report feature networks (`make_report.py`, cases `feat_report_*`) close both gaps (manifest additions only, the 49 entries unchanged; native = WASM on all 54).
+  - **Not done:** EPANET also writes text for set-up errors other than 233/234 (bad curves, tank levels, patterns, pump curves; validate.c). The corpus has none, and hm reports only the error code line for them.
 - 2026-12-10: M8 on `feature/m8-wasm-portable`:
   - **Model hash (review of #14):** now a canonical byte encoding of every model field (`model/canon.rs`, exhaustive destructuring) instead of the `Debug` text, so it no longer depends on rustc or on field names. Blob format version 2; a test pins the hash of one model.
   - **`hm_core::Simulation`** (model, prepared data, state, workspace, mode, libm choice). The engine driver and dump loop moved from hm-cli to the new OS-free crate `hm-run`, re-exported under the old paths, so CLI and WASM run the same code. The dump loop is a steppable `Dumper`.

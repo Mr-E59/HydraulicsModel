@@ -69,7 +69,12 @@ oracle/build/epanet-oracle --inp X.inp --out x.eor --level full --from-step 100 
 
 # every Newton iteration of step 100 (instrumented build)
 oracle/build/epanet-oracle-iter --inp X.inp --out x.eor --level iter --from-step 100 --to-step 100
+
+# also EPANET's own report and binary output: x.rpt, x.out (M10)
+oracle/build/epanet-oracle --inp X.inp --out x.eor --epanet-files x
 ```
+
+`hm dump` takes the same options, plus `--epanet-out FILE.out` and `--epanet-rpt FILE.rpt` for EPANET's files written by `hm` (docs/EPANET_OUTPUT.md).
 
 ## Finding a divergence
 

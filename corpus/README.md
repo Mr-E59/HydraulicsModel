@@ -17,7 +17,7 @@ The KIOS collection has no license file, so those networks are downloaded at a p
 
 ## Cases
 
-`cases.json` lists 49 cases in two tiers: `quick` (32 cases, a few seconds) and `full` (all 49, about 35 s with the reference build). The 25 original cases are described here; the 24 `feat_*` cases are described in `networks/features/README.md`. The original cases cover:
+`cases.json` lists 54 cases in two tiers: `quick` (37 cases, a few seconds) and `full` (all 54, about 35 s with the reference build). The 25 original cases are described here; the 29 `feat_*` cases are described in `networks/features/README.md`. The original cases cover:
 
 - native time steps on every network, plus 24 h runs of the two snapshot-only networks;
 - the second coverage network (`coverage_dw`), added before M4 so that the step-0 Newton gate meets Darcy-Weisbach, minor losses, emitters, leakage, PDA and curve-fitted pumps (review of PR #4);
