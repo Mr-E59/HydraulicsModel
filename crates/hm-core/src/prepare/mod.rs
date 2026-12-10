@@ -52,7 +52,16 @@ impl Prepared {
     /// EPANET's error code on failure: 223 (fewer than 2 nodes), 224 (no
     /// tank or reservoir), 110 (invalid data), 233 (unconnected junction).
     pub fn new(m: &Model, libm: &dyn Libm) -> Result<Prepared, i32> {
-        let (pumps, curve_kind) = validate::validate(m, libm)?;
+        Self::open(m, libm).map_err(|(code, _)| code)
+    }
+
+    /// [`Prepared::new`], also returning on failure the lines EPANET's
+    /// `EN_openH` writes to its report before the error message: one per
+    /// invalid tank, pump, pattern, curve or GPV (validate.c), or one per
+    /// unconnected junction, at most 10 (error 234, `unlinked`).
+    pub fn open(m: &Model, libm: &dyn Libm) -> Result<Prepared, (i32, Vec<String>)> {
+        let mut msgs = vec![];
+        let (pumps, curve_kind) = validate::validate(m, libm, &mut msgs).map_err(|c| (c, msgs))?;
         // EPANET node numbers are 1-based
         let n1: Vec<u32> = m.links.n1.iter().map(|&n| n + 1).collect();
         let n2: Vec<u32> = m.links.n2.iter().map(|&n| n + 1).collect();
@@ -60,8 +69,15 @@ impl Prepared {
         let (sparse, lists) = sparse::createsparse(&topo);
         let adjacency = lists.to_csr(m.nodes.len());
         // unlinked(): a junction with an empty adjacency list
-        if (0..m.njuncs()).any(|i| adjacency.start[i] == adjacency.start[i + 1]) {
-            return Err(233);
+        let unlinked: Vec<String> = (0..m.njuncs())
+            .filter(|&i| adjacency.start[i] == adjacency.start[i + 1])
+            .take(10)
+            .map(|i| {
+                format!("Error 234: {} {}", crate::model::errors::geterrmsg(234), validate::id(&m.meta.node_ids, i))
+            })
+            .collect();
+        if !unlinked.is_empty() {
+            return Err((233, unlinked));
         }
         let mut pattern_start = vec![0u32];
         let mut pattern_factor = vec![];

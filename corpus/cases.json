@@ -61,6 +61,10 @@
     {"name": "feat_report_average", "inp": "networks/features/report_average.inp",       "set": [], "tier": "quick"},
     {"name": "feat_report_minimum", "inp": "networks/features/report_minimum.inp",       "set": [], "tier": "quick"},
     {"name": "feat_report_maximum", "inp": "networks/features/report_maximum.inp",       "set": [], "tier": "quick"},
-    {"name": "feat_report_range", "inp": "networks/features/report_range.inp",         "set": [], "tier": "quick"}
+    {"name": "feat_report_range", "inp": "networks/features/report_range.inp",         "set": [], "tier": "quick"},
+    {"name": "feat_tank_levels", "inp": "networks/features/tank_levels.inp",            "set": [], "tier": "quick", "expect_error": true,
+     "note": "EN_openH fails with 110 after validate.c reports error 225 for the tank (initial level above maximum)."},
+    {"name": "feat_validate_errors", "inp": "networks/features/validate_errors.inp",    "set": [], "tier": "quick", "expect_error": true,
+     "note": "EN_openH fails with 110 after validate.c reports errors 228, 225 (twice), 227, 226, 230 (twice) and 231."}
   ]
 }

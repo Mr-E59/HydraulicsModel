@@ -83,26 +83,6 @@ pub fn ctime_now() -> String {
     )
 }
 
-/// `unlinked()`'s report lines (error 234 per unconnected junction, at
-/// most 10).
-fn unlinked_lines(m: &Model) -> Vec<String> {
-    let mut linked = vec![false; m.nodes.len()];
-    for k in 0..m.links.len() {
-        linked[m.links.n1[k] as usize] = true;
-        linked[m.links.n2[k] as usize] = true;
-    }
-    let mut v = vec![];
-    for (i, &l) in linked.iter().enumerate().take(m.njuncs()) {
-        if !l {
-            v.push(format!("Error 234: {} {}", hm_output::errors::geterrmsg(234), m.meta.node_ids[i]));
-        }
-        if v.len() >= 10 {
-            break;
-        }
-    }
-    v
-}
-
 impl EpanetFiles {
     /// Start the files for `src`, which was opened from `input` with
     /// `--set` overrides in `mode`. `inp_name` is the input file name as
@@ -138,7 +118,11 @@ impl EpanetFiles {
             if let (Ok(m), Some(code)) = (&raw, src.codes().fatal()) {
                 // EN_openH failed (an input error was reported above)
                 if src.codes().open_error <= 100 {
-                    let lines = if code == 233 { unlinked_lines(m) } else { vec![] };
+                    // the lines validate.c / unlinked() write before the error
+                    let lines = match hm_core::Prepared::open(m, libm_for(mode)) {
+                        Err((c, lines)) if c == code => lines,
+                        _ => vec![],
+                    };
                     rpt.openh_failed(&lines, code);
                 }
             }

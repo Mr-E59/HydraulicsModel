@@ -379,6 +379,20 @@
    "run_hash": "ad79654f7076df8f",
    "last_code": 5,
    "same_as_d0": false
+  },
+  {
+   "case": "feat_tank_levels",
+   "steps": 0,
+   "run_hash": "cbf29ce484222325",
+   "last_code": 110,
+   "same_as_d0": true
+  },
+  {
+   "case": "feat_validate_errors",
+   "steps": 0,
+   "run_hash": "cbf29ce484222325",
+   "last_code": 110,
+   "same_as_d0": true
   }
  ]
 }

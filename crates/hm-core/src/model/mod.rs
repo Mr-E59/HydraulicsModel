@@ -4,6 +4,7 @@ use std::fmt;
 
 pub mod api;
 pub mod canon;
+pub mod errors;
 pub mod types;
 
 pub use api::TimeParam;

@@ -5,11 +5,17 @@
 // A literal port: index loops mirror the C loops index for index.
 #![allow(clippy::needless_range_loop)]
 
+use crate::model::errors::geterrmsg;
 use crate::model::field::{ELEV, FLOW, HEAD};
 use crate::model::{CurveType, LinkType, Model, PumpType};
 use hm_math::Libm;
 
 const TINY: f64 = 1.0e-6;
+
+/// An object's ID for a report line ("" if the importer gave none).
+pub(crate) fn id(ids: &[String], i: usize) -> &str {
+    ids.get(i).map_or("", String::as_str)
+}
 const BIG: f64 = 1.0e10;
 
 /// Pump parameters derived when hydraulics open (EPANET `Spump`).
@@ -56,8 +62,13 @@ fn powerfuncpump(libm: &dyn Libm, h0: f64, h1: f64, h2: f64, q1: f64, q2: f64) -
 }
 
 /// `validateproject()`: Ok with the pump parameters and the curve types
-/// after validation, or EPANET's error code (223, 224, 110).
-pub(crate) fn validate(m: &Model, libm: &dyn Libm) -> Result<(PumpParams, Vec<CurveType>), i32> {
+/// after validation, or EPANET's error code (223, 224, 110). The lines
+/// EPANET writes to its report for each invalid object go to `msgs`.
+pub(crate) fn validate(
+    m: &Model,
+    libm: &dyn Libm,
+    msgs: &mut Vec<String>,
+) -> Result<(PumpParams, Vec<CurveType>), i32> {
     if m.nodes.len() < 2 {
         return Err(223);
     }
@@ -65,6 +76,7 @@ pub(crate) fn validate(m: &Model, libm: &dyn Libm) -> Result<(PumpParams, Vec<Cu
         return Err(224);
     }
     let ucf = &m.units.ucf;
+    let ids = &m.meta;
     let mut ok = true;
     let mut curve_kind: Vec<CurveType> = m.curves.iter().map(|c| c.kind).collect();
 
@@ -79,7 +91,8 @@ pub(crate) fn validate(m: &Model, libm: &dyn Libm) -> Result<(PumpParams, Vec<Cu
         if let Some(ci) = tk.vcurve[t] {
             let c = &m.curves[ci as usize];
             if !validtankcurve(&c.x, &c.y) {
-                ok = false; // error 228
+                msgs.push(format!("Error 228: {} node {}", geterrmsg(228), id(&ids.node_ids, tk.node[t] as usize)));
+                ok = false;
                 continue;
             }
             let n = c.x.len() - 1;
@@ -88,7 +101,8 @@ pub(crate) fn validate(m: &Model, libm: &dyn Libm) -> Result<(PumpParams, Vec<Cu
             }
         }
         if levelerr {
-            ok = false; // error 225
+            msgs.push(format!("Error 225: {} node {}", geterrmsg(225), id(&ids.node_ids, tk.node[t] as usize)));
+            ok = false;
         }
     }
 
@@ -165,28 +179,48 @@ pub(crate) fn validate(m: &Model, libm: &dyn Libm) -> Result<(PumpParams, Vec<Cu
             226
         };
         if err != 0 {
+            msgs.push(format!("Error {err}: {} {}", geterrmsg(err), id(&ids.link_ids, m.pumps.link[i] as usize)));
             ok = false;
         }
     }
 
     // validatepatterns (the built-in pattern 0 included)
-    if m.patterns.iter().any(|pt| pt.f.is_empty()) {
-        ok = false; // error 232
+    for (j, pt) in m.patterns.iter().enumerate() {
+        if pt.f.is_empty() {
+            msgs.push(format!("Error 232: {} {}", geterrmsg(232), id(&ids.pattern_ids, j)));
+            ok = false;
+        }
     }
     // validatecurves
-    for c in &m.curves {
-        if c.x.is_empty() || (1..c.x.len()).any(|i| c.x[i - 1] >= c.x[i]) {
-            ok = false; // errors 231, 230
+    for (j, c) in m.curves.iter().enumerate() {
+        if c.x.is_empty() {
+            msgs.push(format!("Error 231: {} {}", geterrmsg(231), id(&ids.curve_ids, j)));
+            ok = false;
+        }
+        if (1..c.x.len()).any(|i| c.x[i - 1] >= c.x[i]) {
+            msgs.push(format!("Error 230: {} {}", geterrmsg(230), id(&ids.curve_ids, j)));
+            ok = false;
         }
     }
     // validatevalves
     for v in 0..m.valves.link.len() {
-        if m.links.kind[m.valves.link[v] as usize] != LinkType::Gpv {
+        let k = m.valves.link[v] as usize;
+        if m.links.kind[k] != LinkType::Gpv {
             continue;
         }
         match m.valves.curve[v] {
-            None => ok = false,                                         // error 206
-            Some(c) if m.curves[c as usize].x.len() == 1 => ok = false, // error 231
+            None => {
+                msgs.push(format!("Error 206: {} for GPV {}", geterrmsg(206), id(&ids.link_ids, k)));
+                ok = false;
+            }
+            Some(c) if m.curves[c as usize].x.len() == 1 => {
+                msgs.push(format!(
+                    "Error 231: {} {} (a GPV curve needs 2 or more points)",
+                    geterrmsg(231),
+                    id(&ids.curve_ids, c as usize)
+                ));
+                ok = false;
+            }
             _ => {}
         }
     }
