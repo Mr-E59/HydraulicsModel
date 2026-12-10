@@ -55,6 +55,7 @@
     {"name": "feat_random_cm_flowchange", "inp": "networks/features/random_cm_flowchange.inp",     "set": [], "tier": "quick"},
     {"name": "feat_ill_conditioned_110", "inp": "networks/features/ill_conditioned_110.inp",      "set": [], "tier": "quick", "expect_error": true,
      "note": "EN_runH returns 110 (ill-conditioned matrix) at step 0; writehyderr() then calls writehydstat() whatever [REPORT] STATUS says, which changes the exported OldStatus."},
-    {"name": "feat_rules_ties_tolerance", "inp": "networks/features/rules_ties_tolerance.inp",   "set": [], "tier": "quick"}
+    {"name": "feat_rules_ties_tolerance", "inp": "networks/features/rules_ties_tolerance.inp",   "set": [], "tier": "quick"},
+    {"name": "feat_pcv_control", "inp": "networks/features/pcv_control.inp",              "set": [], "tier": "quick"}
   ]
 }

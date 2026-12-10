@@ -12,6 +12,7 @@
     "exnet_raw",
     "feat_ill_conditioned_110",
     "feat_isolation",
+    "feat_pcv_control",
     "feat_pumps_energy",
     "feat_pumps_halt",
     "feat_pumps_trials3",

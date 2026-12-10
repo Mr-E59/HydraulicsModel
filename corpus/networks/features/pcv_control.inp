@@ -1,0 +1,62 @@
+[TITLE]
+A positional control valve with a real minor-loss coefficient, re-set by
+controls and a rule. Every other PCV in the corpus has a minor loss of 0,
+which makes its setting irrelevant (written for this project, M7).
+
+[JUNCTIONS]
+;ID  Elev  Demand  Pattern
+ J1   10    0
+ J2   10    300     P1
+ J3   10    100     P1
+
+[RESERVOIRS]
+;ID  Head
+ R1   120
+
+[TANKS]
+;ID  Elev  InitLvl  MinLvl  MaxLvl  Diam  MinVol
+ T1   70    15       2       30      50    0
+
+[PIPES]
+;ID  N1  N2  Length  Diam  Rough
+ P1   R1  J1  1000    12    100
+ P2   J2  J3  1000    8     100
+ P3   J3  T1  1500    8     100
+
+[VALVES]
+;ID  N1  N2  Diam  Type  Setting  MinorLoss  Curve
+ V1   J1  J2  10    PCV   60       4          PCV1
+
+[CURVES]
+;percent open vs percent of fully-open flow coefficient
+ PCV1   0     0
+ PCV1   20    6
+ PCV1   50    30
+ PCV1   80    72
+ PCV1   100   100
+
+[PATTERNS]
+ P1   0.6  0.8  1.2  1.5  1.1  0.7
+
+[CONTROLS]
+ LINK V1 25 AT TIME 3
+ LINK V1 90 AT TIME 9
+
+[RULES]
+RULE Throttle
+IF TANK T1 LEVEL > 25
+THEN VALVE V1 SETTING IS 40
+PRIORITY 1
+
+[TIMES]
+ Duration            18:00
+ Hydraulic Timestep  1:00
+ Pattern Timestep    2:00
+ Rule Timestep       0:10
+ Start ClockTime     12 AM
+
+[OPTIONS]
+ Units     GPM
+ Headloss  H-W
+
+[END]

@@ -12,8 +12,8 @@
   {
    "variant": "rerun",
    "expect": "same",
-   "identical": 48,
-   "cases": 48,
+   "identical": 49,
+   "cases": 49,
    "verdict": "pass",
    "cflags": "-O2 -ffp-contract=off -fno-fast-math -fexcess-precision=standard",
    "build_variant": "pristine"
@@ -21,8 +21,8 @@
   {
    "variant": "O0",
    "expect": "same",
-   "identical": 48,
-   "cases": 48,
+   "identical": 49,
+   "cases": 49,
    "verdict": "pass",
    "cflags": "-O0 -ffp-contract=off -fno-fast-math -fexcess-precision=standard",
    "build_variant": "pristine"
@@ -30,8 +30,8 @@
   {
    "variant": "O3",
    "expect": "same",
-   "identical": 48,
-   "cases": 48,
+   "identical": 49,
+   "cases": 49,
    "verdict": "pass",
    "cflags": "-O3 -ffp-contract=off -fno-fast-math -fexcess-precision=standard",
    "build_variant": "pristine"
@@ -39,8 +39,8 @@
   {
    "variant": "native-nofma",
    "expect": "same",
-   "identical": 48,
-   "cases": 48,
+   "identical": 49,
+   "cases": 49,
    "verdict": "pass",
    "cflags": "-O2 -march=native -ffp-contract=off -fno-fast-math -fexcess-precision=standard",
    "build_variant": "pristine"
@@ -48,8 +48,8 @@
   {
    "variant": "instrumented",
    "expect": "same",
-   "identical": 48,
-   "cases": 48,
+   "identical": 49,
+   "cases": 49,
    "verdict": "pass",
    "cflags": "-O2 -ffp-contract=off -fno-fast-math -fexcess-precision=standard",
    "build_variant": "instrumented"
@@ -58,7 +58,7 @@
    "variant": "native-fma",
    "expect": "differ",
    "identical": 3,
-   "cases": 48,
+   "cases": 49,
    "verdict": "pass",
    "cflags": "-O2 -march=native",
    "build_variant": "pristine"
