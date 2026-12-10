@@ -305,6 +305,7 @@ fn run_case(o: &CheckOptions, c: &Value, m: Option<&Value>) -> (Status, usize) {
         level: Level::Hashes,
         from_step: 0,
         to_step: -1,
+        build: crate::build_info(),
         resume: None,
     };
     let file = match fs::File::create(&out) {

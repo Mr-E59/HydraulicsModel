@@ -82,6 +82,7 @@ dependencies = [
  "hm-inp",
  "hm-math",
  "hm-oracle-format",
+ "hm-run",
  "serde_json",
  "sha2",
 ]
@@ -117,11 +118,21 @@ dependencies = [
 ]
 
 [[package]]
-name = "hm-wasm"
+name = "hm-run"
 version = "0.1.0"
 dependencies = [
  "hm-core",
  "hm-inp",
+ "hm-oracle-format",
+]
+
+[[package]]
+name = "hm-wasm"
+version = "0.1.0"
+dependencies = [
+ "hm-core",
+ "hm-oracle-format",
+ "hm-run",
 ]
 
 [[package]]

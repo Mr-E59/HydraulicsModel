@@ -22,6 +22,7 @@
 
 use super::{PumpEnergy, SolverScalars, State};
 use crate::mode::Mode;
+use crate::model::canon::{Canon, Sink};
 use crate::model::{Model, Status};
 use crate::prepare::Prepared;
 use std::fmt;
@@ -29,7 +30,7 @@ use std::fmt;
 /// File magic.
 pub const MAGIC: &[u8; 8] = b"HMSTATE\0";
 /// Layout version; bump on any change to the layout or to what a field means.
-pub const FORMAT_VERSION: u32 = 1;
+pub const FORMAT_VERSION: u32 = 2;
 /// The engine that wrote the blob. A state is only meaningful to the engine
 /// version (and the EPANET commit it reproduces) that produced it.
 pub const ENGINE_VERSION: &str = concat!("hm-core ", env!("CARGO_PKG_VERSION"), " epanet 57d8bd8");
@@ -46,24 +47,23 @@ fn fnv1a(mut h: u64, data: &[u8]) -> u64 {
     h
 }
 
-struct FnvWriter(u64);
-impl fmt::Write for FnvWriter {
-    fn write_str(&mut self, s: &str) -> fmt::Result {
-        self.0 = fnv1a(self.0, s.as_bytes());
-        Ok(())
+struct FnvSink(u64);
+impl Sink for FnvSink {
+    fn put(&mut self, b: &[u8]) {
+        self.0 = fnv1a(self.0, b);
     }
 }
 
-/// A fingerprint of everything in the model (FNV-1a 64 of its `Debug`
-/// form, streamed without building the string). `f64` values print in
-/// Rust's shortest round-trip form, which is exact and the same on every
-/// platform, including WASM; the model holds no hash maps, so the order is
-/// fixed. Two models with the same hash ran from the same input and
-/// settings.
+/// A fingerprint of everything in the model: FNV-1a 64 over a domain tag
+/// and the model's canonical encoding ([`crate::model::canon`]). It depends
+/// only on the values, not on the compiler or the target, so a blob saved
+/// by a native build restores in the WASM build and across rustc upgrades.
+/// Two models with the same hash ran from the same input and settings.
 pub fn model_hash(m: &Model) -> u64 {
-    let mut w = FnvWriter(FNV_OFFSET);
-    fmt::write(&mut w, format_args!("{m:?}")).expect("hashing cannot fail");
-    w.0
+    let mut s = FnvSink(FNV_OFFSET);
+    s.put(b"hm-model\0");
+    m.canon(&mut s);
+    s.0
 }
 
 /// Why a blob cannot be restored.

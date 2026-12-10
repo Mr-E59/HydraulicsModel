@@ -19,12 +19,14 @@
 pub mod mode;
 pub mod model;
 pub mod prepare;
+pub mod simulation;
 pub mod solver;
 pub mod state;
 
 pub use mode::Mode;
 pub use model::{ImportError, Model, ModelSource, NetworkSizes, TimeParam};
 pub use prepare::Prepared;
+pub use simulation::Simulation;
 pub use state::State;
 pub use state::blob::BlobError;
 

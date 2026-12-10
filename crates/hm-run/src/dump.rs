@@ -164,6 +164,9 @@ pub struct DumpOptions {
     pub from_step: i32,
     /// Last step with full arrays; -1 = to the end.
     pub to_step: i32,
+    /// The producer's build information for the header (`hm` fills in
+    /// rustc, its version and profile, and glibc; the WASM build its own).
+    pub build: Build,
     /// Set when the source was restored from a paused run: the dump starts
     /// at `resume.step` and continues its hash chain.
     pub resume: Option<Resume>,
@@ -182,15 +185,7 @@ pub fn header_for(src: &dyn DumpSource, o: &DumpOptions) -> Header {
     h.variant = "hm".into();
     h.mode = Some(o.mode.clone());
     h.resume = o.resume;
-    h.build = Build {
-        cc: env!("HM_RUSTC_VERSION").to_string(),
-        cflags: format!(
-            "hm {} {}",
-            env!("CARGO_PKG_VERSION"),
-            if cfg!(debug_assertions) { "debug" } else { "release" }
-        ),
-        glibc: crate::platform::glibc_version(),
-    };
+    h.build = o.build.clone();
     h.open_error = codes.open_error;
     h.setting_error = codes.setting_error;
     h.openh_error = codes.openh_error;
@@ -238,20 +233,72 @@ pub fn write_dump_with<W: Write>(
     out: W,
     at_boundary: &mut dyn FnMut(&Resume, &mut dyn DumpSource) -> Boundary,
 ) -> Result<EndRecord, DumpError> {
-    let header = header_for(src, o);
-    let mut w = Writer::new(out, &header)?;
-    if let Some(code) = src.codes().fatal() {
-        w.write_error(code)?;
-        return Ok(w.finish()?.0);
-    }
-    let mut step: u32 = o.resume.map_or(0, |r| r.step);
-    let first = step;
-    loop {
-        if step > first && at_boundary(&w.chain(), src) == Boundary::Stop {
+    let mut d = Dumper::new(src, o, out)?;
+    let first = d.next_step();
+    while !d.is_done() {
+        if d.next_step() > first && at_boundary(&d.chain(), src) == Boundary::Stop {
             break;
         }
-        let (t, run_code) = if o.level == Level::Iter && header.in_range(step) {
-            let mut sink = IterWriter { w: &mut w, step, err: None };
+        d.step(src, &mut |_| {})?;
+    }
+    Ok(d.finish()?.0)
+}
+
+/// The dump loop one step at a time (the WASM API's `step()` drives it).
+/// The header, or the `X` record of a failed open, is written by
+/// [`Dumper::new`]; each [`Dumper::step`] runs `runH`, captures the step
+/// arrays, runs `nextH` and writes the step record.
+pub struct Dumper<W: Write> {
+    w: Writer<W>,
+    header: Header,
+    level: Level,
+    step: u32,
+    done: bool,
+}
+
+impl<W: Write> Dumper<W> {
+    /// Write the header for `src` (and the `X` record if it failed to open).
+    pub fn new(src: &dyn DumpSource, o: &DumpOptions, out: W) -> Result<Self, DumpError> {
+        let header = header_for(src, o);
+        let mut w = Writer::new(out, &header)?;
+        let mut done = false;
+        if let Some(code) = src.codes().fatal() {
+            w.write_error(code)?;
+            done = true;
+        }
+        Ok(Dumper { w, header, level: o.level, step: o.resume.map_or(0, |r| r.step), done })
+    }
+
+    /// The number of the next step to run.
+    pub fn next_step(&self) -> u32 {
+        self.step
+    }
+
+    /// True once the run has ended (last step written, an error code above
+    /// 100, or a failed open).
+    pub fn is_done(&self) -> bool {
+        self.done
+    }
+
+    /// The hash chain so far (what a resumed dump needs).
+    pub fn chain(&self) -> Resume {
+        self.w.chain()
+    }
+
+    /// Run one step and write it. `solved` sees the source right after
+    /// `runH` (the state the step record captures). Returns `None` if the
+    /// run had already ended.
+    pub fn step(
+        &mut self,
+        src: &mut dyn DumpSource,
+        solved: &mut dyn FnMut(&dyn DumpSource),
+    ) -> Result<Option<StepInfo>, DumpError> {
+        if self.done {
+            return Ok(None);
+        }
+        let step = self.step;
+        let (t, run_code) = if self.level == Level::Iter && self.header.in_range(step) {
+            let mut sink = IterWriter { w: &mut self.w, step, err: None };
             let r = src.run_h(Some(&mut sink));
             if let Some(e) = sink.err {
                 return Err(e.into());
@@ -260,15 +307,22 @@ pub fn write_dump_with<W: Write>(
         } else {
             src.run_h(None)
         };
-        let full = o.level != Level::Hashes && header.in_range(step);
+        solved(src);
+        let full = self.level != Level::Hashes && self.header.in_range(step);
         // Capture the solved state now: nextH moves tank volumes and energy.
-        w.stage_step(&StepArray::ALL.map(|a| src.step_array(a)), full)?;
+        self.w.stage_step(&StepArray::ALL.map(|a| src.step_array(a)), full)?;
         let (tstep, next_code) = src.next_h().map_err(DumpError::Unavailable)?;
-        w.write_staged_step(&StepInfo { step, t, tstep, run_code, next_code })?;
-        step += 1;
+        let info = StepInfo { step, t, tstep, run_code, next_code };
+        self.w.write_staged_step(&info)?;
+        self.step += 1;
         if run_code > 100 || next_code > 100 || tstep <= 0 {
-            break;
+            self.done = true;
         }
+        Ok(Some(info))
     }
-    Ok(w.finish()?.0)
+
+    /// Write the end record; returns it and the output.
+    pub fn finish(self) -> Result<(EndRecord, W), Error> {
+        self.w.finish()
+    }
 }

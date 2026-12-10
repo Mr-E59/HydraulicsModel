@@ -83,9 +83,10 @@ fn another_model_mode_or_version_is_refused() {
     assert_eq!(State::restore(m2, p2, Mode::D0, &b).unwrap_err(), BlobError::Model);
     // a changed format version, with a valid checksum
     let mut v = b.clone();
-    v[8..12].copy_from_slice(&2u32.to_le_bytes());
+    let next = blob::FORMAT_VERSION + 1;
+    v[8..12].copy_from_slice(&next.to_le_bytes());
     reseal(&mut v);
-    assert_eq!(State::restore(m, p, Mode::D0, &v).unwrap_err(), BlobError::FormatVersion(2));
+    assert_eq!(State::restore(m, p, Mode::D0, &v).unwrap_err(), BlobError::FormatVersion(next));
     // a changed engine version (first byte of the string after its length)
     let mut v = b.clone();
     v[17] ^= 1;
@@ -101,6 +102,17 @@ fn model_hash_is_stable_and_sees_every_value() {
     let mut m2 = m.clone();
     m2.links.len[1] = f64::from_bits(m2.links.len[1].to_bits() + 1); // one ULP
     assert_ne!(blob::model_hash(m), blob::model_hash(&m2));
+}
+
+/// The model hash is a canonical encoding (review of #14): it must not
+/// change with the compiler, the target or field names. This pinned value
+/// fails if the encoding changes by accident; if it changes on purpose,
+/// bump `blob::FORMAT_VERSION` and update the value. The WASM gate
+/// (tools/wasm/check.mjs) checks the same hash inside WASM.
+#[test]
+fn model_hash_is_pinned() {
+    let o = opened(NET, &[]);
+    assert_eq!(format!("{:016x}", blob::model_hash(o.model.as_ref().unwrap())), "2a3002af64228306");
 }
 
 /// FNV-1a 64 checksum over everything but the last 8 bytes (blob.rs).

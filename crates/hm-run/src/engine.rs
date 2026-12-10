@@ -1,13 +1,13 @@
-//! Connects the dump loop to the engine.
-//!
-//! In M1 the engine cannot run yet: the importer arrives in M2 and the
-//! solver in M4. [`open`] reports which part is missing, so `hm check` can
-//! say "not run" instead of failing.
+//! Connects the dump loop to the engine: [`import`] and [`open`] take an
+//! input file's bytes and the `--set` overrides as the oracle applies them;
+//! [`EngineSource`] runs a [`Simulation`] for the dump loop. A part of the
+//! engine that is not written yet is reported as [`Unavailable`], so
+//! `hm check` can say "not run" instead of failing.
 
 use crate::dump::{DumpSource, IterSink, OpenCodes};
-use hm_core::solver::{IterHook, NoHook, Workspace, next_hyd, run_hyd};
-use hm_core::{Mode, Model, ModelSource, NetworkSizes, Prepared, State, TimeParam};
-use hm_math::{Libm, SoftLibm, SystemLibm};
+use hm_core::simulation::libm_for;
+use hm_core::solver::{IterHook, Workspace};
+use hm_core::{Mode, Model, ModelSource, NetworkSizes, Prepared, Simulation, State, TimeParam};
 use hm_oracle_format::{ArrayData, Counts, StepArray};
 use std::fmt;
 
@@ -103,11 +103,7 @@ pub fn import(input: &[u8], settings: &[(String, String)], mode: Mode) -> Result
         }
     }
     model.set_quality_none();
-    let libm: &dyn Libm = match mode {
-        Mode::D0 => &SystemLibm,
-        Mode::Portable => &SoftLibm,
-    };
-    let prepared = match Prepared::new(&model, libm) {
+    let prepared = match Prepared::new(&model, libm_for(mode)) {
         Ok(p) => Some(p),
         Err(code) => {
             codes.openh_error = code;
@@ -120,24 +116,25 @@ pub fn import(input: &[u8], settings: &[(String, String)], mode: Mode) -> Result
 /// Open a case for a run: import, apply settings, prepare hydraulics,
 /// initialise the state (`EN_open`, `--set`, `EN_openH`, `EN_initH`).
 pub fn open(input: &[u8], settings: &[(String, String)], mode: Mode) -> Result<Box<dyn DumpSource>, Unavailable> {
-    let opened = import(input, settings, mode)?;
+    Ok(source(import(input, settings, mode)?, mode))
+}
+
+/// The run of an imported case (`EN_initH`), or its failure. `mode` must be
+/// the one it was imported in.
+pub fn source(opened: Opened, mode: Mode) -> Box<dyn DumpSource> {
     // An input or set-up error is a result, not a failure: the dump gets an
     // X record with EPANET's code (the expected-error corpus cases).
     if opened.codes.fatal().is_some() {
-        return Ok(Box::new(FailedOpen::new(&opened)));
+        return Box::new(FailedOpen::new(&opened));
     }
     let (model, prepared) = (opened.model.unwrap(), opened.prepared.unwrap());
-    Ok(Box::new(EngineSource::new(model, prepared, opened.codes, mode)))
+    Box::new(EngineSource::new(model, prepared, opened.codes, mode))
 }
 
 /// The engine behind the dump loop: one `run_h` is `EN_runH`, one `next_h`
 /// is `EN_nextH`.
 pub struct EngineSource {
-    model: Model,
-    prepared: Prepared,
-    state: State,
-    ws: Workspace,
-    mode: Mode,
+    sim: Simulation,
     codes: OpenCodes,
     counts: Counts,
     // step arrays that are not stored in this form in the state
@@ -149,9 +146,8 @@ pub struct EngineSource {
 }
 
 impl EngineSource {
-    fn new(model: Model, prepared: Prepared, codes: OpenCodes, mode: Mode) -> Self {
-        let state = State::init(&model, &prepared);
-        let ws = Workspace::new(&model, &prepared);
+    /// Start a run of a prepared model.
+    pub fn new(model: Model, prepared: Prepared, codes: OpenCodes, mode: Mode) -> Self {
         let counts = Counts {
             nodes: model.nodes.len(),
             links: model.links.len(),
@@ -164,11 +160,7 @@ impl EngineSource {
             link_status: vec![0; model.links.len()],
             old_status: vec![0; model.links.len() + model.tanks.len()],
             pump_energy: vec![0.0; 8 * model.pumps.link.len()],
-            model,
-            prepared,
-            state,
-            ws,
-            mode,
+            sim: Simulation::new(model, prepared, mode),
             codes,
             counts,
             int_scalars: [0; 3],
@@ -178,16 +170,14 @@ impl EngineSource {
         e
     }
 
-    fn libm(&self) -> &'static dyn Libm {
-        match self.mode {
-            Mode::D0 => &SystemLibm,
-            Mode::Portable => &SoftLibm,
-        }
+    /// The simulation being run.
+    pub fn simulation(&self) -> &Simulation {
+        &self.sim
     }
 
     /// Copy the state into the dump's array layouts.
     fn refresh(&mut self) {
-        let s = &self.state;
+        let s = self.sim.state();
         self.int_scalars = [s.htime, s.solver.iterations, s.solver.deficient_nodes];
         let v = &s.solver;
         self.solver_scalars = [
@@ -245,16 +235,15 @@ impl DumpSource for EngineSource {
         self.counts
     }
     fn node_ids(&self) -> &[String] {
-        &self.model.meta.node_ids
+        &self.sim.model().meta.node_ids
     }
     fn link_ids(&self) -> &[String] {
-        &self.model.meta.link_ids
+        &self.sim.model().meta.link_ids
     }
     fn codes(&self) -> OpenCodes {
         self.codes
     }
     fn run_h(&mut self, iters: Option<&mut dyn IterSink>) -> (i64, i32) {
-        let libm = self.libm();
         let r = match iters {
             Some(sink) => {
                 let mut hook = HookToSink {
@@ -263,15 +252,15 @@ impl DumpSource for EngineSource {
                     ncoeffs: self.counts.coeffs,
                     status: vec![0; self.counts.links],
                 };
-                run_hyd(&self.model, &self.prepared, &mut self.state, &mut self.ws, libm, &mut hook)
+                self.sim.run_h_with(&mut hook)
             }
-            None => run_hyd(&self.model, &self.prepared, &mut self.state, &mut self.ws, libm, &mut NoHook),
+            None => self.sim.run_h(),
         };
         self.refresh();
         (r.t, r.code)
     }
     fn step_array(&self, a: StepArray) -> ArrayData<'_> {
-        let s = &self.state;
+        let s = self.sim.state();
         match a {
             StepArray::IntScalars => ArrayData::I64(&self.int_scalars),
             StepArray::SolverScalars => ArrayData::F64(&self.solver_scalars),
@@ -291,20 +280,15 @@ impl DumpSource for EngineSource {
         }
     }
     fn next_h(&mut self) -> Result<(i64, i32), String> {
-        let libm = self.libm();
-        let r = next_hyd(&self.model, &self.prepared, &mut self.state, libm);
+        let r = self.sim.next_h();
         self.refresh();
         r
     }
     fn save_state(&self, ext: &[u8]) -> Option<Vec<u8>> {
-        Some(self.state.save(&self.model, self.mode, ext))
+        Some(self.sim.save_state(ext))
     }
     fn restore_state(&mut self, blob: &[u8]) -> Result<Vec<u8>, String> {
-        let (state, ext) = State::restore(&self.model, &self.prepared, self.mode, blob).map_err(|e| e.to_string())?;
-        self.state = state;
-        // Nothing in the workspace may carry over between steps; scrambling
-        // it on every restore keeps that claim tested.
-        self.ws.scramble();
+        let ext = self.sim.restore_state(blob).map_err(|e| e.to_string())?;
         self.refresh();
         Ok(ext)
     }
