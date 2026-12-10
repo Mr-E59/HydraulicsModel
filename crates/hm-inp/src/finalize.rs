@@ -453,6 +453,31 @@ pub(crate) fn finalize(mut p: Parser, libm: &dyn Libm) -> Result<Model, (i32, Ne
     m.units = Units { system: p.unitsflag, flow: p.flowflag, pressure: p.pressflag, ucf };
     m.meta.title = std::mem::take(&mut p.title);
     m.report_status = p.report_status;
+    let mut report = std::mem::take(&mut p.report);
+    if report.nodeflag == 2 {
+        report.node_rpt = vec![false; m.nodes.len()];
+        for &j in &p.report_nodes {
+            report.node_rpt[j - 1] = true;
+        }
+    }
+    if report.linkflag == 2 {
+        report.link_rpt = vec![false; m.links.len()];
+        for &j in &p.report_links {
+            report.link_rpt[j - 1] = true;
+        }
+    }
+    // initunits: the quality field's units come from the file's quality
+    // option; adjustdata: no quality field without a quality analysis
+    report.quality_units = match m.qual.qualflag {
+        QualityType::Chem => m.qual.chem_units.chars().take(31).collect(),
+        QualityType::Age => "hrs".into(),
+        QualityType::Trace => "% from".into(),
+        QualityType::None => String::new(),
+    };
+    if m.qual.qualflag == QualityType::None {
+        report.fields[hm_core::model::field::QUALITY].enabled = false;
+    }
+    m.report = report;
     Ok(m)
 }
 

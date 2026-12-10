@@ -56,6 +56,9 @@ pub struct Model {
     /// with 1 or 2 EPANET's status report updates `OldStatus` after every
     /// solve, and `OldStatus` is exported state.
     pub report_status: u8,
+    /// The other `[REPORT]` options and `[TIMES] Statistic`: they shape
+    /// EPANET's report and binary output files, not the hydraulics.
+    pub report: ReportOptions,
     /// Cold data.
     pub meta: ModelMeta,
 }
@@ -78,6 +81,7 @@ impl Model {
             qual: QualOptions::default(),
             units: Units::default(),
             report_status: 0,
+            report: ReportOptions::default(),
             meta: ModelMeta { pattern_ids: vec![String::new()], ..Default::default() },
         }
     }
@@ -425,6 +429,80 @@ pub struct Units {
 }
 
 /// Cold data: never read by the solver.
+/// One reported variable's options (`SField`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ReportField {
+    /// Included in the results tables.
+    pub enabled: bool,
+    /// Decimal places.
+    pub precision: i32,
+    /// `BELOW` limit: values below it are reported (`RptLim[LOW]`).
+    pub lim_low: f64,
+    /// `ABOVE` limit (`RptLim[HI]`).
+    pub lim_hi: f64,
+}
+
+/// `[REPORT]` options (EPANET's `Report` struct, `initreport` defaults)
+/// and the `[TIMES] Statistic` flag.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ReportOptions {
+    /// Lines per page; 0 = no page breaks.
+    pub page_size: i32,
+    /// Write the summary.
+    pub summary: bool,
+    /// Write error and warning messages.
+    pub messages: bool,
+    /// Write the energy report.
+    pub energy: bool,
+    /// 0 = no nodes, 1 = all, 2 = those in `node_rpt`.
+    pub nodeflag: u8,
+    /// 0 = no links, 1 = all, 2 = those in `link_rpt`.
+    pub linkflag: u8,
+    /// Nodes named in `NODES` lines (`Node[].Rpt`), node order.
+    pub node_rpt: Vec<bool>,
+    /// Links named in `LINKS` lines (`Link[].Rpt`), link order.
+    pub link_rpt: Vec<bool>,
+    /// Per variable, in `field` order (`MAXVAR`).
+    pub fields: Vec<ReportField>,
+    /// `FILE`: secondary report file name (`Rpt2Fname`).
+    pub rpt2_fname: String,
+    /// `Statistic`: 0 = series, 1 = average, 2 = minimum, 3 = maximum,
+    /// 4 = range (`Tstatflag`, EPANET's `SERIES`..`RANGE`).
+    pub tstatflag: u8,
+    /// Units text of the quality field, as `initunits` set it from the
+    /// file's quality option (forcing quality off later leaves it).
+    pub quality_units: String,
+}
+
+impl Default for ReportOptions {
+    fn default() -> Self {
+        let mut fields: Vec<ReportField> = (0..field::MAXVAR)
+            .map(|_| ReportField { enabled: false, precision: 2, lim_low: 1e10 * 1e10, lim_hi: -(1e10 * 1e10) })
+            .collect();
+        fields[field::FRICTION].precision = 3;
+        for f in &mut fields[field::DEMAND..=field::QUALITY] {
+            f.enabled = true;
+        }
+        for f in &mut fields[field::FLOW..=field::HEADLOSS] {
+            f.enabled = true;
+        }
+        ReportOptions {
+            page_size: 0,
+            summary: true,
+            messages: true,
+            energy: false,
+            nodeflag: 0,
+            linkflag: 0,
+            node_rpt: vec![],
+            link_rpt: vec![],
+            fields,
+            rpt2_fname: String::new(),
+            tstatflag: 0,
+            quality_units: String::new(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ModelMeta {
     /// Title lines.

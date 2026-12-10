@@ -30,7 +30,7 @@ use std::fmt;
 /// File magic.
 pub const MAGIC: &[u8; 8] = b"HMSTATE\0";
 /// Layout version; bump on any change to the layout or to what a field means.
-pub const FORMAT_VERSION: u32 = 2;
+pub const FORMAT_VERSION: u32 = 3;
 /// The engine that wrote the blob. A state is only meaningful to the engine
 /// version (and the EPANET commit it reproduces) that produced it.
 pub const ENGINE_VERSION: &str = concat!("hm-core ", env!("CARGO_PKG_VERSION"), " epanet 57d8bd8");

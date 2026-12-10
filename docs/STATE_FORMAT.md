@@ -12,14 +12,14 @@ A run pauses at a step boundary: after `EN_nextH` has advanced the clock and bef
 
 So `State` plus the model is the whole simulation. `hm check --resume` tests both claims: it restores every blob into an engine opened afresh from the input file, and it overwrites the new workspace with NaN and `u32::MAX` (`Workspace::scramble`) before continuing.
 
-## Layout (format version 2)
+## Layout (format version 3)
 
 Little-endian throughout; floats are raw IEEE-754 bits (NaN payloads and the sign of zero survive).
 
 | part | content |
 |---|---|
 | magic | `HMSTATE\0` (8 bytes) |
-| `u32` | format version: 2 (1 was M7's, with the `Debug`-text model hash) |
+| `u32` | format version: 3. Version 1 (M7) hashed the model's `Debug` text; version 3 (M10) added the report options to the model, which changes every model hash. |
 | `u8` | determinism mode: 0 = D0, 1 = portable |
 | `u32` + bytes | engine version, e.g. `hm-core 0.1.0 epanet 57d8bd8` |
 | `u64` | model hash (see below) |

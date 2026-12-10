@@ -112,7 +112,7 @@ fn model_hash_is_stable_and_sees_every_value() {
 #[test]
 fn model_hash_is_pinned() {
     let o = opened(NET, &[]);
-    assert_eq!(format!("{:016x}", blob::model_hash(o.model.as_ref().unwrap())), "2a3002af64228306");
+    assert_eq!(format!("{:016x}", blob::model_hash(o.model.as_ref().unwrap())), "bb3b60ffce4b6058");
 }
 
 /// FNV-1a 64 checksum over everything but the last 8 bytes (blob.rs).

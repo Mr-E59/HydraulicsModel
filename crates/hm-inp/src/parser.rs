@@ -323,6 +323,12 @@ pub(crate) struct Parser {
     pub def_pat_id: Vec<u8>,
     pub title: Vec<String>,
     pub report_status: u8,
+    /// `[REPORT]` options and `[TIMES] Statistic` (`Report` in EPANET).
+    pub report: hm_core::model::ReportOptions,
+    /// Parser indices (1-based) of nodes and links named in `[REPORT]`.
+    pub report_nodes: Vec<usize>,
+    /// See `report_nodes`.
+    pub report_links: Vec<usize>,
     // current line
     tok: Vec<Vec<u8>>,
     comment: Vec<u8>,
@@ -404,6 +410,9 @@ impl Parser {
             def_pat_id: b"1".to_vec(),
             title: vec![],
             report_status: 0,
+            report: hm_core::model::ReportOptions::default(),
+            report_nodes: vec![],
+            report_links: vec![],
             tok: vec![],
             comment: vec![],
         }
@@ -1736,26 +1745,27 @@ impl Parser {
         }
     }
 
-    /// `reportdata`: report options are not part of the model, but their
-    /// errors (unknown IDs, bad values) still fail the input.
+    /// `reportdata` (input3.c).
     fn reportdata(&mut self) -> R {
         let n = self.n() as isize - 1;
         if n < 1 {
             return Err(201);
         }
         let n = n as usize;
-        let t0 = self.t(0);
+        let t0 = self.t(0).to_vec();
+        let t0 = t0.as_slice();
         if matches(t0, "PAGE") {
             let y = getfloat(self.t(n)).ok_or(202)?;
             if !(0.0..=255.0).contains(&y) {
                 return Err(213);
             }
+            self.report.page_size = y as i32;
             return Ok(());
         }
+        let tn = self.t(n).to_vec();
+        let tn = tn.as_slice();
         if matches(t0, "STATUS") {
             // three independent tests, as in input3.c
-            let tn = self.t(n).to_vec();
-            let tn = tn.as_slice();
             if matches(tn, "NO") {
                 self.report_status = 0;
             }
@@ -1767,34 +1777,60 @@ impl Parser {
             }
             return Ok(());
         }
-        if matches(t0, "SUMM") || matches(t0, "MESS") || matches(t0, "ENER") {
-            return Ok(());
-        }
-        if matches(t0, "NODE") {
-            if matches(self.t(n), "NONE") || matches(self.t(n), "ALL") {
+        for (key, flag) in [("SUMM", 0), ("MESS", 1), ("ENER", 2)] {
+            if matches(t0, key) {
+                let r = &mut self.report;
+                let f = match flag {
+                    0 => &mut r.summary,
+                    1 => &mut r.messages,
+                    _ => &mut r.energy,
+                };
+                if matches(tn, "NO") {
+                    *f = false;
+                }
+                if matches(tn, "YES") {
+                    *f = true;
+                }
                 return Ok(());
             }
-            if self.nnodes == 0 {
-                return Err(203);
-            }
-            for i in 1..=n {
-                if self.findnode(self.t(i)) == 0 {
+        }
+        if matches(t0, "NODE") {
+            if matches(tn, "NONE") {
+                self.report.nodeflag = 0;
+            } else if matches(tn, "ALL") {
+                self.report.nodeflag = 1;
+            } else {
+                if self.nnodes == 0 {
                     return Err(203);
                 }
+                for i in 1..=n {
+                    let j = self.findnode(self.t(i));
+                    if j == 0 {
+                        return Err(203);
+                    }
+                    self.report_nodes.push(j);
+                }
+                self.report.nodeflag = 2;
             }
             return Ok(());
         }
         if matches(t0, "LINK") {
-            if matches(self.t(n), "NONE") || matches(self.t(n), "ALL") {
-                return Ok(());
-            }
-            if self.nlinks == 0 {
-                return Err(204);
-            }
-            for i in 1..=n {
-                if self.findlink(self.t(i)) == 0 {
+            if matches(tn, "NONE") {
+                self.report.linkflag = 0;
+            } else if matches(tn, "ALL") {
+                self.report.linkflag = 1;
+            } else {
+                if self.nlinks == 0 {
                     return Err(204);
                 }
+                for i in 1..=n {
+                    let j = self.findlink(self.t(i));
+                    if j == 0 {
+                        return Err(204);
+                    }
+                    self.report_links.push(j);
+                }
+                self.report.linkflag = 2;
             }
             return Ok(());
         }
@@ -1803,20 +1839,45 @@ impl Parser {
             if i > 14 {
                 return Err(213);
             }
-            if self.n() == 1 || matches(self.t(1), "YES") || matches(self.t(1), "NO") {
+            if self.n() == 1 || matches(self.t(1), "YES") {
+                self.report.fields[i].enabled = true;
+                return Ok(());
+            }
+            if matches(self.t(1), "NO") {
+                self.report.fields[i].enabled = false;
                 return Ok(());
             }
             if self.n() < 3 {
                 return Err(201);
             }
             let t1 = self.t(1);
-            if !(matches(t1, "BELOW") || matches(t1, "ABOVE") || matches(t1, "PREC")) {
+            let j = if matches(t1, "BELOW") {
+                0
+            } else if matches(t1, "ABOVE") {
+                1
+            } else if matches(t1, "PREC") {
+                2
+            } else {
                 return Err(213);
+            };
+            let y = getfloat(self.t(2)).ok_or(202)?;
+            let f = &mut self.report.fields[i];
+            match j {
+                2 => {
+                    let y = if y >= 0.0 { y } else { 0.0 }; // MAX(y, 0.0)
+                    let y = if y <= 6.0 { y } else { 6.0 }; // MIN(y, 6.0)
+                    f.enabled = true;
+                    f.precision = (y + 0.5) as i32; // ROUND(y), y >= 0 here
+                }
+                0 => f.lim_low = y,
+                _ => f.lim_hi = y,
             }
-            getfloat(self.t(2)).ok_or(202)?;
             return Ok(());
         }
         if matches(t0, "FILE") {
+            // strncpy(Rpt2Fname, Tok[1], MAXFNAME)
+            let t1 = self.t(1);
+            self.report.rpt2_fname = String::from_utf8_lossy(&t1[..t1.len().min(259)]).into_owned();
             return Ok(());
         }
         Err(201)
@@ -1831,10 +1892,17 @@ impl Parser {
         let t0 = self.t(0).to_vec();
         if matches(&t0, "STAT") {
             let tn = self.t(n);
-            return if ["NONE", "NO", "AVERAGE", "MINIMUM", "MAXIMUM", "RANGE"].iter().any(|k| matches(tn, k)) {
-                Ok(())
-            } else {
-                Err(213)
+            // input3.c's w_NONE, w_NO, w_AVG, w_MIN, w_MAX, w_RANGE
+            let flag = [("NONE", 0), ("NO", 0), ("AVERAGE", 1), ("MINIMUM", 2), ("MAXIMUM", 3), ("RANGE", 4)]
+                .iter()
+                .find(|(k, _)| matches(tn, k))
+                .map(|&(_, f)| f);
+            return match flag {
+                Some(f) => {
+                    self.report.tstatflag = f;
+                    Ok(())
+                }
+                None => Err(213),
             };
         }
         let y = match getfloat(self.t(n)) {
