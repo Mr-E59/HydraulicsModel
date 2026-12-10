@@ -1,0 +1,349 @@
+{
+ "comment": "Portable-mode (software libm) results of hm, identical natively and in WASM (tools/wasm/portable_check.mjs). same_as_d0: the portable run hash equals the D0 manifest (no transcendental result differs on that case).",
+ "engine": "0.1.0",
+ "cases": [
+  {
+   "case": "net1",
+   "steps": 27,
+   "run_hash": "00878339bd831c8d",
+   "last_code": 0,
+   "same_as_d0": false
+  },
+  {
+   "case": "net2",
+   "steps": 56,
+   "run_hash": "8ef89fd9db5feb93",
+   "last_code": 0,
+   "same_as_d0": false
+  },
+  {
+   "case": "net3",
+   "steps": 27,
+   "run_hash": "920a07548870afd4",
+   "last_code": 0,
+   "same_as_d0": false
+  },
+  {
+   "case": "coverage",
+   "steps": 172,
+   "run_hash": "1324c7fdf23025b9",
+   "last_code": 5,
+   "same_as_d0": false
+  },
+  {
+   "case": "net1_1s",
+   "steps": 86401,
+   "run_hash": "7bac047ab200d7ff",
+   "last_code": 0,
+   "same_as_d0": false
+  },
+  {
+   "case": "net1_1s_inp",
+   "steps": 86401,
+   "run_hash": "7bac047ab200d7ff",
+   "last_code": 0,
+   "same_as_d0": false
+  },
+  {
+   "case": "net3_1s",
+   "steps": 86401,
+   "run_hash": "6b5367b955c6b896",
+   "last_code": 0,
+   "same_as_d0": false
+  },
+  {
+   "case": "coverage_1s",
+   "steps": 86401,
+   "run_hash": "0bcd66ab55bda3d3",
+   "last_code": 5,
+   "same_as_d0": false
+  },
+  {
+   "case": "coverage_dw",
+   "steps": 26,
+   "run_hash": "4dec604c90f43c7a",
+   "last_code": 5,
+   "same_as_d0": false
+  },
+  {
+   "case": "coverage_dw_1s",
+   "steps": 86401,
+   "run_hash": "5fde51bb506bf181",
+   "last_code": 5,
+   "same_as_d0": false
+  },
+  {
+   "case": "ky12_snapshot",
+   "steps": 1,
+   "run_hash": "71643ba48d31e565",
+   "last_code": 0,
+   "same_as_d0": false
+  },
+  {
+   "case": "ky12_24h",
+   "steps": 37,
+   "run_hash": "abacac9220438bd1",
+   "last_code": 6,
+   "same_as_d0": false
+  },
+  {
+   "case": "nw_model_snapshot",
+   "steps": 1,
+   "run_hash": "4d21065dd37be9fb",
+   "last_code": 0,
+   "same_as_d0": false
+  },
+  {
+   "case": "nw_model_24h",
+   "steps": 25,
+   "run_hash": "115b23dc1184b44a",
+   "last_code": 0,
+   "same_as_d0": false
+  },
+  {
+   "case": "pacific_city",
+   "steps": 385,
+   "run_hash": "340ab4d341ac9a19",
+   "last_code": 0,
+   "same_as_d0": false
+  },
+  {
+   "case": "bwsn2",
+   "steps": 32,
+   "run_hash": "541746eea3ba9ae5",
+   "last_code": 1,
+   "same_as_d0": false
+  },
+  {
+   "case": "bwsn2_r100",
+   "steps": 33,
+   "run_hash": "d436b46aeba3d60e",
+   "last_code": 1,
+   "same_as_d0": false
+  },
+  {
+   "case": "grid57460",
+   "steps": 1,
+   "run_hash": "74a95ea240a901ff",
+   "last_code": 0,
+   "same_as_d0": false
+  },
+  {
+   "case": "ltown_7d",
+   "steps": 2031,
+   "run_hash": "1e1d6b12025e6017",
+   "last_code": 0,
+   "same_as_d0": false
+  },
+  {
+   "case": "ky12_1s_1h",
+   "steps": 3601,
+   "run_hash": "ec33bc696e56cdf4",
+   "last_code": 0,
+   "same_as_d0": false
+  },
+  {
+   "case": "bwsn2_r100_1s_1h",
+   "steps": 3601,
+   "run_hash": "e469cd0de0144445",
+   "last_code": 0,
+   "same_as_d0": false
+  },
+  {
+   "case": "ltown_1s_6h",
+   "steps": 21601,
+   "run_hash": "3b09b08c2cafa415",
+   "last_code": 0,
+   "same_as_d0": false
+  },
+  {
+   "case": "pacific_1s_1h",
+   "steps": 3601,
+   "run_hash": "4bdddc415a60d911",
+   "last_code": 0,
+   "same_as_d0": false
+  },
+  {
+   "case": "exnet_raw",
+   "steps": 0,
+   "run_hash": "cbf29ce484222325",
+   "last_code": 200,
+   "same_as_d0": true
+  },
+  {
+   "case": "exnet_fixed",
+   "steps": 0,
+   "run_hash": "cbf29ce484222325",
+   "last_code": 233,
+   "same_as_d0": true
+  },
+  {
+   "case": "feat_valves_all",
+   "steps": 28,
+   "run_hash": "5095aff12224f0c4",
+   "last_code": 5,
+   "same_as_d0": false
+  },
+  {
+   "case": "feat_pumps_energy",
+   "steps": 60,
+   "run_hash": "d4b28fd05297f530",
+   "last_code": 4,
+   "same_as_d0": false
+  },
+  {
+   "case": "feat_pumps_trials3",
+   "steps": 60,
+   "run_hash": "b20702c913b5f608",
+   "last_code": 2,
+   "same_as_d0": false
+  },
+  {
+   "case": "feat_pumps_halt",
+   "steps": 1,
+   "run_hash": "2c5173fac0da58b9",
+   "last_code": 1,
+   "same_as_d0": false
+  },
+  {
+   "case": "feat_isolation",
+   "steps": 25,
+   "run_hash": "02d9826b2ac460a1",
+   "last_code": 6,
+   "same_as_d0": false
+  },
+  {
+   "case": "feat_timing_rules",
+   "steps": 91,
+   "run_hash": "024ec7a9f346422c",
+   "last_code": 6,
+   "same_as_d0": false
+  },
+  {
+   "case": "feat_unstable_valves",
+   "steps": 29,
+   "run_hash": "798ababe2dd548b6",
+   "last_code": 5,
+   "same_as_d0": false
+  },
+  {
+   "case": "feat_units_afd",
+   "steps": 32,
+   "run_hash": "ee236ffb2d85264a",
+   "last_code": 0,
+   "same_as_d0": false
+  },
+  {
+   "case": "feat_units_cfs",
+   "steps": 32,
+   "run_hash": "18a9e1fbac244f2c",
+   "last_code": 0,
+   "same_as_d0": false
+  },
+  {
+   "case": "feat_units_cmd",
+   "steps": 32,
+   "run_hash": "47cc9ffd4298ca4b",
+   "last_code": 0,
+   "same_as_d0": false
+  },
+  {
+   "case": "feat_units_cmh",
+   "steps": 32,
+   "run_hash": "f299c1abaf8a4753",
+   "last_code": 0,
+   "same_as_d0": false
+  },
+  {
+   "case": "feat_units_cms",
+   "steps": 32,
+   "run_hash": "b5e19db7a504232e",
+   "last_code": 0,
+   "same_as_d0": false
+  },
+  {
+   "case": "feat_units_gpm",
+   "steps": 32,
+   "run_hash": "caf6b6f74f041932",
+   "last_code": 0,
+   "same_as_d0": false
+  },
+  {
+   "case": "feat_units_imgd",
+   "steps": 32,
+   "run_hash": "24995e4187fdbb89",
+   "last_code": 0,
+   "same_as_d0": false
+  },
+  {
+   "case": "feat_units_lpm",
+   "steps": 32,
+   "run_hash": "2367635d984b9453",
+   "last_code": 0,
+   "same_as_d0": false
+  },
+  {
+   "case": "feat_units_lps",
+   "steps": 32,
+   "run_hash": "e242ff7db22efc05",
+   "last_code": 0,
+   "same_as_d0": false
+  },
+  {
+   "case": "feat_units_mgd",
+   "steps": 32,
+   "run_hash": "0ba5141cc2e5397d",
+   "last_code": 0,
+   "same_as_d0": false
+  },
+  {
+   "case": "feat_units_mld",
+   "steps": 32,
+   "run_hash": "b0037c4b173cc955",
+   "last_code": 0,
+   "same_as_d0": false
+  },
+  {
+   "case": "feat_valves_all_1s_6h",
+   "steps": 21601,
+   "run_hash": "5ec20d51c9f54db9",
+   "last_code": 5,
+   "same_as_d0": false
+  },
+  {
+   "case": "feat_timing_rules_1s_6h",
+   "steps": 21601,
+   "run_hash": "70f58ea11952e1bc",
+   "last_code": 5,
+   "same_as_d0": false
+  },
+  {
+   "case": "feat_random_cm_flowchange",
+   "steps": 1,
+   "run_hash": "29ccc051e731c43d",
+   "last_code": 0,
+   "same_as_d0": false
+  },
+  {
+   "case": "feat_ill_conditioned_110",
+   "steps": 1,
+   "run_hash": "338f0570f784db5a",
+   "last_code": 110,
+   "same_as_d0": true
+  },
+  {
+   "case": "feat_rules_ties_tolerance",
+   "steps": 7,
+   "run_hash": "f16ccf205309d0a7",
+   "last_code": 0,
+   "same_as_d0": false
+  },
+  {
+   "case": "feat_pcv_control",
+   "steps": 21,
+   "run_hash": "8ecdea1f30594841",
+   "last_code": 0,
+   "same_as_d0": false
+  }
+ ]
+}
