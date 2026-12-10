@@ -66,7 +66,10 @@ pub fn lines(input: &[u8]) -> Vec<Line<'_>> {
         let text = &input[p..p + take];
         p += take;
         let mut lost = false;
-        if !text.contains(&b'\n') && p < input.len() {
+        // skiprestofline tests strchr(line, '\n'), which stops at a NUL byte:
+        // after a NUL, the line's '\n' is not seen and the next line is
+        // skipped as the rest of this one.
+        if !cstr(text).contains(&b'\n') && p < input.len() {
             // skiprestofline: read to the end of the line (the '\n' is consumed)
             while p < input.len() {
                 let c = input[p];
@@ -329,6 +332,17 @@ mod tests {
         assert_eq!(l[0].text.len(), MAXLINE - 1);
         assert!(l[0].lost);
         assert_eq!(l[1].text, b"next\n");
+    }
+
+    /// A NUL byte hides the line's '\n' from skiprestofline, which then
+    /// swallows the next line (checked against the oracle).
+    #[test]
+    fn nul_byte_swallows_next_line() {
+        let l = lines(b" J1 1\0x\n J2 1\n J3 1\n");
+        assert_eq!(l.len(), 2);
+        assert_eq!(l[0].text, b" J1 1\0x\n");
+        assert!(l[0].lost);
+        assert_eq!(l[1].text, b" J3 1\n");
     }
 }
 

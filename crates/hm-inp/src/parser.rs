@@ -586,7 +586,7 @@ impl Parser {
         let mut sect: Option<Sect> = None;
         let mut errsum = 0;
         for line in lines {
-            let toolong = line.lost && !line.text.contains(&b';');
+            let toolong = line.lost && !cstr(line.text).contains(&b';');
             let (tok, comment) = gettokens(line.text);
             if tok.is_empty() {
                 continue;
