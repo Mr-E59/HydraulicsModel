@@ -87,6 +87,30 @@ mod tests {
         assert_eq!(e.code, 200);
     }
 
+    /// The report lines of `readdata` (checked against the oracle's report
+    /// file in hm-cli's input_error_report test).
+    #[test]
+    fn input_error_report_lines() {
+        let inp = b"[JUNCTIONS]\n J1 abc\n J2 1\n[FOO]\n[PIPES]\n P1 J1 J9 1 1 1\r\n[RULES]\nRULE 1\nIF NODE X LEVEL > 5\n[END]\n";
+        let e = InpSource::default().load(inp).unwrap_err();
+        let lines: Vec<&[u8]> = e.report_lines.iter().map(|l| l.as_slice()).collect();
+        assert_eq!(
+            lines,
+            [
+                &b"Error 202: illegal numeric value abc in [JUNCTIONS] section:"[..],
+                b" J1 abc\n",
+                b"Error 299: invalid section keyword [FOO]: section contents ignored.",
+                b"[FOO]\n",
+                b"Error 203: undefined node J9 in [PIPES] section:",
+                b" P1 J1 J9 1 1 1\r\n",
+                b"Input Error 203: undefined node in following line of Rule 1:",
+                b"IF NODE X LEVEL > 5",
+                b"Error 200: one or more errors in input file  in [RULES] section:",
+                b"IF NODE X LEVEL > 5\n",
+            ]
+        );
+    }
+
     /// The counts EPANET keeps after a failed `EN_open` (checked against the
     /// oracle's dump headers): `readdata` adds J2 although its elevation is
     /// bad, but not P2, whose end node does not exist; a `netsize` failure

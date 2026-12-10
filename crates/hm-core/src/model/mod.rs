@@ -531,6 +531,8 @@ pub struct ModelMeta {
 /// later EPANET JSON, GIS or vendor formats. Parsing stays out of the solver.
 pub trait ModelSource {
     /// Parse and validate `input`.
+    // An import happens once per run, so the error's size does not matter.
+    #[allow(clippy::result_large_err)]
     fn load(&self, input: &[u8]) -> Result<Model, ImportError>;
 }
 
