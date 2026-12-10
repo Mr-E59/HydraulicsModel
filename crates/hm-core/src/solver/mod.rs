@@ -48,6 +48,9 @@ pub struct Workspace {
     temp: Vec<f64>,
     link: Vec<u32>,
     first: Vec<u32>,
+    /// `checkrules`' action list: (rule, then/else, action), with room for
+    /// every action of every rule, so evaluating rules never allocates.
+    pub(crate) actions: Vec<(usize, bool, usize)>,
 }
 
 impl Workspace {
@@ -64,6 +67,7 @@ impl Workspace {
             temp: vec![0.0; nn + 1],
             link: vec![0; nn + 1],
             first: vec![0; nn + 1],
+            actions: Vec::with_capacity(m.rules.iter().map(|r| r.then_actions.len() + r.else_actions.len()).sum()),
         }
     }
 
@@ -360,6 +364,7 @@ pub fn next_hyd(
     m: &Model,
     p: &Prepared,
     s: &mut State,
+    w: &mut Workspace,
     libm: &dyn Libm,
     log: &dyn RunLog,
 ) -> Result<(i64, i32), String> {
@@ -372,7 +377,7 @@ pub fn next_hyd(
     }
     let mut hydstep = 0;
     if s.htime < t.dur {
-        hydstep = timestep::timestep(&c, s);
+        hydstep = timestep::timestep(&c, s, &mut w.actions);
     }
     if t.dur == 0 {
         outputs::addenergy(&c, s, 0);

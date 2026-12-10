@@ -30,6 +30,7 @@ step() {
 step "cargo fmt --check"        cargo fmt --all --check
 step "cargo clippy -D warnings" cargo clippy --workspace --all-targets -- -D warnings
 step "cargo test"               cargo test --workspace
+step "no allocation per step (release, every case to its end)" cargo test -q --release -p hm-cli --test alloc_per_step
 step "wasm32 build (hm-core)"   cargo build --target wasm32-unknown-unknown -p hm-core -p hm-wasm -p hm-output
 # EPANET's own .out and .rpt for every case (M10), written by the oracle
 # harness; regenerated when missing or older than the oracle or the corpus
