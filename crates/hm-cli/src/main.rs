@@ -4,10 +4,18 @@
 //! hm dump  --inp FILE --out FILE [--case NAME] [--input-sha256 HEX] [--set KEY=VALUE]...
 //!          [--mode D0|portable] [--level hashes|full] [--from-step N] [--to-step N]
 //! hm check [--tier quick|full] [--only NAME,...] [--root DIR] [--manifest FILE]
-//!          [--baseline FILE] [--update-baseline]
+//!          [--baseline FILE] [--update-baseline] [--resume]
 //! hm model-dump --inp FILE --out FILE [--case NAME] [--set KEY=VALUE]... [--mode D0|portable]
+//! hm run    --inp FILE --pause-at SECONDS --save FILE.hms [--set KEY=VALUE]... [--mode D0|portable]
+//! hm resume --inp FILE --state FILE.hms --out FILE [dump options]
 //! hm version
 //! ```
+//!
+//! `hm run` stops before the first step at or after `--pause-at` and saves
+//! the complete state (docs/STATE_FORMAT.md). `hm resume` restores it and
+//! writes the rest of the run as a dump whose end record covers the whole
+//! run, so its run hash equals an uninterrupted run's. Give both the same
+//! input and `--set` values: the blob refuses another model.
 //!
 //! `hm dump` takes the same options as `epanet-oracle`, so the two dumps of a
 //! case can be compared with `oracle-diff diff`.
@@ -16,11 +24,11 @@
 //! or failure; 2 = runtime error; 3 = the engine cannot run this yet.
 
 use hm_cli::check::{self, CheckOptions, Status};
-use hm_cli::dump::{DumpError, DumpOptions, write_dump};
+use hm_cli::dump::{Boundary, DumpError, DumpOptions, chain_ext, parse_chain_ext, write_dump, write_dump_with};
 use hm_cli::model_dump::{ModelDumpInfo, model_dump};
 use hm_cli::{engine, platform};
 use hm_core::Mode;
-use hm_oracle_format::Level;
+use hm_oracle_format::{ArrayData, Level, StepArray};
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::io::BufWriter;
@@ -31,8 +39,11 @@ const USAGE: &str = "usage:
   hm dump  --inp FILE --out FILE [--case NAME] [--input-sha256 HEX] [--set KEY=VALUE]...
            [--mode D0|portable] [--level hashes|full] [--from-step N] [--to-step N]
   hm check [--tier quick|full] [--only NAME,...] [--root DIR] [--manifest FILE]
-           [--baseline FILE] [--update-baseline]
+           [--baseline FILE] [--update-baseline] [--resume]
   hm model-dump --inp FILE --out FILE [--case NAME] [--set KEY=VALUE]... [--mode D0|portable]
+  hm run    --inp FILE --pause-at SECONDS --save FILE.hms [--set KEY=VALUE]... [--mode D0|portable]
+  hm resume --inp FILE --state FILE.hms --out FILE [--case NAME] [--input-sha256 HEX]
+           [--set KEY=VALUE]... [--mode D0|portable] [--level hashes|full] [--from-step N] [--to-step N]
   hm version";
 
 enum Fail {
@@ -51,7 +62,8 @@ fn int(s: &str, what: &str) -> Result<i32, Fail> {
     s.parse().map_err(|_| Fail::Usage(format!("{what}: not an integer: {s}")))
 }
 
-fn cmd_dump(args: &[String]) -> Result<(), Fail> {
+fn cmd_dump(args: &[String], resume: bool) -> Result<(), Fail> {
+    let mut state = None;
     let mut inp = None;
     let mut out = None;
     let mut sha = None;
@@ -75,12 +87,16 @@ fn cmd_dump(args: &[String]) -> Result<(), Fail> {
             }
             "--from-step" => o.from_step = int(value(args, &mut i)?, "--from-step")?,
             "--to-step" => o.to_step = int(value(args, &mut i)?, "--to-step")?,
+            "--state" if resume => state = Some(PathBuf::from(value(args, &mut i)?)),
             other => return Err(Fail::Usage(format!("unknown option {other}"))),
         }
         i += 1;
     }
     let inp = inp.ok_or_else(|| Fail::Usage("--inp is required".into()))?;
     let out = out.ok_or_else(|| Fail::Usage("--out is required".into()))?;
+    if resume && state.is_none() {
+        return Err(Fail::Usage("--state is required".into()));
+    }
     let input = fs::read(&inp).map_err(|e| Fail::Runtime(format!("{inp}: {e}")))?;
     o.input_sha256 = sha.unwrap_or_else(|| format!("{:x}", Sha256::digest(&input)));
     o.input = inp;
@@ -92,6 +108,11 @@ fn cmd_dump(args: &[String]) -> Result<(), Fail> {
         );
     }
     let mut src = engine::open(&input, &o.settings, mode).map_err(|u| Fail::NotImplemented(u.to_string()))?;
+    if let Some(state) = &state {
+        let blob = fs::read(state).map_err(|e| Fail::Runtime(format!("{}: {e}", state.display())))?;
+        let ext = src.restore_state(&blob).map_err(|e| Fail::Runtime(format!("{}: {e}", state.display())))?;
+        o.resume = Some(parse_chain_ext(&ext).map_err(Fail::Runtime)?);
+    }
     let f = fs::File::create(&out).map_err(|e| Fail::Runtime(format!("{}: {e}", out.display())))?;
     let end = match write_dump(src.as_mut(), &o, BufWriter::new(f)) {
         Ok(end) => end,
@@ -104,6 +125,65 @@ fn cmd_dump(args: &[String]) -> Result<(), Fail> {
     };
     let name = if o.case.is_empty() { &o.input } else { &o.case };
     println!("{name}: {} steps, run hash {:016x}, last code {}", end.n_steps, end.run_hash, end.last_code);
+    Ok(())
+}
+
+/// `hm run --pause-at T --save FILE`: run to the first step boundary at or
+/// after time `T` and save the state there, with the dump's hash chain.
+fn cmd_run(args: &[String]) -> Result<(), Fail> {
+    let mut inp = None;
+    let mut save = None;
+    let mut pause_at = None;
+    let mut o = DumpOptions { to_step: -1, ..Default::default() };
+    let mut mode = Mode::D0;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--inp" => inp = Some(value(args, &mut i)?.to_string()),
+            "--save" => save = Some(PathBuf::from(value(args, &mut i)?)),
+            "--pause-at" => {
+                let v = value(args, &mut i)?;
+                pause_at = Some(
+                    v.parse::<i64>().map_err(|_| Fail::Usage(format!("--pause-at: not a number of seconds: {v}")))?,
+                );
+            }
+            "--set" => o.settings.push(engine::parse_setting(value(args, &mut i)?).map_err(Fail::Usage)?),
+            "--mode" => {
+                let v = value(args, &mut i)?;
+                mode = Mode::parse(v).ok_or_else(|| Fail::Usage(format!("unknown mode {v}")))?;
+            }
+            other => return Err(Fail::Usage(format!("unknown option {other}"))),
+        }
+        i += 1;
+    }
+    let inp = inp.ok_or_else(|| Fail::Usage("--inp is required".into()))?;
+    let save = save.ok_or_else(|| Fail::Usage("--save is required".into()))?;
+    let pause_at = pause_at.ok_or_else(|| Fail::Usage("--pause-at is required".into()))?;
+    let input = fs::read(&inp).map_err(|e| Fail::Runtime(format!("{inp}: {e}")))?;
+    o.mode = mode.name().into();
+    let mut src = engine::open(&input, &o.settings, mode).map_err(|u| Fail::NotImplemented(u.to_string()))?;
+    if let Some(code) = src.codes().fatal() {
+        return Err(Fail::Runtime(format!("{inp}: the run cannot start (EPANET error {code})")));
+    }
+    let mut saved = None;
+    write_dump_with(src.as_mut(), &o, std::io::sink(), &mut |chain, src| {
+        let ArrayData::I64(ints) = src.step_array(StepArray::IntScalars) else { unreachable!() };
+        if ints[0] < pause_at {
+            return Boundary::Continue;
+        }
+        saved = Some((chain.step, ints[0], src.save_state(&chain_ext(chain))));
+        Boundary::Stop
+    })
+    .map_err(|e| match e {
+        DumpError::Unavailable(m) => Fail::NotImplemented(m),
+        e => Fail::Runtime(e.to_string()),
+    })?;
+    let Some((step, t, blob)) = saved else {
+        return Err(Fail::Runtime(format!("the run ended before t = {pause_at} s; nothing saved")));
+    };
+    let blob = blob.ok_or_else(|| Fail::NotImplemented("this engine cannot save its state".into()))?;
+    fs::write(&save, &blob).map_err(|e| Fail::Runtime(format!("{}: {e}", save.display())))?;
+    println!("{inp}: paused before step {step} (t = {t} s); saved {} ({} bytes)", save.display(), blob.len());
     Ok(())
 }
 
@@ -166,6 +246,7 @@ fn cmd_check(args: &[String]) -> Result<(), Fail> {
             "--manifest" => o.manifest = PathBuf::from(value(args, &mut i)?),
             "--baseline" => o.baseline = PathBuf::from(value(args, &mut i)?),
             "--update-baseline" => o.update_baseline = true,
+            "--resume" => o.resume = true,
             other => return Err(Fail::Usage(format!("unknown option {other}"))),
         }
         i += 1;
@@ -184,7 +265,11 @@ fn cmd_check(args: &[String]) -> Result<(), Fail> {
     }
     let r = check::run(&o).map_err(Fail::Runtime)?;
     for c in &r.results {
-        println!("{:<20} {:>8.2}s  {}", c.case, c.seconds, c.status);
+        if o.resume && c.status == Status::Match {
+            println!("{:<20} {:>8.2}s  {} ({} resumed runs)", c.case, c.seconds, c.status, c.resumed);
+        } else {
+            println!("{:<20} {:>8.2}s  {}", c.case, c.seconds, c.status);
+        }
     }
     let not_run = r.results.iter().filter(|c| matches!(c.status, Status::NotRun(_))).count();
     println!(
@@ -194,6 +279,10 @@ fn cmd_check(args: &[String]) -> Result<(), Fail> {
         not_run,
         r.regressions.len()
     );
+    if o.resume {
+        let n: usize = r.results.iter().map(|c| c.resumed).sum();
+        println!("resume: {n} paused-and-resumed runs matched the manifest");
+    }
     for name in &r.regressions {
         println!("REGRESSION: {name} is in the D0 baseline ({}) and no longer matches", o.baseline.display());
     }
@@ -225,7 +314,9 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let rest = args.get(1..).unwrap_or(&[]);
     let res = match args.first().map(String::as_str) {
-        Some("dump") => cmd_dump(rest),
+        Some("dump") => cmd_dump(rest, false),
+        Some("resume") => cmd_dump(rest, true),
+        Some("run") => cmd_run(rest),
         Some("check") => cmd_check(rest),
         Some("model-dump") => cmd_model_dump(rest),
         Some("version") | Some("--version") => {

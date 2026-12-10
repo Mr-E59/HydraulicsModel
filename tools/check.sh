@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 # The merge gate for dev, in one command (docs/BRANCHING.md). Run tools/setup.sh first.
 #
-#   tools/check.sh          fmt, clippy, tests, wasm32 build of hm-core, hm check --tier quick
-#   tools/check.sh --full   same, with hm check --tier full
+#   tools/check.sh          fmt, clippy, tests, wasm32 build of hm-core, hm check --tier quick --resume
+#   tools/check.sh --full   same, with hm check --tier full --resume
+#
+# --resume also pauses every case at several steps, restores the saved state
+# into a fresh engine and requires the manifest's run hash again (M7).
 #
 # Exit 0 only if every step passes. hm check fails only on regressions against
 # results/d0-baseline.json (cases that matched before must still match).
@@ -22,7 +25,7 @@ step "cargo fmt --check"        cargo fmt --all --check
 step "cargo clippy -D warnings" cargo clippy --workspace --all-targets -- -D warnings
 step "cargo test"               cargo test --workspace
 step "wasm32 build (hm-core)"   cargo build --target wasm32-unknown-unknown -p hm-core -p hm-wasm
-step "hm check --tier $TIER"    cargo run -q --release -p hm-cli -- check --tier "$TIER"
+step "hm check --tier $TIER --resume" cargo run -q --release -p hm-cli -- check --tier "$TIER" --resume
 
 printf '\n== Summary\n'
 printf '%s\n' "${results[@]}"

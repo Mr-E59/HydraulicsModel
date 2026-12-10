@@ -14,11 +14,22 @@
 //!
 //! Cases that do not match yet (and are not listed) are reported, not failed;
 //! until the engine runs (M4) every case is "not run".
+//!
+//! With `--resume` (M7) each case also pauses and resumes: the run saves a
+//! state blob at the pause points below, and each blob is restored into an
+//! engine opened afresh from the input, with a scrambled workspace. Every
+//! resumed run must end with the manifest's run hash, step count and last
+//! code, or the case does not match. Pause points (docs/PHASE1_PLAN.md M7):
+//! - about 25 %, 50 % and 90 % of the manifest's steps;
+//! - the first step boundary after step 1 where a link status or setting
+//!   changed (a control, a rule or a status check acted), and the one after
+//!   it; and the first boundary where a link setting changed;
+//! - the first boundary at half past an hour (mid-hour in the 1-s cases).
 
-use crate::dump::{DumpError, DumpOptions, write_dump};
+use crate::dump::{Boundary, DumpError, DumpOptions, DumpSource, parse_chain_ext, write_dump, write_dump_with};
 use crate::engine;
 use hm_core::Mode;
-use hm_oracle_format::{Level, read_summary};
+use hm_oracle_format::{ArrayData, Level, StepArray, read_summary};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
@@ -47,6 +58,8 @@ pub struct CheckOptions {
     pub only: Vec<String>,
     /// Add newly matching cases to the baseline.
     pub update_baseline: bool,
+    /// Also pause and resume every case (see the module docs).
+    pub resume: bool,
 }
 
 impl CheckOptions {
@@ -61,6 +74,7 @@ impl CheckOptions {
             full_tier: false,
             only: vec![],
             update_baseline: false,
+            resume: false,
         }
     }
 
@@ -122,6 +136,8 @@ pub struct CaseResult {
     pub status: Status,
     /// Wall time in seconds.
     pub seconds: f64,
+    /// Resumed runs that matched (`--resume`).
+    pub resumed: usize,
 }
 
 /// The whole check.
@@ -182,56 +198,188 @@ fn write_baseline(p: &Path, names: &BTreeSet<String>) -> Result<(), String> {
     fs::write(p, s).map_err(|e| format!("{}: {e}", p.display()))
 }
 
-fn run_case(o: &CheckOptions, c: &Value, m: Option<&Value>) -> Status {
-    let name = c["name"].as_str().unwrap_or("?");
-    let Some(m) = m else {
-        return Status::Failed("not in the manifest".into());
-    };
+/// A case's input bytes, its path relative to the root, and its settings.
+type CaseInput = (Vec<u8>, String, Vec<(String, String)>);
+
+fn open_case(o: &CheckOptions, c: &Value) -> Result<CaseInput, Status> {
     let inp_rel = format!("corpus/{}", c["inp"].as_str().unwrap_or(""));
     let inp = o.root.join(&inp_rel);
-    let input = match fs::read(&inp) {
-        Ok(b) => b,
-        Err(_) => return Status::MissingInput(format!("{inp_rel} (run tools/setup.sh)")),
-    };
+    let input = fs::read(&inp).map_err(|_| Status::MissingInput(format!("{inp_rel} (run tools/setup.sh)")))?;
     let mut settings = vec![];
     for s in c["set"].as_array().into_iter().flatten() {
-        match engine::parse_setting(s.as_str().unwrap_or("")) {
-            Ok(kv) => settings.push(kv),
-            Err(e) => return Status::Failed(e),
+        settings.push(engine::parse_setting(s.as_str().unwrap_or("")).map_err(Status::Failed)?);
+    }
+    Ok((input, inp_rel, settings))
+}
+
+/// A state saved during the run, and why that step was chosen.
+struct Pause {
+    step: u32,
+    why: &'static str,
+    blob: Vec<u8>,
+}
+
+/// Chooses the pause points while the run goes (module docs).
+struct PausePicker {
+    fixed: Vec<(u32, &'static str)>,
+    prev: (u64, u64),
+    first_change: Option<u32>,
+    setting_change: bool,
+    mid_hour: bool,
+    pauses: Vec<Pause>,
+}
+
+fn status_signature(src: &dyn DumpSource) -> (u64, u64) {
+    (src.step_array(StepArray::LinkStatus).hash(), src.step_array(StepArray::LinkSetting).hash())
+}
+
+impl PausePicker {
+    fn new(n_steps: u32, src: &dyn DumpSource, active: bool) -> Self {
+        let fixed = [(n_steps / 4, "25%"), (n_steps / 2, "50%"), (n_steps * 9 / 10, "90%")]
+            .into_iter()
+            .filter(|&(k, _)| k >= 1 && k < n_steps)
+            .collect();
+        PausePicker {
+            fixed,
+            prev: if active { status_signature(src) } else { (0, 0) },
+            first_change: None,
+            setting_change: false,
+            mid_hour: false,
+            pauses: vec![],
         }
     }
+
+    fn at(&mut self, step: u32, src: &dyn DumpSource) {
+        let mut why = vec![];
+        if let Some(&(_, w)) = self.fixed.iter().find(|&&(k, _)| k == step) {
+            why.push(w);
+        }
+        let sig = status_signature(src);
+        if step >= 2 && sig != self.prev && self.first_change.is_none() {
+            self.first_change = Some(step);
+            why.push("first status/setting change");
+        } else if self.first_change.is_some_and(|k| k + 1 == step) {
+            why.push("after the first change");
+        }
+        if !self.setting_change && sig.1 != self.prev.1 {
+            self.setting_change = true;
+            why.push("first setting change");
+        }
+        self.prev = sig;
+        let ArrayData::I64(ints) = src.step_array(StepArray::IntScalars) else { unreachable!() };
+        if !self.mid_hour && ints[0] % 3600 == 1800 {
+            self.mid_hour = true;
+            why.push("mid-hour");
+        }
+        if let Some(&why) = why.first() {
+            // the chain goes in later: it is known only to the dump loop
+            self.pauses.push(Pause { step, why, blob: vec![] });
+        }
+    }
+}
+
+fn run_case(o: &CheckOptions, c: &Value, m: Option<&Value>) -> (Status, usize) {
+    let name = c["name"].as_str().unwrap_or("?");
+    let Some(m) = m else {
+        return (Status::Failed("not in the manifest".into()), 0);
+    };
+    let (input, inp_rel, settings) = match open_case(o, c) {
+        Ok(x) => x,
+        Err(s) => return (s, 0),
+    };
     let mut src = match engine::open(&input, &settings, Mode::D0) {
         Ok(s) => s,
-        Err(u) => return Status::NotRun(u.to_string()),
+        Err(u) => return (Status::NotRun(u.to_string()), 0),
     };
     let out_dir = o.path(&o.out_dir);
     if let Err(e) = fs::create_dir_all(&out_dir) {
-        return Status::Failed(format!("{}: {e}", out_dir.display()));
+        return (Status::Failed(format!("{}: {e}", out_dir.display())), 0);
     }
     let out = out_dir.join(format!("{name}.eor"));
     let opts = DumpOptions {
         case: name.to_string(),
         input: inp_rel,
         input_sha256: format!("{:x}", Sha256::digest(&input)),
-        settings,
+        settings: settings.clone(),
         mode: Mode::D0.name().into(),
         level: Level::Hashes,
         from_step: 0,
         to_step: -1,
+        resume: None,
     };
+    let file = match fs::File::create(&out) {
+        Ok(f) => f,
+        Err(e) => return (Status::Failed(format!("{}: {e}", out.display())), 0),
+    };
+    let n_steps = m["steps"].as_u64().unwrap_or(0) as u32;
+    // A case that fails at open has no steps, so nothing to pause.
+    let resume = o.resume && src.codes().fatal().is_none();
+    let mut picker = PausePicker::new(if resume { n_steps } else { 0 }, src.as_ref(), resume);
+    let r = if resume {
+        write_dump_with(src.as_mut(), &opts, BufWriter::new(file), &mut |chain, src| {
+            let before = picker.pauses.len();
+            picker.at(chain.step, src);
+            if picker.pauses.len() > before {
+                let p = picker.pauses.last_mut().unwrap();
+                p.blob = src.save_state(&crate::dump::chain_ext(chain)).unwrap_or_default();
+            }
+            Boundary::Continue
+        })
+    } else {
+        write_dump(src.as_mut(), &opts, BufWriter::new(file))
+    };
+    match r {
+        Ok(_) => {}
+        Err(DumpError::Unavailable(m)) => {
+            let _ = fs::remove_file(&out);
+            return (Status::NotRun(m), 0);
+        }
+        Err(e) => return (Status::Failed(e.to_string()), 0),
+    }
+    let status = compare(&out, m);
+    if status != Status::Match || !resume {
+        return (status, 0);
+    }
+    let mut resumed = 0;
+    for p in &picker.pauses {
+        match resume_case(o, &input, &opts, p, m) {
+            Status::Match => resumed += 1,
+            s => {
+                let d = format!("resumed at step {} ({}): {s}", p.step, p.why);
+                return (Status::Differs(d), resumed);
+            }
+        }
+    }
+    (Status::Match, resumed)
+}
+
+/// Restore `p` into an engine opened afresh and run it to the end.
+fn resume_case(o: &CheckOptions, input: &[u8], opts: &DumpOptions, p: &Pause, m: &Value) -> Status {
+    let mut src = match engine::open(input, &opts.settings, Mode::D0) {
+        Ok(s) => s,
+        Err(u) => return Status::NotRun(u.to_string()),
+    };
+    let chain = match src.restore_state(&p.blob).and_then(|ext| parse_chain_ext(&ext)) {
+        Ok(c) => c,
+        Err(e) => return Status::Failed(format!("restore at step {}: {e}", p.step)),
+    };
+    if chain.step != p.step {
+        return Status::Failed(format!("blob saved at step {} says step {}", p.step, chain.step));
+    }
+    let dir = o.path(&o.out_dir).with_file_name("hm-resume");
+    if let Err(e) = fs::create_dir_all(&dir) {
+        return Status::Failed(format!("{}: {e}", dir.display()));
+    }
+    let out = dir.join(format!("{}.eor", opts.case));
     let file = match fs::File::create(&out) {
         Ok(f) => f,
         Err(e) => return Status::Failed(format!("{}: {e}", out.display())),
     };
-    match write_dump(src.as_mut(), &opts, BufWriter::new(file)) {
-        Ok(_) => {}
-        Err(DumpError::Unavailable(m)) => {
-            let _ = fs::remove_file(&out);
-            return Status::NotRun(m);
-        }
-        Err(e) => return Status::Failed(e.to_string()),
+    let o2 = DumpOptions { resume: Some(chain), ..opts.clone() };
+    match write_dump(src.as_mut(), &o2, BufWriter::new(file)) {
+        Ok(_) => compare(&out, m),
+        Err(e) => Status::Failed(e.to_string()),
     }
-    compare(&out, m)
 }
 
 /// Compare a dump with its manifest entry.
@@ -305,7 +453,8 @@ pub fn run(o: &CheckOptions) -> Result<Report, String> {
         let m = man_cases.iter().find(|m| m["case"] == name.as_str());
         let t0 = Instant::now();
         let status = run_case(o, c, m);
-        results.push(CaseResult { case: name, status, seconds: t0.elapsed().as_secs_f64() });
+        let (status, resumed) = status;
+        results.push(CaseResult { case: name, status, seconds: t0.elapsed().as_secs_f64(), resumed });
     }
 
     let (report, new_baseline) = judge(results, &baseline, o.update_baseline);
@@ -349,6 +498,7 @@ pub fn report_json(r: &Report, full_tier: bool) -> Value {
             "status": c.status.name(),
             "detail": c.status.detail(),
             "seconds": (c.seconds * 1000.0).round() / 1000.0,
+            "resumed": c.resumed,
         })).collect::<Vec<_>>(),
         "regressions": r.regressions,
         "unlisted_matches": r.unlisted_matches,
@@ -362,7 +512,10 @@ mod tests {
     use super::*;
 
     fn res(cases: &[(&str, Status)]) -> Vec<CaseResult> {
-        cases.iter().map(|(c, s)| CaseResult { case: c.to_string(), status: s.clone(), seconds: 0.0 }).collect()
+        cases
+            .iter()
+            .map(|(c, s)| CaseResult { case: c.to_string(), status: s.clone(), seconds: 0.0, resumed: 0 })
+            .collect()
     }
 
     fn set(names: &[&str]) -> BTreeSet<String> {
