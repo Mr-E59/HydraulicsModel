@@ -52,6 +52,18 @@ pub struct Build {
     pub glibc: String,
 }
 
+/// Where a resumed dump starts (`hm resume`): the steps before `step` ran
+/// in an earlier process and are not in the file; their hash chain is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Resume {
+    /// First step in the file (= steps written before the pause).
+    pub step: u32,
+    /// Run hash over steps `0..step`.
+    pub run_hash: u64,
+    /// Last nonzero code in steps `0..step` (0 if none).
+    pub last_code: i32,
+}
+
 /// The dump header.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Header {
@@ -76,6 +88,10 @@ pub struct Header {
     /// Determinism mode (`D0` or `portable`); written only when present
     /// (the C oracle does not write it).
     pub mode: Option<String>,
+    /// Set in a dump written after a restore; written only when present
+    /// (never by the C oracle). The end record's step count and run hash
+    /// then cover the whole run, including the steps before `step`.
+    pub resume: Option<Resume>,
     /// Build information.
     pub build: Build,
     /// Code from opening the input.
@@ -148,6 +164,12 @@ impl Header {
             o.push_str(",\"mode\":");
             json_str(&mut o, m);
         }
+        if let Some(r) = &self.resume {
+            o.push_str(&format!(
+                ",\"resume\":{{\"step\":{},\"run_hash\":\"{:016x}\",\"last_code\":{}}}",
+                r.step, r.run_hash, r.last_code
+            ));
+        }
         o.push_str(",\"build\":{\"cc\":");
         json_str(&mut o, &self.build.cc);
         o.push_str(",\"cflags\":");
@@ -215,6 +237,7 @@ impl Header {
             epanet_commit: s("epanet_commit")?,
             variant: s("variant")?,
             mode: v["mode"].as_str().map(str::to_string),
+            resume: parse_resume(&v["resume"])?,
             build: Build { cc: bs("cc")?, cflags: bs("cflags")?, glibc: bs("glibc")? },
             open_error: i("open_error")?,
             setting_error: i("setting_error")?,
@@ -240,6 +263,17 @@ impl Header {
 
 /// JSON string as `json_str()` in oracle.c writes it: escape `"` and `\`,
 /// control characters as `\u00XX`, everything else verbatim.
+fn parse_resume(v: &Value) -> Result<Option<Resume>, Error> {
+    if v.is_null() {
+        return Ok(None);
+    }
+    let bad = || Error::Header("bad resume".into());
+    let step = v["step"].as_u64().and_then(|x| u32::try_from(x).ok()).ok_or_else(bad)?;
+    let run_hash = v["run_hash"].as_str().and_then(|h| u64::from_str_radix(h, 16).ok()).ok_or_else(bad)?;
+    let last_code = v["last_code"].as_i64().and_then(|x| i32::try_from(x).ok()).ok_or_else(bad)?;
+    Ok(Some(Resume { step, run_hash, last_code }))
+}
+
 fn json_str(o: &mut String, s: &str) {
     o.push('"');
     for ch in s.chars() {
