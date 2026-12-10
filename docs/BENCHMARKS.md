@@ -1,0 +1,61 @@
+# Benchmarks (M9)
+
+`hm` against the EPANET C reference on the big networks. The numbers are in `results/bench-baseline.json`.
+
+```bash
+tools/bench.py --repeat 5
+```
+
+It needs `tools/setup.sh` (for the oracle and the networks) and `cargo build --release -p hm-cli`.
+
+## What is measured
+
+Two programs time the same phases of a run, and neither writes dumps or result files:
+- `oracle/build/epanet-bench`: the pinned EPANET library with the reference flags, the same build as `epanet-oracle`;
+- `hm bench`.
+
+The phases and figures are:
+
+| key | phase |
+|---|---|
+| `open_s` | `EN_open` and the `--set` overrides, quality off (hm: the `.inp` importer) |
+| `setup_s` | `EN_openH` + `EN_initH`: validation, pump fits, ordering, symbolic factorisation, initial state |
+| `run_s` | the `EN_runH`/`EN_nextH` loop to the end |
+| `steps`, `iterations` | hydraulic steps and Newton trials. These must be equal on both sides: the runs are the same run (D0), so `tools/bench.py` stops if they differ. |
+| `peak_rss_kb` | peak resident memory of the process (`VmHWM`) |
+
+`tools/bench.py` runs the two programs alternately, `--repeat` times each, and records medians. It also records the CPU, core count, kernel, rustc, gcc and glibc. **Timings from different machines are not comparable**: compare runs from one machine, made on mains power with other heavy work stopped (docs/PHASE1_PLAN.md §5).
+
+## Cases
+
+| case | network | run |
+|---|---|---|
+| `bwsn2_1s_1h` | BWSN2 (12,523 nodes) | 1-s steps, 1 h |
+| `bwsn2_r100_1s_1h` | BWSN2 with 100 rules | 1-s steps (rule step 1 s), 1 h |
+| `ltown_1s_6h` | L-TOWN (785 nodes) | 1-s steps, 6 h |
+| `ky12_1s_1h` | KY12 | 1-s steps, 1 h |
+| `grid57460_snapshot` | GRID57460 (57,460 pipes) | one step |
+| `grid57460_1s_1min` | GRID57460 | 1-s steps, 1 min |
+
+## Baseline (10 Dec 2026, cloud sandbox, Xeon 2.3 GHz, 4 cores)
+
+| case | ms/step EPANET | ms/step hm | hm/EPANET | set-up EPANET | set-up hm | peak RSS EPANET / hm (MB) |
+|---|---|---|---|---|---|---|
+| BWSN2 1-s | 1.75 | 1.20 | 0.69 | 8 ms | 6 ms | 13.2 / 19.6 |
+| BWSN2 + 100 rules 1-s | 1.72 | 1.19 | 0.69 | 8 ms | 6 ms | 13.3 / 19.7 |
+| L-TOWN 1-s | 0.067 | 0.065 | 0.97 | < 1 ms | < 1 ms | 3.3 / 4.8 |
+| KY12 1-s | 0.19 | 0.17 | 0.90 | 1 ms | 1 ms | 4.7 / 6.6 |
+| GRID57460 snapshot | 103 | 97 | 0.94 | 12.2 s | 1.1 s | 71 / 57 |
+| GRID57460 1-s | 35.5 | 33.6 | 0.95 | 12.2 s | 1.1 s | 71 / 56 |
+
+(The table rounds `results/bench-baseline.json`, which holds the current figures.)
+
+- **Steps:** between 0.69× and 0.97× EPANET's time (an earlier run on this branch, before the last two commits, gave 1.03× on L-TOWN and 1.01× on the grid: expect a few percent of noise between runs), with an identical sequence of floating-point operations. The 31% on BWSN2 is probably the struct-of-arrays data and the adjacency arrays in place of EPANET's linked lists; this has not been profiled. The grid's steps were 1.4× EPANET's time until M9, because of bounds checks in `linsolve`'s inner loops. Iterating zipped slices removed most of them, and the floating-point order did not change.
+- **Set-up:** 11× faster on the grid, because a marker array replaces EPANET's list scans in the symbolic factorisation (M3).
+- **Memory:** about 1.4× EPANET's on the small and medium networks. That is the Rust binary plus the model, prepared data and state held separately. On the grid it is 21% less, where EPANET's linked adjacency lists dominate.
+- **Rules:** the 100 rules on BWSN2 cost almost nothing at a 1-s rule step.
+
+## Not covered yet
+
+- **The laptop:** benchmarks on the owner's Windows laptop (WSL2) are for the owner to run, with the same command.
+- **Run events:** the report-event path (`RunLog`, M10) is not timed separately. `hm bench` runs without a report (`NoLog`), like `epanet-bench`, which writes its report to `/dev/null`.
