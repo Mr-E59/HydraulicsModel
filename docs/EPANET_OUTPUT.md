@@ -82,6 +82,18 @@ A resumed run cuts both files back to those lengths and continues them. The fini
   - restoring the warning flag as 0 on resume: 3 cases;
   - restoring the page counter off by one, or reversing the closed-link search order: 4 of the 5 report cases. These were added for exactly these two gaps (see corpus/networks/features/README.md).
 
-## Not covered yet
+## Network validation (`validate.c`)
 
-`EN_openH`'s validation also writes text lines for set-up errors other than unconnected nodes (233/234): invalid tank levels or volume curves, curves or patterns without data, GPV curves, pump curves (validate.c). No corpus case has these errors, and `hm` writes only the error code line (`Error 2xx: ...`) for them. Port them with a test like `tests/input_error_report.rs` when they matter.
+When `EN_openH` finds invalid data it writes one line per invalid object before "Error 110":
+- tanks: 225 for invalid levels, 228 for an invalid volume curve;
+- pumps: 226 for no curve or power, 227 for an invalid head curve;
+- curves: 230 for repeated or falling x-values;
+- GPVs: 231 for a one-point curve.
+
+For an unconnected network (233) it writes 234, one line per junction, at most 10. `hm_core::Prepared::open` returns these lines with the error code.
+
+**Tests:**
+- `tests/validate_report.rs` mutates the corpus networks in 754 ways: tank levels, volume curves, curve points, pump curves, alone and in pairs. On the 682 that make EPANET fail, hm's whole report must equal EPANET's.
+- The corpus cases `feat_tank_levels` (225 alone) and `feat_validate_errors` (228, 225 twice, 227, 226, 230 twice, 231) are checked by `hm check --epanet-files`.
+
+**Only reachable through EPANET's API** (the input parser rejects them first with error 200): a pattern without data (232), a curve without data (231), and a GPV without a curve (206). hm writes their lines too, but no input file can produce them.
