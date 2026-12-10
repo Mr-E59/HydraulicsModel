@@ -6,7 +6,7 @@
 
 use crate::dump::{EndRecord, StepInfo};
 use crate::hash::{FNV_INIT, hash_bytes, hash_word, step_hash};
-use crate::header::Header;
+use crate::header::{Header, Resume};
 use crate::registry::{ArrSpec, ArrayData};
 use crate::{Error, MAGIC};
 use std::io::Write;
@@ -49,14 +49,15 @@ impl<W: Write> Writer<W> {
         w.write_all(MAGIC).map_err(io)?;
         w.write_all(&len.to_le_bytes()).map_err(io)?;
         w.write_all(j.as_bytes()).map_err(io)?;
+        let r = header.resume.unwrap_or(Resume { step: 0, run_hash: FNV_INIT, last_code: 0 });
         Ok(Writer {
             w,
             hashes: Vec::with_capacity(header.step_arrays.len()),
             step_arrays: header.step_arrays.clone(),
             iter_arrays: header.iter_arrays.clone(),
-            run_hash: FNV_INIT,
-            n_steps: 0,
-            last_code: 0,
+            run_hash: r.run_hash,
+            n_steps: r.step,
+            last_code: r.last_code,
             staged_data: Vec::new(),
             staged: None,
             scratch: Vec::new(),
@@ -181,6 +182,12 @@ impl<W: Write> Writer<W> {
         self.w.write_all(&code.to_le_bytes()).map_err(io)?;
         self.note_code(code);
         Ok(())
+    }
+
+    /// The hash chain so far: what a dump resumed at the next step needs
+    /// in its header ([`Header::resume`]).
+    pub fn chain(&self) -> Resume {
+        Resume { step: self.n_steps, run_hash: self.run_hash, last_code: self.last_code }
     }
 
     /// Run hash of the steps written so far.

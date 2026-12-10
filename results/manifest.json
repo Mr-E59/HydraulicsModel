@@ -866,6 +866,23 @@
    "links": 6,
    "eor_sha256": "5a56f93456138382aa1c0cab77876b120f00aebe7fd02f1d194bd2218d43d385",
    "seconds": 0.003
+  },
+  {
+   "case": "feat_pcv_control",
+   "input": "networks/features/pcv_control.inp",
+   "input_sha256": "34214a0b205b9362f1252a610b3671b034b87f6ec0f037c633d0c150d63c42fe",
+   "set": [],
+   "steps": 21,
+   "run_hash": "7d3557b5cc8f01c2",
+   "last_warning": 0,
+   "open_error": 0,
+   "openh_error": 0,
+   "error": 0,
+   "expected_error": false,
+   "nodes": 5,
+   "links": 4,
+   "eor_sha256": "f89ba291fce42ebc2941b0c9280a5131e09306b22e5d453c2c5608c998fe13d7",
+   "seconds": 0.003
   }
  ]
 }

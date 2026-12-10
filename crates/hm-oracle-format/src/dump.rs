@@ -1,6 +1,6 @@
 //! Reading a dump.
 
-use crate::hash::{FNV_INIT, hash_bytes, run_hash, step_hash};
+use crate::hash::{FNV_INIT, hash_bytes, hash_word, step_hash};
 use crate::header::Header;
 use crate::{Error, MAGIC};
 use std::fs::File;
@@ -211,10 +211,22 @@ impl Dump {
                 }
             }
         }
-        if self.end.n_steps as usize != self.steps.len() {
-            bad.push(format!("end record says {} steps, file has {}", self.end.n_steps, self.steps.len()));
+        // A resumed dump continues the hash chain of the steps before it.
+        let (first, seed) = self.header.resume.map_or((0, FNV_INIT), |r| (r.step as usize, r.run_hash));
+        if self.end.n_steps as usize != first + self.steps.len() {
+            bad.push(format!(
+                "end record says {} steps, file has {} after {first}",
+                self.end.n_steps,
+                self.steps.len()
+            ));
         }
-        let rh = run_hash(self.steps.iter().map(|s| s.step_hash));
+        for (k, s) in self.steps.iter().enumerate() {
+            if s.info.step as usize != first + k {
+                bad.push(format!("record {k} is step {}, expected {}", s.info.step, first + k));
+                break;
+            }
+        }
+        let rh = self.steps.iter().map(|s| s.step_hash).fold(seed, hash_word);
         if rh != self.end.run_hash {
             bad.push(format!("run hash {:016x} != recomputed {rh:016x}", self.end.run_hash));
         }

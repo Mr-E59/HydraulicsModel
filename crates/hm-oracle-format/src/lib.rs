@@ -17,7 +17,7 @@ pub mod registry;
 pub mod writer;
 
 pub use dump::{Dump, EndRecord, IterRecord, StepInfo, StepRecord, read_summary};
-pub use header::{Build, Header, Level};
+pub use header::{Build, Header, Level, Resume};
 pub use registry::{ArrSpec, ArrayData, Counts, DType, StepArray, iter_registry, step_registry};
 pub use writer::Writer;
 

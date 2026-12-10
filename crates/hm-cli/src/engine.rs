@@ -296,6 +296,18 @@ impl DumpSource for EngineSource {
         self.refresh();
         r
     }
+    fn save_state(&self, ext: &[u8]) -> Option<Vec<u8>> {
+        Some(self.state.save(&self.model, self.mode, ext))
+    }
+    fn restore_state(&mut self, blob: &[u8]) -> Result<Vec<u8>, String> {
+        let (state, ext) = State::restore(&self.model, &self.prepared, self.mode, blob).map_err(|e| e.to_string())?;
+        self.state = state;
+        // Nothing in the workspace may carry over between steps; scrambling
+        // it on every restore keeps that claim tested.
+        self.ws.scramble();
+        self.refresh();
+        Ok(ext)
+    }
 }
 
 /// A case that failed at input or set-up: its dump has only an `X` record,
