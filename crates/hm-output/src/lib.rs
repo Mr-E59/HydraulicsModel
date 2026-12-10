@@ -9,6 +9,7 @@
 #![forbid(unsafe_code)]
 
 pub mod cfmt;
-pub mod errors;
+/// EPANET's error texts (moved to hm-core, shared with the importer).
+pub use hm_core::model::errors;
 pub mod out;
 pub mod rpt;
