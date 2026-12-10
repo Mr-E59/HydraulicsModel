@@ -72,7 +72,8 @@ fn expected_error_dumps_equal_the_oracle_file() {
         }
         n += 1;
     }
-    // exnet_raw (input error), exnet_fixed (set-up error), feat_ill_conditioned_110 (run time)
-    assert_eq!(n, 3, "expected-error cases in corpus/cases.json");
+    // exnet_raw (input error), exnet_fixed, feat_tank_levels and
+    // feat_validate_errors (set-up errors), feat_ill_conditioned_110 (run time)
+    assert_eq!(n, 5, "expected-error cases in corpus/cases.json");
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

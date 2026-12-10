@@ -24,7 +24,7 @@ Filled in from M4 on (`hm check` output): `match`, `differs at step k`, or `—`
 
 | case | status |
 |---|---|
-| all 54 cases (error cases included) | match, and every paused-and-resumed run matches too; listed in `results/d0-baseline.json` |
+| all 56 cases (error cases included) | match, and every paused-and-resumed run matches too; listed in `results/d0-baseline.json` |
 
 ## Set-up time (M3)
 
@@ -67,6 +67,7 @@ The speed-up on the grid comes from one change that keeps the arrays identical: 
   - **Allocations:** `tests/alloc_per_step.rs` counts the stepping thread's allocations. The rules' action list was a fresh `Vec` on every evaluation; it is now preallocated in the `Workspace`. Zero allocations in every step of the 52 runnable cases, run to their end in release by `tools/check.sh`.
   - **Importer fuzzing:** `tests/importer_fuzz.rs` applies seeded random mutations to the corpus networks and checks that EPANET's codes agree and, when the input opens, the whole model dump (open, openh and inith stages, bit for bit). Over 9 seeds × 13,500 inputs it found that a number too large for C's `(long)`/`(int)` cast gives the type's minimum on x86-64, where Rust's `as` saturates (control times; `CHECKFREQ`, `MAXCHECK`, `TRIALS`; `--set` values). Fixed with `hm_core::cconv` (docs/EPANET_ISSUES.md); all 121,500 agree. The default run (1,350 inputs) is part of `cargo test`.
   - **Docs:** docs/ARCHITECTURE.md (as built) and docs/BENCHMARKS.md.
+- 2026-12-10: `fix/m10-validate-messages` (review of #17): validate.c's report lines are ported (225, 226, 227, 228, 230, 231, plus 206 and 232, which only the API can reach). `Prepared::open` returns them with the error code, and EPANET's error texts now live in one table (`hm_core::model::errors`). `tests/validate_report.rs`: 754 mutations, the 682 that make EPANET fail give identical reports; dropping one message fails 77. New expected-error cases `feat_tank_levels` and `feat_validate_errors` (manifest additions only, 56/56 on every build variant, native = WASM).
 - 2026-12-10: M10 on `feature/m10-epanet-output` (docs/EPANET_OUTPUT.md):
   - **Oracle:** `--epanet-files PREFIX` makes EPANET write its own `.rpt` and `.out` (`EN_SAVE`, then `EN_closeH`, `EN_saveH`, `EN_report`); all run hashes unchanged.
   - **Importer:** the full `[REPORT]` section and `[TIMES] Statistic` are now in the model (`ReportOptions`). The state blob's format version goes to 3, since the model encoding changed.

@@ -968,6 +968,40 @@
    "links": 16,
    "eor_sha256": "9eb1cee20e06666a0cc19bf06e3ebf577dc9dd55f89ef069aeb9cb014064d860",
    "seconds": 0.004
+  },
+  {
+   "case": "feat_tank_levels",
+   "input": "networks/features/tank_levels.inp",
+   "input_sha256": "32a260cf6673996a07a2187d05d9232f1c0e858e39aaa23a97c19cdb34e29fad",
+   "set": [],
+   "steps": 0,
+   "run_hash": "cbf29ce484222325",
+   "last_warning": 110,
+   "open_error": 0,
+   "openh_error": 110,
+   "error": 110,
+   "expected_error": true,
+   "nodes": 4,
+   "links": 3,
+   "eor_sha256": "94a13bce69afe87b11fd98a0f4351ebdf981869ba9ae6a38ac8443cc46bba5ad",
+   "seconds": 0.002
+  },
+  {
+   "case": "feat_validate_errors",
+   "input": "networks/features/validate_errors.inp",
+   "input_sha256": "c4b8a4c86beb2ddcc28c54e913da04799302c76437ebe56803a97f218ecf89e8",
+   "set": [],
+   "steps": 0,
+   "run_hash": "cbf29ce484222325",
+   "last_warning": 110,
+   "open_error": 0,
+   "openh_error": 110,
+   "error": 110,
+   "expected_error": true,
+   "nodes": 9,
+   "links": 10,
+   "eor_sha256": "d0d024b0f04e270ce08b75f0e6934517310787527a6316639b889119339b2384",
+   "seconds": 0.002
   }
  ]
 }
