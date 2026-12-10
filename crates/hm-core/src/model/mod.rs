@@ -56,6 +56,9 @@ pub struct Model {
     /// with 1 or 2 EPANET's status report updates `OldStatus` after every
     /// solve, and `OldStatus` is exported state.
     pub report_status: u8,
+    /// The other `[REPORT]` options and `[TIMES] Statistic`: they shape
+    /// EPANET's report and binary output files, not the hydraulics.
+    pub report: ReportOptions,
     /// Cold data.
     pub meta: ModelMeta,
 }
@@ -78,6 +81,7 @@ impl Model {
             qual: QualOptions::default(),
             units: Units::default(),
             report_status: 0,
+            report: ReportOptions::default(),
             meta: ModelMeta { pattern_ids: vec![String::new()], ..Default::default() },
         }
     }
@@ -425,6 +429,80 @@ pub struct Units {
 }
 
 /// Cold data: never read by the solver.
+/// One reported variable's options (`SField`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ReportField {
+    /// Included in the results tables.
+    pub enabled: bool,
+    /// Decimal places.
+    pub precision: i32,
+    /// `BELOW` limit: values below it are reported (`RptLim[LOW]`).
+    pub lim_low: f64,
+    /// `ABOVE` limit (`RptLim[HI]`).
+    pub lim_hi: f64,
+}
+
+/// `[REPORT]` options (EPANET's `Report` struct, `initreport` defaults)
+/// and the `[TIMES] Statistic` flag.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ReportOptions {
+    /// Lines per page; 0 = no page breaks.
+    pub page_size: i32,
+    /// Write the summary.
+    pub summary: bool,
+    /// Write error and warning messages.
+    pub messages: bool,
+    /// Write the energy report.
+    pub energy: bool,
+    /// 0 = no nodes, 1 = all, 2 = those in `node_rpt`.
+    pub nodeflag: u8,
+    /// 0 = no links, 1 = all, 2 = those in `link_rpt`.
+    pub linkflag: u8,
+    /// Nodes named in `NODES` lines (`Node[].Rpt`), node order.
+    pub node_rpt: Vec<bool>,
+    /// Links named in `LINKS` lines (`Link[].Rpt`), link order.
+    pub link_rpt: Vec<bool>,
+    /// Per variable, in `field` order (`MAXVAR`).
+    pub fields: Vec<ReportField>,
+    /// `FILE`: secondary report file name (`Rpt2Fname`).
+    pub rpt2_fname: String,
+    /// `Statistic`: 0 = series, 1 = average, 2 = minimum, 3 = maximum,
+    /// 4 = range (`Tstatflag`, EPANET's `SERIES`..`RANGE`).
+    pub tstatflag: u8,
+    /// Units text of the quality field, as `initunits` set it from the
+    /// file's quality option (forcing quality off later leaves it).
+    pub quality_units: String,
+}
+
+impl Default for ReportOptions {
+    fn default() -> Self {
+        let mut fields: Vec<ReportField> = (0..field::MAXVAR)
+            .map(|_| ReportField { enabled: false, precision: 2, lim_low: 1e10 * 1e10, lim_hi: -(1e10 * 1e10) })
+            .collect();
+        fields[field::FRICTION].precision = 3;
+        for f in &mut fields[field::DEMAND..=field::QUALITY] {
+            f.enabled = true;
+        }
+        for f in &mut fields[field::FLOW..=field::HEADLOSS] {
+            f.enabled = true;
+        }
+        ReportOptions {
+            page_size: 0,
+            summary: true,
+            messages: true,
+            energy: false,
+            nodeflag: 0,
+            linkflag: 0,
+            node_rpt: vec![],
+            link_rpt: vec![],
+            fields,
+            rpt2_fname: String::new(),
+            tstatflag: 0,
+            quality_units: String::new(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ModelMeta {
     /// Title lines.
@@ -453,6 +531,8 @@ pub struct ModelMeta {
 /// later EPANET JSON, GIS or vendor formats. Parsing stays out of the solver.
 pub trait ModelSource {
     /// Parse and validate `input`.
+    // An import happens once per run, so the error's size does not matter.
+    #[allow(clippy::result_large_err)]
     fn load(&self, input: &[u8]) -> Result<Model, ImportError>;
 }
 
@@ -472,6 +552,14 @@ pub struct ImportError {
     /// The network sizes EPANET holds after the failed `EN_open` (the
     /// oracle writes them into the dump header of an expected-error case).
     pub sizes: NetworkSizes,
+    /// The lines EPANET writes to its report file while reading the input,
+    /// in order, each exactly as passed to `writeline`, i.e. without the
+    /// leading "\n  " (for input errors: one message per error, each
+    /// followed by the echoed input line).
+    pub report_lines: Vec<Vec<u8>>,
+    /// `[REPORT] MESSAGES` as read (`Messageflag`): it gates the final
+    /// "Error 200" line EPANET writes, but not the lines above.
+    pub messages: bool,
 }
 
 /// Element counts as EPANET's `Network` holds them (`Nnodes`, `Nlinks`,
@@ -499,6 +587,8 @@ impl ImportError {
             line: None,
             message: format!("{what} is not implemented yet"),
             sizes: NetworkSizes::default(),
+            report_lines: Vec::new(),
+            messages: true,
         }
     }
 

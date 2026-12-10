@@ -7,7 +7,7 @@
 // the C code so it can be reviewed line by line against it.
 #![allow(clippy::needless_range_loop, clippy::assign_op_pattern, clippy::if_same_then_else)]
 
-use super::{Ctx, interp, pattern_factor};
+use super::{Ctx, Event, Warning, interp, pattern_factor};
 use crate::model::field::FLOW;
 use crate::model::{DemandModel, Status};
 use crate::state::{QZERO, State};
@@ -22,6 +22,7 @@ pub(crate) fn writehydwarn(c: &Ctx<'_>, s: &mut State, iter: i32, relerr: f64) -
     let h = &m.hyd;
     let mut flag = 0;
     if iter > h.max_iter && relerr <= h.hacc {
+        c.event(s, Event::Warning(Warning::Unstable));
         flag = 2;
     }
     if h.demand_model == DemandModel::Dda {
@@ -32,12 +33,14 @@ pub(crate) fn writehydwarn(c: &Ctx<'_>, s: &mut State, iter: i32, relerr: f64) -
             }
         }
         if s.solver.deficient_nodes > 0 {
+            c.event(s, Event::Warning(Warning::NegativePressures));
             flag = 6;
         }
     }
     for v in 0..m.valves.link.len() {
         let j = m.valves.link[v] as usize;
         if s.link_status[j] >= Status::XFcv {
+            c.event(s, Event::Warning(Warning::Valve { link: j, status: s.link_status[j] }));
             flag = 5;
         }
     }
@@ -53,11 +56,17 @@ pub(crate) fn writehydwarn(c: &Ctx<'_>, s: &mut State, iter: i32, relerr: f64) -
             }
         }
         if st == Status::XHead || st == Status::XFlow {
+            c.event(s, Event::Warning(Warning::Pump { link: j, status: st }));
             flag = 4;
         }
     }
     if iter > h.max_iter && relerr > h.hacc {
+        c.event(s, Event::Warning(Warning::Unbalanced { halted: h.extra_iter == -1 }));
         flag = 1;
+    }
+    if flag > 0 {
+        c.event(s, Event::Disconnected);
+        c.event(s, Event::WarningsEnd);
     }
     flag
 }

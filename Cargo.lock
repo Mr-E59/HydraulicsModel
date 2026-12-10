@@ -82,6 +82,7 @@ dependencies = [
  "hm-inp",
  "hm-math",
  "hm-oracle-format",
+ "hm-output",
  "hm-run",
  "serde_json",
  "sha2",
@@ -115,6 +116,14 @@ version = "0.1.0"
 dependencies = [
  "serde_json",
  "sha2",
+]
+
+[[package]]
+name = "hm-output"
+version = "0.1.0"
+dependencies = [
+ "hm-core",
+ "hm-math",
 ]
 
 [[package]]

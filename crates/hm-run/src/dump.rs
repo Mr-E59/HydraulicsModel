@@ -110,6 +110,14 @@ pub trait DumpSource {
     fn restore_state(&mut self, _blob: &[u8]) -> Result<Vec<u8>, String> {
         Err("this source cannot restore a saved state".into())
     }
+    /// The engine's simulation, if this source runs one (for writers that
+    /// need the model and state, such as EPANET's output files).
+    fn simulation(&self) -> Option<&hm_core::Simulation> {
+        None
+    }
+    /// Send the run's report events (what EPANET writes to its report file
+    /// during `runH` and `nextH`) to `log`. Sources without a solver ignore it.
+    fn set_run_log(&mut self, _log: std::rc::Rc<dyn hm_core::solver::RunLog>) {}
 }
 
 const CHAIN_TAG: &[u8; 8] = b"EORCHAIN";
@@ -124,9 +132,22 @@ pub fn chain_ext(r: &Resume) -> Vec<u8> {
     v
 }
 
-/// The inverse of [`chain_ext`].
+/// [`chain_ext`] followed by `extra` bytes (a caller's own writer state,
+/// e.g. EPANET's output files; see [`ext_extra`]).
+pub fn chain_ext_with(r: &Resume, extra: &[u8]) -> Vec<u8> {
+    let mut v = chain_ext(r);
+    v.extend_from_slice(extra);
+    v
+}
+
+/// The bytes after the hash chain in an extension ([`chain_ext_with`]).
+pub fn ext_extra(b: &[u8]) -> &[u8] {
+    b.get(24..).unwrap_or(&[])
+}
+
+/// The hash chain at the start of an extension ([`chain_ext`]).
 pub fn parse_chain_ext(b: &[u8]) -> Result<Resume, String> {
-    if b.len() != 24 || &b[..8] != CHAIN_TAG {
+    if b.len() < 24 || &b[..8] != CHAIN_TAG {
         return Err("the state blob carries no dump hash chain (not written by `hm run --pause-at`)".into());
     }
     Ok(Resume {
@@ -233,13 +254,25 @@ pub fn write_dump_with<W: Write>(
     out: W,
     at_boundary: &mut dyn FnMut(&Resume, &mut dyn DumpSource) -> Boundary,
 ) -> Result<EndRecord, DumpError> {
+    write_dump_observed(src, o, out, at_boundary, &mut |_, _| {})
+}
+
+/// [`write_dump_with`], also calling `solved` after every `runH` with the
+/// solved source and the step's `runH` code.
+pub fn write_dump_observed<W: Write>(
+    src: &mut dyn DumpSource,
+    o: &DumpOptions,
+    out: W,
+    at_boundary: &mut dyn FnMut(&Resume, &mut dyn DumpSource) -> Boundary,
+    solved: &mut dyn FnMut(&dyn DumpSource, i32),
+) -> Result<EndRecord, DumpError> {
     let mut d = Dumper::new(src, o, out)?;
     let first = d.next_step();
     while !d.is_done() {
         if d.next_step() > first && at_boundary(&d.chain(), src) == Boundary::Stop {
             break;
         }
-        d.step(src, &mut |_| {})?;
+        d.step(src, solved)?;
     }
     Ok(d.finish()?.0)
 }
@@ -286,12 +319,12 @@ impl<W: Write> Dumper<W> {
     }
 
     /// Run one step and write it. `solved` sees the source right after
-    /// `runH` (the state the step record captures). Returns `None` if the
-    /// run had already ended.
+    /// `runH` (the state the step record captures) and the `runH` code.
+    /// Returns `None` if the run had already ended.
     pub fn step(
         &mut self,
         src: &mut dyn DumpSource,
-        solved: &mut dyn FnMut(&dyn DumpSource),
+        solved: &mut dyn FnMut(&dyn DumpSource, i32),
     ) -> Result<Option<StepInfo>, DumpError> {
         if self.done {
             return Ok(None);
@@ -307,7 +340,7 @@ impl<W: Write> Dumper<W> {
         } else {
             src.run_h(None)
         };
-        solved(src);
+        solved(src, run_code);
         let full = self.level != Level::Hashes && self.header.in_range(step);
         // Capture the solved state now: nextH moves tank volumes and energy.
         self.w.stage_step(&StepArray::ALL.map(|a| src.step_array(a)), full)?;

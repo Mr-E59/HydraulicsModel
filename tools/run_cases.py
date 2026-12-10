@@ -4,6 +4,11 @@
     tools/run_cases.py [--oracle oracle/build/epanet-oracle] [--tier quick|full]
                        [--only NAME,...] [--out results/runs/reference]
                        [--manifest results/manifest.json] [--compare OTHER_MANIFEST]
+                       [--epanet-files]
+
+With --epanet-files, each case also writes EPANET's own report and binary
+output (<out>/<case>.rpt, <out>/<case>.out; M10). The run hashes must not
+change.
 
 Run from the repository root. Input paths are written into each .eor header
 relative to the repo root, so dumps are byte-identical across checkouts.
@@ -44,6 +49,7 @@ def main():
     ap.add_argument("--out", default="results/runs/reference")
     ap.add_argument("--manifest", default="results/manifest.json")
     ap.add_argument("--compare", default="", help="manifest to compare run hashes against")
+    ap.add_argument("--epanet-files", action="store_true", help="also write EPANET's .rpt and .out per case")
     a = ap.parse_args()
     os.chdir(ROOT)
 
@@ -66,6 +72,8 @@ def main():
         cmd = [a.oracle, "--inp", inp, "--out", out, "--case", c["name"], "--input-sha256", insha]
         for s in c["set"]:
             cmd += ["--set", s]
+        if a.epanet_files:
+            cmd += ["--epanet-files", os.path.join(a.out, c["name"])]
         t0 = time.perf_counter()
         p = subprocess.run(cmd, capture_output=True, text=True)
         dt = time.perf_counter() - t0

@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # The merge gate for dev, in one command (docs/BRANCHING.md). Run tools/setup.sh first.
 #
-#   tools/check.sh          fmt, clippy, tests, wasm32 build of hm-core, hm check --tier quick --resume
-#   tools/check.sh --full   same, with hm check --tier full --resume
+#   tools/check.sh          fmt, clippy, tests, wasm32 build of hm-core, hm check --tier quick --resume --epanet-files
+#   tools/check.sh --full   same, with hm check --tier full
 #
 # --resume also pauses every case at several steps, restores the saved state
 # into a fresh engine and requires the manifest's run hash again (M7).
+# --epanet-files also writes EPANET's .out and .rpt for every case (and
+# every resumed run) and compares them with the oracle's (M10).
 #
 # The portable gate (M8) runs every case of the tier in the portable mode,
 # natively and as WASM under node, and moves state blobs both ways between
@@ -28,8 +30,19 @@ step() {
 step "cargo fmt --check"        cargo fmt --all --check
 step "cargo clippy -D warnings" cargo clippy --workspace --all-targets -- -D warnings
 step "cargo test"               cargo test --workspace
-step "wasm32 build (hm-core)"   cargo build --target wasm32-unknown-unknown -p hm-core -p hm-wasm
-step "hm check --tier $TIER --resume" cargo run -q --release -p hm-cli -- check --tier "$TIER" --resume
+step "wasm32 build (hm-core)"   cargo build --target wasm32-unknown-unknown -p hm-core -p hm-wasm -p hm-output
+# EPANET's own .out and .rpt for every case (M10), written by the oracle
+# harness; regenerated when missing or older than the oracle or the corpus
+epanet_refs() {
+  local stamp=results/runs/epanet/.stamp
+  if [ ! -f "$stamp" ] || [ oracle/build/epanet-oracle -nt "$stamp" ] || [ corpus/cases.json -nt "$stamp" ]; then
+    python3 tools/run_cases.py --tier full --epanet-files --out results/runs/epanet \
+      --manifest results/check-epanet-files.json --compare results/manifest.json | tail -1 || return 1
+    touch "$stamp"
+  fi
+}
+step "oracle .out/.rpt references" epanet_refs
+step "hm check --tier $TIER --resume --epanet-files" cargo run -q --release -p hm-cli -- check --tier "$TIER" --resume --epanet-files
 portable_gate() {
   command -v node >/dev/null || { echo "node not found: the portable gate runs the WASM build under node"; return 1; }
   cargo build -q --release --target wasm32-unknown-unknown -p hm-wasm && node tools/wasm/portable_check.mjs --tier "$TIER"

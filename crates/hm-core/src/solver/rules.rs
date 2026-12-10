@@ -11,7 +11,7 @@
 #![allow(clippy::needless_range_loop, clippy::assign_op_pattern, clippy::if_same_then_else)]
 
 use super::timestep::tanklevels;
-use super::{Ctx, resetpumpflow, setlinksetting};
+use super::{Ctx, Event, resetpumpflow, setlinksetting};
 use crate::model::field::{DEMAND, FLOW, HEAD, PRESSURE};
 use crate::model::{Action, LinkType, MISSING, Premise, Status};
 use crate::state::State;
@@ -350,6 +350,7 @@ fn takeactions(c: &Ctx<'_>, s: &mut State, list: &[(usize, bool, usize)]) -> i32
         }
         if flag {
             n += 1;
+            c.event(s, Event::RuleAction { link: k, rule: item.0 });
         }
     }
     n

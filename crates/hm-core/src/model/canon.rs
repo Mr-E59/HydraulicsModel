@@ -135,7 +135,7 @@ macro_rules! canon_struct {
 }
 
 canon_struct! {
-    Model { nodes, links, tanks, pumps, valves, patterns, curves, controls, rules, times, hyd, qual, units, report_status, meta }
+    Model { nodes, links, tanks, pumps, valves, patterns, curves, controls, rules, times, hyd, qual, units, report_status, report, meta }
     Nodes { kind, el, c0, ke, demand_start, demand_base, demand_pat, source }
     Source { kind, c0, pat }
     Links { kind, n1, n2, diam, len, kc, km, kb, kw, leak_area, leak_expan, init_status, init_setting }
@@ -159,5 +159,10 @@ canon_struct! {
         kbulk, kwall, climit
     }
     Units { system, flow, pressure, ucf }
+    ReportField { enabled, precision, lim_low, lim_hi }
+    ReportOptions {
+        page_size, summary, messages, energy, nodeflag, linkflag, node_rpt, link_rpt, fields, rpt2_fname, tstatflag,
+        quality_units
+    }
     ModelMeta { title, node_ids, link_ids, pattern_ids, curve_ids, node_x, node_y, node_tags, link_tags, demand_names }
 }

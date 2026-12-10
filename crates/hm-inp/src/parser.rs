@@ -323,9 +323,26 @@ pub(crate) struct Parser {
     pub def_pat_id: Vec<u8>,
     pub title: Vec<String>,
     pub report_status: u8,
+    /// `[REPORT]` options and `[TIMES] Statistic` (`Report` in EPANET).
+    pub report: hm_core::model::ReportOptions,
+    /// Parser indices (1-based) of nodes and links named in `[REPORT]`.
+    pub report_nodes: Vec<usize>,
+    /// See `report_nodes`.
+    pub report_links: Vec<usize>,
     // current line
     tok: Vec<Vec<u8>>,
     comment: Vec<u8>,
+    /// `parser->ErrTok`: index of the token an error refers to, or -1.
+    /// Reset for every line; set where input3.c calls `setError`.
+    err_tok: isize,
+    /// The lines `readdata` writes to the report file (`writeline` text,
+    /// without the leading "\n  "), in order.
+    pub report_lines: Vec<Vec<u8>>,
+    /// `rules->Errcode`: the code behind the last rule error.
+    rule_errcode: i32,
+    /// The raw bytes of each rule's label (`Rule[i].label`), parallel to
+    /// `rules`, for `ruleerrmsg`.
+    rule_labels: Vec<Vec<u8>>,
 }
 
 type R = Result<(), i32>;
@@ -404,13 +421,41 @@ impl Parser {
             def_pat_id: b"1".to_vec(),
             title: vec![],
             report_status: 0,
+            report: hm_core::model::ReportOptions::default(),
+            report_nodes: vec![],
+            report_links: vec![],
             tok: vec![],
             comment: vec![],
+            err_tok: -1,
+            report_lines: vec![],
+            rule_errcode: 0,
+            rule_labels: vec![],
         }
+    }
+
+    /// `setError(parser, tokindex, errcode)`: records the token an error
+    /// refers to and returns the code.
+    fn set_error(&mut self, tokindex: isize, code: i32) -> i32 {
+        self.err_tok = tokindex;
+        code
     }
 
     fn t(&self, i: usize) -> &[u8] {
         &self.tok[i]
+    }
+
+    /// `hour(Tok[i], units)` with `units` = `Tok[u]` or "". As in C, where
+    /// `hour` splits the token with `strtok(time, ":")`, the token is cut at
+    /// the ':' that ends its first field: error messages show it cut.
+    fn hour_tok(&mut self, i: usize, u: Option<usize>) -> f64 {
+        let y = hour(&self.tok[i], u.map_or(&b""[..], |u| &self.tok[u]));
+        let t = &mut self.tok[i];
+        if let Some(start) = t.iter().position(|&c| c != b':')
+            && let Some(end) = t[start..].iter().position(|&c| c == b':')
+        {
+            t.truncate(start + end);
+        }
+        y
     }
     fn n(&self) -> usize {
         self.tok.len()
@@ -541,15 +586,21 @@ impl Parser {
         let mut sect: Option<Sect> = None;
         let mut errsum = 0;
         for line in lines {
-            let toolong = line.lost && !line.text.contains(&b';');
+            let toolong = line.lost && !cstr(line.text).contains(&b';');
             let (tok, comment) = gettokens(line.text);
             if tok.is_empty() {
                 continue;
             }
             self.tok = tok;
             self.comment = comment;
-            if toolong && sect.is_some() {
-                errsum += 1; // error 214
+            self.err_tok = -1;
+            // The line as C's `%s` prints it (up to a NUL byte).
+            let echo = cstr(line.text);
+            if toolong && let Some(s) = sect {
+                let msg = format!("Error 214: {} in {} section:", geterrmsg(214), SECTIONS[s as usize]);
+                self.report_lines.push(msg.into_bytes());
+                self.report_lines.push(echo.to_vec());
+                errsum += 1;
             }
             if self.tok[0][0] == b'[' {
                 match find_section(&self.tok[0]) {
@@ -561,17 +612,41 @@ impl Parser {
                     }
                     None => {
                         sect = None;
-                        errsum += 1; // error 299
+                        self.err_tok = 0;
+                        errsum += 1;
+                        self.inperrmsg(299, None, echo);
                     }
                 }
                 continue;
             }
             let Some(s) = sect else { continue };
-            if self.newline(s, line.text).is_err() {
+            if let Err(e) = self.newline(s, line.text) {
+                self.inperrmsg(e, Some(s), echo);
                 errsum += 1;
             }
         }
         errsum
+    }
+
+    /// `inperrmsg(pr, err, sect, line)` (input2.c).
+    fn inperrmsg(&mut self, err: i32, sect: Option<Sect>, line: &[u8]) {
+        // strncpy(tok, Tok[ErrTok], MAXMSG): only the first MAXMSG bytes can
+        // reach the message, which snprintf cuts to MAXMSG bytes anyway.
+        let tok: &[u8] = if self.err_tok >= 0 { &self.tok[self.err_tok as usize] } else { b"" };
+        let tok = &tok[..tok.len().min(MAXMSG)];
+        let mut msg = format!("Error {err}: {} ", geterrmsg(err)).into_bytes();
+        msg.extend_from_slice(tok);
+        match sect {
+            None => msg.extend_from_slice(b": section contents ignored."),
+            Some(s) => {
+                msg.extend_from_slice(b" in ");
+                msg.extend_from_slice(SECTIONS[s as usize].as_bytes());
+                msg.extend_from_slice(b" section:");
+            }
+        }
+        msg.truncate(MAXMSG); // snprintf(pr->Msg, sizeof(pr->Msg), ...)
+        self.report_lines.push(msg);
+        self.report_lines.push(line.to_vec());
     }
 
     fn newline(&mut self, sect: Sect, line: &[u8]) -> R {
@@ -597,10 +672,13 @@ impl Parser {
             Sect::Demands => self.demanddata(),
             Sect::Controls => self.controldata(),
             Sect::Rules => {
-                // On an error EPANET deletes rule number Nrules (the last one).
+                // On an error EPANET reports it (ruleerrmsg), then deletes
+                // rule number Nrules (the last one).
                 let r = self.ruledata();
                 if r.is_err() {
+                    self.ruleerrmsg();
                     self.rules.pop();
+                    self.rule_labels.pop();
                 }
                 r
             }
@@ -647,28 +725,29 @@ impl Parser {
         }
         let idx = self.njuncs + 1;
         let id = self.t(0).to_vec();
-        self.addnode_id(idx, &id)?;
+        self.addnode_id(idx, &id).map_err(|e| self.set_error(0, e))?;
         self.njuncs += 1;
         self.nnodes += 1;
         let n = self.n();
         let (mut el, mut d, mut p) = (0.0, 0.0, 0i64);
         let mut err = None;
+        let mut errtok = -1;
         if n > 1 {
             match getfloat(self.t(1)) {
                 Some(x) => el = x,
-                None => err = Some(202),
+                None => (err, errtok) = (Some(202), 1),
             }
         }
         if err.is_none() && n > 2 {
             match getfloat(self.t(2)) {
                 Some(x) => d = x,
-                None => err = Some(202),
+                None => (err, errtok) = (Some(202), 2),
             }
         }
         if err.is_none() && n > 3 {
             p = self.findpattern(self.t(3));
             if p < 0 {
-                err = Some(205);
+                (err, errtok) = (Some(205), 3);
             }
         }
         self.new_node(idx, NodeType::Junction, el);
@@ -676,22 +755,24 @@ impl Parser {
         self.nodes[idx].demands.push((d, p.max(0) as u32, vec![]));
         self.node_demand_marker[idx] = d;
         match err {
-            Some(e) => Err(e),
+            Some(e) => Err(self.set_error(errtok, e)),
             None => Ok(()),
         }
     }
 
-    fn gettokvalue(&self, x: f64, itok: usize, err: &mut i32) -> f64 {
+    fn gettokvalue(&self, x: f64, itok: usize, err: &mut i32, errtok: &mut isize) -> f64 {
         if *err != 0 {
             return x;
         }
         match getfloat(self.t(itok)) {
             None => {
                 *err = 202;
+                *errtok = itok as isize;
                 x
             }
             Some(r) if r < 0.0 => {
                 *err = 209;
+                *errtok = itok as isize;
                 x
             }
             Some(r) => r,
@@ -704,11 +785,12 @@ impl Parser {
         }
         let i = self.max_juncs + self.ntanks + 1;
         let id = self.t(0).to_vec();
-        self.addnode_id(i, &id)?;
+        self.addnode_id(i, &id).map_err(|e| self.set_error(0, e))?;
         self.ntanks += 1;
         self.nnodes += 1;
         let n = self.n();
         let mut err = 0;
+        let mut errtok = -1;
         let (mut el, mut initlevel, mut minlevel, mut maxlevel, mut minvol, mut diam) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
         let mut pattern = 0i64;
         let mut curve = 0usize;
@@ -718,31 +800,31 @@ impl Parser {
         } else {
             match getfloat(self.t(1)) {
                 Some(x) => el = x,
-                None => err = 202,
+                None => (err, errtok) = (202, 1),
             }
         }
         if n <= 3 {
             if n == 3 && err == 0 {
                 pattern = self.findpattern(self.t(2));
                 if pattern < 0 {
-                    err = 205;
+                    (err, errtok) = (205, 2);
                 }
             }
         } else if err == 0 {
             if n < 6 {
                 err = 201;
             } else {
-                initlevel = self.gettokvalue(initlevel, 2, &mut err);
-                minlevel = self.gettokvalue(minlevel, 3, &mut err);
-                maxlevel = self.gettokvalue(maxlevel, 4, &mut err);
-                diam = self.gettokvalue(diam, 5, &mut err);
+                initlevel = self.gettokvalue(initlevel, 2, &mut err, &mut errtok);
+                minlevel = self.gettokvalue(minlevel, 3, &mut err, &mut errtok);
+                maxlevel = self.gettokvalue(maxlevel, 4, &mut err, &mut errtok);
+                diam = self.gettokvalue(diam, 5, &mut err, &mut errtok);
                 if n >= 7 {
-                    minvol = self.gettokvalue(minvol, 6, &mut err);
+                    minvol = self.gettokvalue(minvol, 6, &mut err, &mut errtok);
                 }
                 if err == 0 && n >= 8 && !self.t(7).is_empty() && self.t(7)[0] != b'*' {
                     curve = self.findcurve(self.t(7));
                     if curve == 0 {
-                        err = 206;
+                        (err, errtok) = (206, 7);
                     } else {
                         self.curves[curve].kind = CurveType::Volume;
                     }
@@ -753,7 +835,7 @@ impl Parser {
                     } else if matches(self.t(8), "NO") {
                         overflow = false;
                     } else {
-                        err = 213;
+                        (err, errtok) = (213, 8);
                     }
                 }
             }
@@ -782,7 +864,7 @@ impl Parser {
             v1frac: 1.0,
         };
         self.tanks.push(tank);
-        if err != 0 { Err(err) } else { Ok(()) }
+        if err != 0 { Err(self.set_error(errtok, err)) } else { Ok(()) }
     }
 
     fn new_link(&mut self, id: Vec<u8>, kind: LinkType, n1: usize, n2: usize) {
@@ -807,17 +889,17 @@ impl Parser {
         });
     }
 
-    fn link_ends(&self) -> Result<(usize, usize), i32> {
+    fn link_ends(&mut self) -> Result<(usize, usize), i32> {
         let j1 = self.findnode(self.t(1));
         if j1 == 0 {
-            return Err(203);
+            return Err(self.set_error(1, 203));
         }
         let j2 = self.findnode(self.t(2));
         if j2 == 0 {
-            return Err(203);
+            return Err(self.set_error(2, 203));
         }
         if j1 == j2 {
-            return Err(222);
+            return Err(self.set_error(0, 222));
         }
         Ok((j1, j2))
     }
@@ -828,11 +910,11 @@ impl Parser {
         }
         let n = self.n();
         if n < 3 {
-            return Err(201);
+            return Err(self.set_error(-1, 201));
         }
         let (j1, j2) = self.link_ends()?;
         let id = self.t(0).to_vec();
-        self.addlink_id(&id)?;
+        self.addlink_id(&id).map_err(|e| self.set_error(0, e))?;
         self.npipes += 1;
         self.new_link(id, LinkType::Pipe, j1, j2);
         let si = self.unitsflag == UnitSystem::Si;
@@ -865,15 +947,15 @@ impl Parser {
             }
         };
         if n > 3 {
-            let x = pos(self, 3, true)?;
+            let x = pos(self, 3, true).map_err(|e| self.set_error(3, e))?;
             self.links[k].len = x;
         }
         if n > 4 {
-            let x = pos(self, 4, true)?;
+            let x = pos(self, 4, true).map_err(|e| self.set_error(4, e))?;
             self.links[k].diam = x;
         }
         if n > 5 {
-            let x = pos(self, 5, true)?;
+            let x = pos(self, 5, true).map_err(|e| self.set_error(5, e))?;
             self.links[k].kc = x;
         }
         if n > 6 {
@@ -884,12 +966,12 @@ impl Parser {
             } else if matches(self.t(6), "OPEN") {
                 self.links[k].init_status = Status::Open;
             } else {
-                let x = pos(self, 6, false)?;
+                let x = pos(self, 6, false).map_err(|e| self.set_error(6, e))?;
                 self.links[k].km = x;
             }
         }
         if n > 7 {
-            let x = pos(self, 6, false)?;
+            let x = pos(self, 6, false).map_err(|e| self.set_error(6, e))?;
             self.links[k].km = x;
             if matches(self.t(7), "CV") {
                 self.links[k].kind = LinkType::CvPipe;
@@ -898,7 +980,7 @@ impl Parser {
             } else if matches(self.t(7), "OPEN") {
                 self.links[k].init_status = Status::Open;
             } else {
-                return Err(213);
+                return Err(self.set_error(7, 213));
             }
         }
         Ok(())
@@ -910,11 +992,11 @@ impl Parser {
         }
         let n = self.n();
         if n < 3 {
-            return Err(201);
+            return Err(self.set_error(-1, 201));
         }
         let (j1, j2) = self.link_ends()?;
         let id = self.t(0).to_vec();
-        self.addlink_id(&id)?;
+        self.addlink_id(&id).map_err(|e| self.set_error(0, e))?;
         self.new_link(id, LinkType::Pump, j1, j2);
         let k = self.nlinks;
         {
@@ -945,28 +1027,28 @@ impl Parser {
                         self.pumps[pi].ptype = PumpType::ConstHp;
                         self.links[k].km = y;
                     }
-                    _ => return Err(202),
+                    _ => return Err(self.set_error(m as isize, 202)),
                 }
             } else if matches(key, "HEAD") {
                 let c = self.findcurve(self.t(m));
                 if c == 0 {
-                    return Err(206);
+                    return Err(self.set_error(m as isize, 206));
                 }
                 self.pumps[pi].ptype = PumpType::Custom;
                 self.pumps[pi].hcurve = c;
             } else if matches(key, "PATT") {
                 let p = self.findpattern(self.t(m));
                 if p < 0 {
-                    return Err(205);
+                    return Err(self.set_error(m as isize, 205));
                 }
                 self.pumps[pi].upat = p as u32;
             } else if matches(key, "SPEE") {
                 match getfloat(self.t(m)) {
                     Some(y) if y >= 0.0 => self.links[k].kc = y,
-                    _ => return Err(202),
+                    _ => return Err(self.set_error(m as isize, 202)),
                 }
             } else {
-                return Err(201);
+                return Err(self.set_error(m as isize - 1, 201));
             }
             m += 2;
         }
@@ -1019,7 +1101,7 @@ impl Parser {
         }
         let n = self.n();
         if n < 5 {
-            return Err(201);
+            return Err(self.set_error(-1, 201));
         }
         let (j1, j2) = self.link_ends()?;
         let t4 = self.t(4);
@@ -1038,13 +1120,19 @@ impl Parser {
         } else if matches(t4, "PCV") {
             LinkType::Pcv
         } else {
-            return Err(213);
+            return Err(self.set_error(4, 213));
         };
         if self.valvecheck(kind, j1, j2) != 0 {
-            return Err(if j1 > self.njuncs || j2 > self.njuncs { 219 } else { 220 });
+            return Err(if j1 > self.njuncs {
+                self.set_error(1, 219)
+            } else if j2 > self.njuncs {
+                self.set_error(2, 219)
+            } else {
+                self.set_error(-1, 220)
+            });
         }
         let id = self.t(0).to_vec();
-        self.addlink_id(&id)?;
+        self.addlink_id(&id).map_err(|e| self.set_error(0, e))?;
         self.new_link(id, kind, j1, j2);
         let k = self.nlinks;
         {
@@ -1057,13 +1145,13 @@ impl Parser {
         let vi = self.valves.len() - 1;
         match getfloat(self.t(3)) {
             Some(x) if x > 0.0 => self.links[k].diam = x,
-            _ => return Err(202),
+            _ => return Err(self.set_error(3, 202)),
         }
         if n > 5 {
             if kind == LinkType::Gpv {
                 let c = self.findcurve(self.t(5));
                 if c == 0 {
-                    return Err(206);
+                    return Err(self.set_error(5, 206));
                 }
                 self.valves[vi].1 = c;
                 self.curves[c].kind = CurveType::HeadLoss;
@@ -1071,20 +1159,20 @@ impl Parser {
             } else {
                 match getfloat(self.t(5)) {
                     Some(x) => self.links[k].kc = x,
-                    None => return Err(202),
+                    None => return Err(self.set_error(5, 202)),
                 }
             }
         }
         if n > 6 {
             match getfloat(self.t(6)) {
                 Some(x) if x >= 0.0 => self.links[k].km = x,
-                _ => return Err(202),
+                _ => return Err(self.set_error(6, 202)),
             }
         }
         if n > 7 && kind == LinkType::Pcv {
             let c = self.findcurve(self.t(7));
             if c == 0 {
-                return Err(206);
+                return Err(self.set_error(7, 206));
             }
             self.valves[vi].1 = c;
             self.curves[c].kind = CurveType::Valve;
@@ -1106,7 +1194,7 @@ impl Parser {
             _ => {
                 let i = self.findpattern(self.t(0));
                 if i <= 0 {
-                    return Err(205);
+                    return Err(self.set_error(0, 205));
                 }
                 i as usize
             }
@@ -1121,7 +1209,7 @@ impl Parser {
                     for _ in have..n as usize {
                         self.patterns[pi].1.push(1.0);
                     }
-                    return Err(202);
+                    return Err(self.set_error(j as isize, 202));
                 }
             }
         }
@@ -1133,15 +1221,15 @@ impl Parser {
         if self.n() < 3 {
             return Err(201);
         }
-        let x = getfloat(self.t(1)).ok_or(202)?;
-        let y = getfloat(self.t(2)).ok_or(202)?;
+        let x = getfloat(self.t(1)).ok_or_else(|| self.set_error(1, 202))?;
+        let y = getfloat(self.t(2)).ok_or_else(|| self.set_error(2, 202))?;
         let ctype = if self.n() > 3 { findmatch(self.t(3), &CURVE_TYPES) } else { None };
         let ci = match self.prev_curve {
             Some(c) if self.curves[c].id == self.t(0) => c,
             _ => {
                 let i = self.findcurve(self.t(0));
                 if i == 0 {
-                    return Err(206);
+                    return Err(self.set_error(0, 206));
                 }
                 i
             }
@@ -1179,10 +1267,10 @@ impl Parser {
         if n < 2 {
             return Err(201);
         }
-        let y = getfloat(self.t(1)).ok_or(202)?;
+        let y = getfloat(self.t(1)).ok_or_else(|| self.set_error(1, 202))?;
         let j = self.findnode(self.t(0));
         if j == 0 {
-            return Err(203);
+            return Err(self.set_error(0, 203));
         }
         if j > self.njuncs {
             return Ok(());
@@ -1191,7 +1279,7 @@ impl Parser {
         if n >= 3 {
             p = self.findpattern(self.t(2));
             if p < 0 {
-                return Err(205);
+                return Err(self.set_error(2, 205));
             }
         }
         let mut name = self.comment.clone();
@@ -1222,11 +1310,11 @@ impl Parser {
         }
         let k = self.findlink(self.t(1));
         if k == 0 {
-            return Err(204);
+            return Err(self.set_error(1, 204));
         }
         let lt = self.links[k].kind;
         if lt == LinkType::CvPipe {
-            return Err(207);
+            return Err(self.set_error(1, 207));
         }
         let mut setting = MISSING;
         let mut status = Status::Active;
@@ -1241,13 +1329,13 @@ impl Parser {
                 setting = 0.0;
             }
         } else if lt == LinkType::Gpv {
-            return Err(207);
+            return Err(self.set_error(1, 207));
         } else {
-            setting = getfloat(self.t(2)).ok_or(202)?;
+            setting = getfloat(self.t(2)).ok_or_else(|| self.set_error(2, 202))?;
         }
         if (lt == LinkType::Pump || lt == LinkType::Pipe) && setting != MISSING {
             if setting < 0.0 {
-                return Err(211);
+                return Err(self.set_error(2, 211));
             } else if setting == 0.0 {
                 status = Status::Closed;
             } else {
@@ -1265,14 +1353,14 @@ impl Parser {
             }
             i = self.findnode(self.t(5));
             if i == 0 {
-                return Err(203);
+                return Err(self.set_error(5, 203));
             }
             if matches(self.t(6), "BELOW") {
                 ControlType::LowLevel
             } else if matches(self.t(6), "ABOVE") {
                 ControlType::HiLevel
             } else {
-                return Err(213);
+                return Err(self.set_error(6, 213));
             }
         };
         let mut time = 0.0;
@@ -1280,16 +1368,16 @@ impl Parser {
         match ctltype {
             ControlType::Timer | ControlType::TimeOfDay => {
                 if n == 6 {
-                    time = hour(self.t(5), b"");
+                    time = self.hour_tok(5, None);
                 }
                 if n >= 7 {
-                    time = hour(self.t(5), self.t(6));
+                    time = self.hour_tok(5, Some(6));
                 }
                 if time < 0.0 {
-                    return Err(213);
+                    return Err(self.set_error(5, 213));
                 }
             }
-            _ => level = getfloat(self.t(7)).ok_or(202)?,
+            _ => level = getfloat(self.t(7)).ok_or_else(|| self.set_error(7, 202))?,
         }
         if self.controls.len() > self.max_controls {
             // Ncontrols++ then check > MaxControls
@@ -1319,7 +1407,7 @@ impl Parser {
         }
         let j = self.findnode(self.t(0));
         if j == 0 {
-            return Err(203);
+            return Err(self.set_error(0, 203));
         }
         let mut i = 2;
         let t1 = self.t(1);
@@ -1337,13 +1425,13 @@ impl Parser {
         };
         let c0 = match getfloat(self.t(i)) {
             Some(v) => v,
-            None => return Err(if i == 1 { 213 } else { 202 }),
+            None => return Err(self.set_error(i as isize, if i == 1 { 213 } else { 202 })),
         };
         let mut p = 0i64;
         if n > i + 1 && !self.t(i + 1).is_empty() && self.t(i + 1) != b"*" {
             p = self.findpattern(self.t(i + 1));
             if p < 0 {
-                return Err(205);
+                return Err(self.set_error(i as isize + 1, 205));
             }
         }
         self.nodes[j].source = Some(Source { kind, c0, pat: p as u32 });
@@ -1356,14 +1444,14 @@ impl Parser {
         }
         let j = self.findnode(self.t(0));
         if j == 0 {
-            return Err(203);
+            return Err(self.set_error(0, 203));
         }
         if j > self.njuncs {
             return Ok(());
         }
-        let k = getfloat(self.t(1)).ok_or(202)?;
+        let k = getfloat(self.t(1)).ok_or_else(|| self.set_error(1, 202))?;
         if k < 0.0 {
-            return Err(209);
+            return Err(self.set_error(1, 209));
         }
         self.nodes[j].ke = k;
         Ok(())
@@ -1375,18 +1463,19 @@ impl Parser {
         }
         let j = self.findlink(self.t(0));
         if j == 0 {
-            return Err(203);
+            return Err(self.set_error(0, 203));
         }
         if self.links[j].kind > LinkType::Pipe {
             return Ok(());
         }
-        let c1 = getfloat(self.t(1)).ok_or(202)?;
+        let c1 = getfloat(self.t(1)).ok_or_else(|| self.set_error(1, 202))?;
         if c1 < 0.0 {
-            return Err(209);
+            return Err(self.set_error(1, 209));
         }
-        let c2 = getfloat(self.t(2)).ok_or(202)?;
+        let c2 = getfloat(self.t(2)).ok_or_else(|| self.set_error(2, 202))?;
         if c2 < 0.0 {
-            return Err(209);
+            // EPANET charges a negative expansion to token 1
+            return Err(self.set_error(1, 209));
         }
         self.links[j].leak_area = c1;
         self.links[j].leak_expan = c2;
@@ -1417,7 +1506,7 @@ impl Parser {
 
     fn qualdata(&mut self) -> R {
         if self.nnodes == 0 {
-            return Err(203);
+            return Err(self.set_error(0, 203));
         }
         let n = self.n();
         if n < 2 {
@@ -1426,17 +1515,17 @@ impl Parser {
         if n == 2 {
             let j = self.findnode(self.t(0));
             if j == 0 {
-                return Err(203);
+                return Err(self.set_error(0, 203));
             }
-            let c0 = getfloat(self.t(1)).ok_or(202)?;
+            let c0 = getfloat(self.t(1)).ok_or_else(|| self.set_error(1, 202))?;
             if c0 < 0.0 {
-                return Err(209);
+                return Err(self.set_error(1, 209));
             }
             self.nodes[j].c0 = c0;
         } else {
-            let c0 = getfloat(self.t(2)).ok_or(202)?;
+            let c0 = getfloat(self.t(2)).ok_or_else(|| self.set_error(2, 202))?;
             if c0 < 0.0 {
-                return Err(209);
+                return Err(self.set_error(2, 209));
             }
             // EPANET loops over Node[1..Nnodes] by position.
             let ids: Vec<&[u8]> = (1..=self.nnodes).map(|j| self.nodes[j].id.as_slice()).collect();
@@ -1454,9 +1543,12 @@ impl Parser {
             return Ok(());
         }
         let t0 = self.t(0).to_vec();
-        let last = || -> Result<f64, i32> { getfloat(&self.tok[n - 1]).ok_or(202) };
+        // getfloat(Tok[n - 1], &y), or setError(parser, n-1, 202)
+        let last = |p: &mut Self| -> Result<f64, i32> {
+            getfloat(&p.tok[n - 1]).ok_or_else(|| p.set_error(n as isize - 1, 202))
+        };
         if matches(&t0, "ORDER") {
-            let y = last()?;
+            let y = last(self)?;
             if matches(self.t(1), "BULK") {
                 self.qual.bulk_order = y;
             } else if matches(self.t(1), "TANK") {
@@ -1467,29 +1559,29 @@ impl Parser {
                 } else if y == 1.0 {
                     self.qual.wall_order = 1.0;
                 } else {
-                    return Err(213);
+                    return Err(self.set_error(n as isize - 1, 213));
                 }
             } else {
-                return Err(213);
+                return Err(self.set_error(1, 213));
             }
             return Ok(());
         }
         if matches(&t0, "ROUG") {
-            self.qual.rfactor = last()?;
+            self.qual.rfactor = last(self)?;
             return Ok(());
         }
         if matches(&t0, "LIMIT") {
-            self.qual.climit = last()?;
+            self.qual.climit = last(self)?;
             return Ok(());
         }
         if matches(&t0, "GLOB") {
-            let y = last()?;
+            let y = last(self)?;
             if matches(self.t(1), "BULK") {
                 self.qual.kbulk = y;
             } else if matches(self.t(1), "WALL") {
                 self.qual.kwall = y;
             } else {
-                return Err(213);
+                return Err(self.set_error(1, 213));
             }
             return Ok(());
         }
@@ -1500,9 +1592,9 @@ impl Parser {
         } else if matches(&t0, "TANK") {
             3
         } else {
-            return Err(213);
+            return Err(self.set_error(0, 213));
         };
-        let y = last()?;
+        let y = last(self)?;
         if item == 3 {
             if n == 3 {
                 let j = self.findnode(self.t(1));
@@ -1559,7 +1651,7 @@ impl Parser {
 
     fn mixingdata(&mut self) -> R {
         if self.nnodes == 0 {
-            return Err(203);
+            return Err(self.set_error(0, 203));
         }
         let n = self.n();
         if n < 2 {
@@ -1567,15 +1659,15 @@ impl Parser {
         }
         let j = self.findnode(self.t(0));
         if j == 0 {
-            return Err(203);
+            return Err(self.set_error(0, 203));
         }
         if j <= self.njuncs {
             return Ok(());
         }
-        let m = findmatch(self.t(1), &MIX_TXT).ok_or(213)?;
+        let m = findmatch(self.t(1), &MIX_TXT).ok_or_else(|| self.set_error(1, 213))?;
         let mut v = 1.0;
         if m == MixModel::Mix2.code() as usize && n == 3 {
-            v = getfloat(self.t(2)).ok_or(202)?;
+            v = getfloat(self.t(2)).ok_or_else(|| self.set_error(2, 202))?;
         }
         if v == 0.0 {
             v = 1.0;
@@ -1623,7 +1715,7 @@ impl Parser {
 
     fn statusdata(&mut self) -> R {
         if self.nlinks == 0 {
-            return Err(204);
+            return Err(self.set_error(0, 204));
         }
         let n = self.n() as isize - 1;
         if n < 1 {
@@ -1637,21 +1729,21 @@ impl Parser {
         } else if matches(self.t(n), "CLOSED") {
             status = Status::Closed;
         } else {
-            y = getfloat(self.t(n)).ok_or(202)?;
+            y = getfloat(self.t(n)).ok_or_else(|| self.set_error(n as isize, 202))?;
             if y < 0.0 {
-                return Err(211);
+                return Err(self.set_error(n as isize, 211));
             }
         }
         if n == 1 {
             let j = self.findlink(self.t(0));
             if j == 0 {
-                return Err(204);
+                return Err(self.set_error(0, 204));
             }
             if self.links[j].kind == LinkType::CvPipe {
-                return Err(207);
+                return Err(self.set_error(0, 207));
             }
             if self.links[j].kind == LinkType::Gpv && status == Status::Active {
-                return Err(207);
+                return Err(self.set_error(0, 207));
             }
             self.changestatus(j, status, y);
         } else {
@@ -1671,9 +1763,9 @@ impl Parser {
         }
         let t0 = self.t(0);
         if matches(t0, "DEMAN") {
-            let y = getfloat(self.t(2)).ok_or(202)?;
+            let y = getfloat(self.t(2)).ok_or_else(|| self.set_error(2, 202))?;
             if y < 0.0 {
-                return Err(213);
+                return Err(self.set_error(2, 213));
             }
             self.hyd.dcost = y;
             return Ok(());
@@ -1686,17 +1778,18 @@ impl Parser {
             }
             let k = self.findlink(self.t(1));
             if k == 0 || self.links[k].kind != LinkType::Pump {
-                return Err(216);
+                return Err(self.set_error(1, 216));
             }
             self.findpump(k)
         } else {
-            return Err(213);
+            return Err(self.set_error(0, 213));
         };
+        let last = n as isize - 1;
         let key = self.t(n - 2);
         if matches(key, "PRICE") {
-            let y = getfloat(self.t(n - 1)).ok_or(202)?;
+            let y = getfloat(self.t(n - 1)).ok_or_else(|| self.set_error(last, 202))?;
             if y < 0.0 {
-                return Err(217);
+                return Err(self.set_error(last, 217));
             }
             if j == 0 {
                 self.hyd.ecost = y;
@@ -1707,7 +1800,7 @@ impl Parser {
         } else if matches(key, "PATT") {
             let p = self.findpattern(self.t(n - 1));
             if p < 0 {
-                return Err(205);
+                return Err(self.set_error(last, 205));
             }
             if j == 0 {
                 self.hyd.epat = p as u32;
@@ -1717,15 +1810,15 @@ impl Parser {
             Ok(())
         } else if matches(key, "EFFI") {
             if j == 0 {
-                let y = getfloat(self.t(n - 1)).ok_or(202)?;
+                let y = getfloat(self.t(n - 1)).ok_or_else(|| self.set_error(last, 202))?;
                 if y <= 0.0 {
-                    return Err(217);
+                    return Err(self.set_error(last, 217));
                 }
                 self.hyd.epump = y;
             } else {
                 let c = self.findcurve(self.t(n - 1));
                 if c == 0 {
-                    return Err(206);
+                    return Err(self.set_error(last, 206));
                 }
                 self.pumps[j].ecurve = c;
                 self.curves[c].kind = CurveType::Efficiency;
@@ -1736,26 +1829,27 @@ impl Parser {
         }
     }
 
-    /// `reportdata`: report options are not part of the model, but their
-    /// errors (unknown IDs, bad values) still fail the input.
+    /// `reportdata` (input3.c).
     fn reportdata(&mut self) -> R {
         let n = self.n() as isize - 1;
         if n < 1 {
             return Err(201);
         }
         let n = n as usize;
-        let t0 = self.t(0);
+        let t0 = self.t(0).to_vec();
+        let t0 = t0.as_slice();
         if matches(t0, "PAGE") {
-            let y = getfloat(self.t(n)).ok_or(202)?;
+            let y = getfloat(self.t(n)).ok_or_else(|| self.set_error(n as isize, 202))?;
             if !(0.0..=255.0).contains(&y) {
-                return Err(213);
+                return Err(self.set_error(n as isize, 213));
             }
+            self.report.page_size = y as i32;
             return Ok(());
         }
+        let tn = self.t(n).to_vec();
+        let tn = tn.as_slice();
         if matches(t0, "STATUS") {
             // three independent tests, as in input3.c
-            let tn = self.t(n).to_vec();
-            let tn = tn.as_slice();
             if matches(tn, "NO") {
                 self.report_status = 0;
             }
@@ -1767,56 +1861,107 @@ impl Parser {
             }
             return Ok(());
         }
-        if matches(t0, "SUMM") || matches(t0, "MESS") || matches(t0, "ENER") {
-            return Ok(());
-        }
-        if matches(t0, "NODE") {
-            if matches(self.t(n), "NONE") || matches(self.t(n), "ALL") {
+        for (key, flag) in [("SUMM", 0), ("MESS", 1), ("ENER", 2)] {
+            if matches(t0, key) {
+                let r = &mut self.report;
+                let f = match flag {
+                    0 => &mut r.summary,
+                    1 => &mut r.messages,
+                    _ => &mut r.energy,
+                };
+                if matches(tn, "NO") {
+                    *f = false;
+                }
+                if matches(tn, "YES") {
+                    *f = true;
+                }
                 return Ok(());
             }
-            if self.nnodes == 0 {
-                return Err(203);
-            }
-            for i in 1..=n {
-                if self.findnode(self.t(i)) == 0 {
-                    return Err(203);
+        }
+        if matches(t0, "NODE") {
+            if matches(tn, "NONE") {
+                self.report.nodeflag = 0;
+            } else if matches(tn, "ALL") {
+                self.report.nodeflag = 1;
+            } else {
+                if self.nnodes == 0 {
+                    return Err(self.set_error(1, 203));
                 }
+                for i in 1..=n {
+                    let j = self.findnode(self.t(i));
+                    if j == 0 {
+                        return Err(self.set_error(i as isize, 203));
+                    }
+                    self.report_nodes.push(j);
+                }
+                self.report.nodeflag = 2;
             }
             return Ok(());
         }
         if matches(t0, "LINK") {
-            if matches(self.t(n), "NONE") || matches(self.t(n), "ALL") {
-                return Ok(());
-            }
-            if self.nlinks == 0 {
-                return Err(204);
-            }
-            for i in 1..=n {
-                if self.findlink(self.t(i)) == 0 {
-                    return Err(204);
+            if matches(tn, "NONE") {
+                self.report.linkflag = 0;
+            } else if matches(tn, "ALL") {
+                self.report.linkflag = 1;
+            } else {
+                if self.nlinks == 0 {
+                    return Err(self.set_error(1, 204));
                 }
+                for i in 1..=n {
+                    let j = self.findlink(self.t(i));
+                    if j == 0 {
+                        return Err(self.set_error(i as isize, 204));
+                    }
+                    self.report_links.push(j);
+                }
+                self.report.linkflag = 2;
             }
             return Ok(());
         }
         let field = if strcomp(t0, "Headloss") { Some(9) } else { findmatch(t0, &FLDNAME) };
         if let Some(i) = field {
             if i > 14 {
-                return Err(213);
+                return Err(self.set_error(0, 213));
             }
-            if self.n() == 1 || matches(self.t(1), "YES") || matches(self.t(1), "NO") {
+            if self.n() == 1 || matches(self.t(1), "YES") {
+                self.report.fields[i].enabled = true;
+                return Ok(());
+            }
+            if matches(self.t(1), "NO") {
+                self.report.fields[i].enabled = false;
                 return Ok(());
             }
             if self.n() < 3 {
                 return Err(201);
             }
             let t1 = self.t(1);
-            if !(matches(t1, "BELOW") || matches(t1, "ABOVE") || matches(t1, "PREC")) {
-                return Err(213);
+            let j = if matches(t1, "BELOW") {
+                0
+            } else if matches(t1, "ABOVE") {
+                1
+            } else if matches(t1, "PREC") {
+                2
+            } else {
+                return Err(self.set_error(1, 213));
+            };
+            let y = getfloat(self.t(2)).ok_or_else(|| self.set_error(2, 202))?;
+            let f = &mut self.report.fields[i];
+            match j {
+                2 => {
+                    let y = if y >= 0.0 { y } else { 0.0 }; // MAX(y, 0.0)
+                    let y = if y <= 6.0 { y } else { 6.0 }; // MIN(y, 6.0)
+                    f.enabled = true;
+                    f.precision = (y + 0.5) as i32; // ROUND(y), y >= 0 here
+                }
+                0 => f.lim_low = y,
+                _ => f.lim_hi = y,
             }
-            getfloat(self.t(2)).ok_or(202)?;
             return Ok(());
         }
         if matches(t0, "FILE") {
+            // strncpy(Rpt2Fname, Tok[1], MAXFNAME)
+            let t1 = self.t(1);
+            self.report.rpt2_fname = String::from_utf8_lossy(&t1[..t1.len().min(259)]).into_owned();
             return Ok(());
         }
         Err(201)
@@ -1831,20 +1976,27 @@ impl Parser {
         let t0 = self.t(0).to_vec();
         if matches(&t0, "STAT") {
             let tn = self.t(n);
-            return if ["NONE", "NO", "AVERAGE", "MINIMUM", "MAXIMUM", "RANGE"].iter().any(|k| matches(tn, k)) {
-                Ok(())
-            } else {
-                Err(213)
+            // input3.c's w_NONE, w_NO, w_AVG, w_MIN, w_MAX, w_RANGE
+            let flag = [("NONE", 0), ("NO", 0), ("AVERAGE", 1), ("MINIMUM", 2), ("MAXIMUM", 3), ("RANGE", 4)]
+                .iter()
+                .find(|(k, _)| matches(tn, k))
+                .map(|&(_, f)| f);
+            return match flag {
+                Some(f) => {
+                    self.report.tstatflag = f;
+                    Ok(())
+                }
+                None => Err(self.set_error(n as isize, 213)),
             };
         }
         let y = match getfloat(self.t(n)) {
             Some(y) => y,
             None => {
-                let y = hour(self.t(n), b"");
+                let y = self.hour_tok(n, None);
                 if y < 0.0 {
-                    let y = hour(self.t(n - 1), self.t(n));
+                    let y = self.hour_tok(n - 1, Some(n));
                     if y < 0.0 {
-                        return Err(213);
+                        return Err(self.set_error(n as isize - 1, 213));
                     }
                     y
                 } else {
@@ -1854,7 +2006,7 @@ impl Parser {
         };
         // LONG_MAX on the reference platform is i64::MAX.
         if !(y >= 0.0 && y < i64::MAX as f64 / 7200.0) {
-            return Err(213);
+            return Err(self.set_error(n as isize, 213));
         }
         let t = (3600.0 * y + 0.5) as i64;
         let tm = &mut self.times;
@@ -1874,7 +2026,7 @@ impl Parser {
             } else if matches(&self.tok[1], "STAR") {
                 self.times.pstart = t;
             } else {
-                return Err(213);
+                return Err(self.set_error(1, 213));
             }
         } else if matches(&t0, "REPO") {
             if matches(&self.tok[1], "TIME") {
@@ -1882,12 +2034,12 @@ impl Parser {
             } else if matches(&self.tok[1], "STAR") {
                 self.times.rstart = t;
             } else {
-                return Err(213);
+                return Err(self.set_error(1, 213));
             }
         } else if matches(&t0, "STAR") {
             tm.tstart = t % SECPERDAY;
         } else {
-            return Err(213);
+            return Err(self.set_error(0, 213));
         }
         Ok(())
     }
@@ -1945,7 +2097,7 @@ impl Parser {
             }
             let u = self.t(1).to_vec();
             if !self.getunitsoption(&u) {
-                return Err(213);
+                return Err(self.set_error(1, 213));
             }
         } else if matches(&t0, "PRESSURE") {
             if n < 1 {
@@ -1965,7 +2117,7 @@ impl Parser {
             } else if matches(t1, "FEET") {
                 PressureUnits::Feet
             } else {
-                return Err(213);
+                return Err(self.set_error(1, 213));
             };
         } else if matches(&t0, "HEADL") {
             if n < 1 {
@@ -1979,14 +2131,14 @@ impl Parser {
             } else if matches(t1, "C-M") {
                 HeadLoss::ChezyManning
             } else {
-                return Err(213);
+                return Err(self.set_error(1, 213));
             };
         } else if matches(&t0, "HYDR") {
             if n < 2 {
                 return Ok(true);
             }
             if !(matches(self.t(1), "USE") || matches(self.t(1), "SAVE")) {
-                return Err(213);
+                return Err(self.set_error(1, 213));
             }
             // A hydraulics file is not part of the model.
         } else if matches(&t0, "QUAL") {
@@ -2016,7 +2168,7 @@ impl Parser {
                 }
                 let tn = self.findnode(self.t(2));
                 if tn == 0 {
-                    return Err(212);
+                    return Err(self.set_error(2, 212));
                 }
                 self.qual.trace_node = Some(tn as u32); // 1-based here
                 self.qual.chem_name = "% from".into();
@@ -2037,7 +2189,7 @@ impl Parser {
             } else if matches(self.t(1), "CONT") {
                 self.hyd.extra_iter = if n >= 2 { atoi(self.t(2)) } else { 0 };
             } else {
-                return Err(213);
+                return Err(self.set_error(1, 213));
             }
         } else if matches(&t0, "PATT") {
             if n < 1 {
@@ -2053,7 +2205,7 @@ impl Parser {
             if !matches(self.t(1), "MODEL") {
                 return Ok(false);
             }
-            let c = findmatch(self.t(2), &DEMAND_MODEL_TXT).ok_or(213)?;
+            let c = findmatch(self.t(2), &DEMAND_MODEL_TXT).ok_or_else(|| self.set_error(2, 213))?;
             self.hyd.demand_model = if c == 0 { DemandModel::Dda } else { DemandModel::Pda };
         } else if matches(&t0, "BACK") {
             if n < 2 {
@@ -2062,7 +2214,7 @@ impl Parser {
             if !matches(self.t(1), "ALLOW") {
                 return Ok(false);
             }
-            let c = findmatch(self.t(2), &BACKFLOW_TXT).ok_or(213)?;
+            let c = findmatch(self.t(2), &BACKFLOW_TXT).ok_or_else(|| self.set_error(2, 213))?;
             self.hyd.emit_back_flag = c as i32;
         } else {
             return Ok(false);
@@ -2084,10 +2236,17 @@ impl Parser {
         if n < nvalue as isize {
             return Ok(());
         }
-        let y = getfloat(self.t(nvalue)).ok_or(202)?;
+        let nv = nvalue as isize;
+        let y = getfloat(self.t(nvalue)).ok_or_else(|| self.set_error(nv, 202))?;
         if y < 0.0 {
-            return Err(213);
+            return Err(self.set_error(nv, 213));
         }
+        // setError(parser, nvalue, code), without borrowing all of self
+        let err_tok = &mut self.err_tok;
+        let mut fail = |code: i32| -> R {
+            *err_tok = nv;
+            Err(code)
+        };
         let h = &mut self.hyd;
         if matches(&t0, "TOLER") {
             self.qual.ctol = y;
@@ -2116,29 +2275,29 @@ impl Parser {
             if h.preq == 0.1 {
                 h.preq = y + 0.1;
             } else if h.preq - y < 0.1 {
-                return Err(208);
+                return fail(208);
             }
             h.pmin = y;
             return Ok(());
         } else if matches(&t0, "REQ") {
             if y - h.pmin < 0.1 {
-                return Err(208);
+                return fail(208);
             }
             h.preq = y;
             return Ok(());
         } else if matches(&t0, "PRESSURE") {
             if y <= 0.0 {
-                return Err(213);
+                return fail(213);
             }
             h.pexp = y;
             return Ok(());
         }
         if y <= 0.0 {
-            return Err(213);
+            return fail(213);
         }
         if (matches(&t0, "TRIAL") || matches(&t0, "CHECKFREQ") || matches(&t0, "MAXCHECK")) && y > i32::MAX as f64 {
             // C: !(y <= INT_MAX); the same here, as getfloat never returns NaN
-            return Err(213);
+            return fail(213);
         }
         if matches(&t0, "VISC") {
             h.viscos = y;
@@ -2146,7 +2305,7 @@ impl Parser {
             h.spgrav = y;
         } else if matches(&t0, "TRIAL") {
             if y < 1.0 {
-                return Err(213);
+                return fail(213);
             }
             h.max_iter = y as i32;
         } else if matches(&t0, "ACCU") {
@@ -2159,7 +2318,7 @@ impl Parser {
             h.qtol = y;
         } else if matches(&t0, "RQTOL") {
             if y >= 1.0 {
-                return Err(213);
+                return Err(213); // a plain return in input3.c: no token
             }
             h.rqtol = y;
         } else if matches(&t0, "EMIT") {
@@ -2181,13 +2340,13 @@ impl Parser {
         if matches(self.t(0), "NODE") {
             let j = self.findnode(self.t(1));
             if j == 0 {
-                return Err(203);
+                return Err(self.set_error(0, 203));
             }
             self.nodes[j].tag = tag;
         } else if matches(self.t(0), "LINK") {
             let j = self.findlink(self.t(1));
             if j == 0 {
-                return Err(203);
+                return Err(self.set_error(0, 203));
             }
             self.links[j].tag = tag;
         }
@@ -2205,6 +2364,9 @@ impl Parser {
             Some(R_RULE) => {
                 // newrule: label is Tok[1] truncated to MAXID
                 let label = if self.n() > 1 { trunc_id(self.t(1)) } else { String::new() };
+                let raw = if self.n() > 1 { self.t(1) } else { b"" };
+                self.rule_labels.push(raw[..raw.len().min(MAXID)].to_vec());
+                self.rule_errcode = 0;
                 self.rules.push(Rule {
                     label,
                     priority: 0.0,
@@ -2276,11 +2438,38 @@ impl Parser {
             }
             Some(_) => Err(201),
         };
-        if r.is_err() {
+        if let Err(e) = r {
             self.rule_state = R_ERROR;
+            self.rule_errcode = e;
             return Err(200);
         }
         Ok(())
+    }
+
+    /// `ruleerrmsg` (rules.c): the rule's error message and the clause.
+    fn ruleerrmsg(&mut self) {
+        let msg: &str = match self.rule_errcode {
+            201 => "Input Error 201: syntax error in following line of ",
+            202 => "Input Error 202: illegal numeric value in following line of ",
+            203 => "Input Error 203: undefined node in following line of ",
+            204 => "Input Error 204: undefined link in following line of ",
+            207 => "Input Error 207: attempt to control a CV in following line of ",
+            221 => "Input Error 221: mis-placed clause in following line of ",
+            _ => return,
+        };
+        let mut line = msg.as_bytes().to_vec();
+        match self.rule_labels.last() {
+            Some(label) => {
+                line.extend_from_slice(b"Rule ");
+                line.extend_from_slice(label);
+            }
+            None => line.extend_from_slice(b"[RULES] section"),
+        }
+        line.push(b':');
+        self.report_lines.push(line);
+        // The clause: the line's tokens joined by single blanks.
+        let clause = self.tok.join(&b' ');
+        self.report_lines.push(clause);
     }
 
     fn newpremise(&mut self, logop: usize) -> R {
@@ -2343,7 +2532,7 @@ impl Parser {
         let mut s = 0usize;
         let mut x = MISSING;
         if v == V_TIME || v == V_CLOCKTIME {
-            x = if nt == 6 { hour(self.t(4), self.t(5)) * 3600.0 } else { hour(self.t(4), b"") * 3600.0 };
+            x = if nt == 6 { self.hour_tok(4, Some(5)) * 3600.0 } else { self.hour_tok(4, None) * 3600.0 };
             if x < 0.0 {
                 return Err(202);
             }
@@ -2431,16 +2620,22 @@ pub(crate) fn trunc_id(s: &[u8]) -> String {
     String::from_utf8_lossy(s).into_owned()
 }
 
+/// A failed read: EPANET's error code, the counts `EN_open` leaves behind,
+/// and the lines `readdata` wrote to the report file.
+/// Code, sizes, report lines, `Messageflag` as read.
+pub(crate) type ReadError = (i32, NetworkSizes, Vec<Vec<u8>>, bool);
+
 /// Run both passes. Returns the parser state, or EPANET's error code with
 /// the counts `EN_open` leaves behind: zero after a `netsize` failure
 /// (`initpointers`), what `readdata` added after input errors.
-pub(crate) fn read(input: &[u8]) -> Result<Parser, (i32, NetworkSizes)> {
+pub(crate) fn read(input: &[u8]) -> Result<Parser, ReadError> {
     let lines = lines(input);
     let mut p = Parser::new();
-    p.netsize(&lines).map_err(|c| (c, NetworkSizes::default()))?;
+    p.netsize(&lines).map_err(|c| (c, NetworkSizes::default(), vec![], true))?;
     let errsum = p.readdata(&lines);
     if errsum > 0 {
-        return Err((200, p.sizes()));
+        let sizes = p.sizes();
+        return Err((200, sizes, std::mem::take(&mut p.report_lines), p.report.messages));
     }
     Ok(p)
 }

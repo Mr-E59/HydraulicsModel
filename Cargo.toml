@@ -5,6 +5,7 @@ members = [
     "crates/hm-math",
     "crates/hm-inp",
     "crates/hm-oracle-format",
+    "crates/hm-output",
     "crates/hm-run",
     "crates/hm-cli",
     "crates/hm-wasm",
@@ -15,6 +16,7 @@ default-members = [
     "crates/hm-math",
     "crates/hm-inp",
     "crates/hm-oracle-format",
+    "crates/hm-output",
     "crates/hm-run",
     "crates/hm-cli",
     "tools/oracle-diff",
@@ -32,6 +34,7 @@ hm-core = { path = "crates/hm-core" }
 hm-math = { path = "crates/hm-math" }
 hm-inp = { path = "crates/hm-inp" }
 hm-oracle-format = { path = "crates/hm-oracle-format" }
+hm-output = { path = "crates/hm-output" }
 hm-run = { path = "crates/hm-run" }
 libm = "0.2"
 serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision"] }

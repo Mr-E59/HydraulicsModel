@@ -10,7 +10,7 @@
 use crate::mode::Mode;
 use crate::model::Model;
 use crate::prepare::Prepared;
-use crate::solver::{IterHook, NoHook, RunResult, Workspace, next_hyd, run_hyd};
+use crate::solver::{IterHook, NoHook, NoLog, RunLog, RunResult, Workspace, next_hyd, run_hyd};
 use crate::state::State;
 use crate::state::blob::BlobError;
 use hm_math::{Libm, SoftLibm, SystemLibm};
@@ -80,12 +80,24 @@ impl Simulation {
 
     /// [`Simulation::run_h`], reporting every Newton iteration to `hook`.
     pub fn run_h_with(&mut self, hook: &mut dyn IterHook) -> RunResult {
-        run_hyd(&self.model, &self.prepared, &mut self.state, &mut self.ws, libm_for(self.mode), hook)
+        self.run_h_logged(hook, &NoLog)
+    }
+
+    /// [`Simulation::run_h_with`], also reporting the events EPANET writes
+    /// to its report file to `log`.
+    pub fn run_h_logged(&mut self, hook: &mut dyn IterHook, log: &dyn RunLog) -> RunResult {
+        run_hyd(&self.model, &self.prepared, &mut self.state, &mut self.ws, libm_for(self.mode), hook, log)
     }
 
     /// `EN_nextH`: advance. Returns the time step (0 at the end) and a code.
     pub fn next_h(&mut self) -> Result<(i64, i32), String> {
-        next_hyd(&self.model, &self.prepared, &mut self.state, libm_for(self.mode))
+        self.next_h_logged(&NoLog)
+    }
+
+    /// [`Simulation::next_h`], reporting events (rule actions, the final
+    /// flow balance) to `log`.
+    pub fn next_h_logged(&mut self, log: &dyn RunLog) -> Result<(i64, i32), String> {
+        next_hyd(&self.model, &self.prepared, &mut self.state, libm_for(self.mode), log)
     }
 
     /// The complete run state as a blob (docs/STATE_FORMAT.md), with the

@@ -12,6 +12,7 @@
 
 mod coeffs;
 mod linsolve;
+pub mod log;
 mod outputs;
 mod rules;
 mod status;
@@ -23,6 +24,7 @@ use crate::prepare::Prepared;
 use crate::prepare::coeffs::pcvlosscoeff;
 use crate::state::State;
 use hm_math::Libm;
+pub use log::{Event, NoLog, RunLog, Warning};
 
 const SECPERDAY: i64 = 86400;
 const TINY: f64 = 1.0e-6;
@@ -98,6 +100,15 @@ pub(crate) struct Ctx<'a> {
     pub p: &'a Prepared,
     pub libm: &'a dyn Libm,
     pub nj: usize,
+    pub log: &'a dyn RunLog,
+}
+
+impl Ctx<'_> {
+    /// Report an event with the current state.
+    #[inline]
+    pub(crate) fn event(&self, s: &State, e: Event) {
+        self.log.event(self.m, self.p, s, e);
+    }
 }
 
 /// `Hydbalance`.
@@ -105,6 +116,10 @@ pub(crate) struct Ctx<'a> {
 struct Hydbalance {
     maxheaderror: f64,
     maxflowchange: f64,
+    // EPANET's 1-based indices of the elements with the largest errors
+    maxheadlink: i32,
+    maxflownode: i32,
+    maxflowlink: i32,
 }
 
 /// Result of one `runhyd`: the time and EPANET's code: 110 for an
@@ -300,6 +315,7 @@ fn controls(c: &Ctx<'_>, s: &mut State) -> i32 {
                 if kind == LinkType::Pcv {
                     s.link_r[k] = pcvlosscoeff(m, k, k2);
                 }
+                c.event(s, Event::ControlAction { link: k, control: i });
                 setsum += 1;
             }
         }
@@ -316,13 +332,15 @@ pub fn run_hyd(
     w: &mut Workspace,
     libm: &dyn Libm,
     hook: &mut dyn IterHook,
+    log: &dyn RunLog,
 ) -> RunResult {
-    let c = Ctx { m, p, libm, nj: m.njuncs() };
+    let c = Ctx { m, p, libm, nj: m.njuncs(), log };
     let t = s.htime;
     demands(&c, s);
     controls(&c, s);
     let (mut code, iter, relerr) = hydsolve(&c, s, w, hook);
     if code == 0 {
+        c.event(s, Event::HydStat { iter, relerr, forced: false });
         if m.report_status > 0 {
             outputs::writehydstat(&c, s);
         }
@@ -338,8 +356,14 @@ pub fn run_hyd(
 /// levels and evaluates rules), energy and flow-balance accounting, the
 /// clock. Returns (time step, code). The `Result` is kept for engines that
 /// cannot advance; this port always can.
-pub fn next_hyd(m: &Model, p: &Prepared, s: &mut State, libm: &dyn Libm) -> Result<(i64, i32), String> {
-    let c = Ctx { m, p, libm, nj: m.njuncs() };
+pub fn next_hyd(
+    m: &Model,
+    p: &Prepared,
+    s: &mut State,
+    libm: &dyn Libm,
+    log: &dyn RunLog,
+) -> Result<(i64, i32), String> {
+    let c = Ctx { m, p, libm, nj: m.njuncs(), log };
     let t = &m.times;
     let tnow = s.htime;
     outputs::getallpumpsenergy(&c, s);
@@ -364,6 +388,7 @@ pub fn next_hyd(m: &Model, p: &Prepared, s: &mut State, libm: &dyn Libm) -> Resu
         }
     } else {
         outputs::endflowbalance(s, tnow);
+        c.event(s, Event::FlowBalance);
         s.htime += 1;
     }
     Ok((hydstep, 0))
@@ -384,6 +409,7 @@ fn hydsolve(c: &Ctx<'_>, s: &mut State, w: &mut Workspace, hook: &mut dyn IterHo
     }
     let mut relerr = 0.0;
     let mut errcode = 0usize;
+    c.event(s, Event::TrialsStart);
     let mut iter: i32 = 1;
     while iter <= maxtrials {
         coeffs::headlosscoeffs(c, s, w);
@@ -403,6 +429,7 @@ fn hydsolve(c: &Ctx<'_>, s: &mut State, w: &mut Workspace, hook: &mut dyn IterHo
         }
         let newerr = newflows(c, s, w, &mut hydbal);
         relerr = newerr;
+        c.event(s, Event::Trial { iter, relerr });
         hook.iteration(3, iter, 0, s, w);
 
         s.solver.relax_factor = 1.0;
@@ -444,7 +471,11 @@ fn hydsolve(c: &Ctx<'_>, s: &mut State, w: &mut Workspace, hook: &mut dyn IterHo
     // [REPORT] STATUS says), so OldStatus takes its report-time values here,
     // before the junction outflows below are saved (docs/EPANET_ISSUES.md).
     let code = if errcode > 0 {
+        let node = c.p.sparse.order[errcode] as usize - 1;
+        c.event(s, Event::HydErr { node });
+        c.event(s, Event::HydStat { iter: 0, relerr: 0.0, forced: true });
         outputs::writehydstat(c, s);
+        c.event(s, Event::Disconnected);
         110
     } else {
         0
@@ -468,6 +499,8 @@ fn newflows(c: &Ctx<'_>, s: &mut State, w: &Workspace, hb: &mut Hydbalance) -> f
     let mut qsum = 0.0;
     let mut dqsum = 0.0;
     hb.maxflowchange = 0.0;
+    hb.maxflowlink = 1;
+    hb.maxflownode = -1;
 
     // newlinkflows
     for n in c.nj..m.nodes.len() {
@@ -490,6 +523,8 @@ fn newflows(c: &Ctx<'_>, s: &mut State, w: &Workspace, hb: &mut Hydbalance) -> f
         dqsum += dq.abs();
         if dq.abs() > hb.maxflowchange {
             hb.maxflowchange = dq.abs();
+            hb.maxflowlink = k as i32 + 1;
+            hb.maxflownode = -1;
         }
         if s.link_status[k] > Status::Closed {
             if n1 >= c.nj {
@@ -515,6 +550,8 @@ fn newflows(c: &Ctx<'_>, s: &mut State, w: &Workspace, hb: &mut Hydbalance) -> f
         dqsum += dq.abs();
         if dq.abs() > hb.maxflowchange {
             hb.maxflowchange = dq.abs();
+            hb.maxflownode = i as i32 + 1;
+            hb.maxflowlink = -1;
         }
     }
 
@@ -539,6 +576,8 @@ fn newflows(c: &Ctx<'_>, s: &mut State, w: &Workspace, hb: &mut Hydbalance) -> f
             dqsum += dq.abs();
             if dq.abs() > hb.maxflowchange {
                 hb.maxflowchange = dq.abs();
+                hb.maxflownode = i as i32 + 1;
+                hb.maxflowlink = -1;
             }
         }
     }
@@ -554,6 +593,8 @@ fn newflows(c: &Ctx<'_>, s: &mut State, w: &Workspace, hb: &mut Hydbalance) -> f
             dqsum += dq.abs();
             if dq.abs() > hb.maxflowchange {
                 hb.maxflowchange = dq.abs();
+                hb.maxflownode = i as i32 + 1;
+                hb.maxflowlink = -1;
             }
         }
     }
@@ -589,6 +630,7 @@ fn hasconverged(c: &Ctx<'_>, s: &mut State, w: &mut Workspace, relerr: f64, hb: 
     }
     // checkhydbalance (recomputes P and Y)
     hb.maxheaderror = 0.0;
+    hb.maxheadlink = 1;
     coeffs::headlosscoeffs(c, s, w);
     for k in 0..c.m.links.len() {
         if s.link_status[k] <= Status::Closed || w.p[k] == 0.0 {
@@ -601,8 +643,19 @@ fn hasconverged(c: &Ctx<'_>, s: &mut State, w: &mut Workspace, relerr: f64, hb: 
         let headerror = (dh - headloss).abs();
         if headerror > hb.maxheaderror {
             hb.maxheaderror = headerror;
+            hb.maxheadlink = k as i32 + 1;
         }
     }
+    c.event(
+        s,
+        Event::HydBalance {
+            max_flow_change: hb.maxflowchange,
+            max_flow_link: hb.maxflowlink,
+            max_flow_node: hb.maxflownode,
+            max_head_error: hb.maxheaderror,
+            max_head_link: hb.maxheadlink,
+        },
+    );
     if h.head_error_limit > 0.0 && hb.maxheaderror > h.head_error_limit {
         return false;
     }

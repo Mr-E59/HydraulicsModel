@@ -107,7 +107,7 @@ fn check_case(c: &Value) -> Result<usize, String> {
     let mut s = State::init(&m, &p);
     let mut w = Workspace::new(&m, &p);
     let mut rec = Recorder { nj: m.njuncs(), ncoeffs: p.sparse.ncoeffs, recs: vec![] };
-    run_hyd(&m, &p, &mut s, &mut w, &hm_math::SystemLibm, &mut rec);
+    run_hyd(&m, &p, &mut s, &mut w, &hm_math::SystemLibm, &mut rec, &hm_core::solver::NoLog);
 
     let counts = Counts {
         nodes: m.nodes.len(),
