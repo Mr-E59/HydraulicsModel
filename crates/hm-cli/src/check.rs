@@ -26,8 +26,9 @@
 //!   it; and the first boundary where a link setting changed;
 //! - the first boundary at half past an hour (mid-hour in the 1-s cases).
 
-use crate::dump::{Boundary, DumpError, DumpOptions, DumpSource, parse_chain_ext, write_dump, write_dump_with};
+use crate::dump::{Boundary, DumpError, DumpOptions, DumpSource, parse_chain_ext, write_dump, write_dump_observed};
 use crate::engine;
+use crate::epanet_files::{EpanetFiles, EpanetPaths};
 use hm_core::Mode;
 use hm_oracle_format::{ArrayData, Level, StepArray, read_summary};
 use serde_json::{Value, json};
@@ -60,6 +61,11 @@ pub struct CheckOptions {
     pub update_baseline: bool,
     /// Also pause and resume every case (see the module docs).
     pub resume: bool,
+    /// Also write EPANET's own files and compare them with the oracle's
+    /// in `epanet_ref` (M10).
+    pub epanet_files: bool,
+    /// The oracle's files (`tools/run_cases.py --epanet-files`).
+    pub epanet_ref: PathBuf,
 }
 
 impl CheckOptions {
@@ -75,6 +81,8 @@ impl CheckOptions {
             only: vec![],
             update_baseline: false,
             resume: false,
+            epanet_files: false,
+            epanet_ref: "results/runs/epanet".into(),
         }
     }
 
@@ -316,19 +324,43 @@ fn run_case(o: &CheckOptions, c: &Value, m: Option<&Value>) -> (Status, usize) {
     // A case that fails at open has no steps, so nothing to pause.
     let resume = o.resume && src.codes().fatal().is_none();
     let mut picker = PausePicker::new(if resume { n_steps } else { 0 }, src.as_ref(), resume);
-    let r = if resume {
-        write_dump_with(src.as_mut(), &opts, BufWriter::new(file), &mut |chain, src| {
-            let before = picker.pauses.len();
-            picker.at(chain.step, src);
-            if picker.pauses.len() > before {
-                let p = picker.pauses.last_mut().unwrap();
-                p.blob = src.save_state(&crate::dump::chain_ext(chain)).unwrap_or_default();
-            }
-            Boundary::Continue
-        })
-    } else {
-        write_dump(src.as_mut(), &opts, BufWriter::new(file))
+    let paths = EpanetPaths { out: o.epanet_files.then(|| out_dir.join(format!("{name}.out"))) };
+    let mut files = match EpanetFiles::attach(paths.clone(), src.as_ref(), &opts.input, Mode::D0) {
+        Ok(f) => f,
+        Err(e) => return (Status::Failed(e), 0),
     };
+    let r = if resume {
+        write_dump_observed(
+            src.as_mut(),
+            &opts,
+            BufWriter::new(file),
+            &mut |chain, src| {
+                let before = picker.pauses.len();
+                picker.at(chain.step, src);
+                if picker.pauses.len() > before {
+                    let p = picker.pauses.last_mut().unwrap();
+                    p.blob = src.save_state(&crate::dump::chain_ext(chain)).unwrap_or_default();
+                }
+                Boundary::Continue
+            },
+            &mut |s, code| files.solved(s, code),
+        )
+    } else {
+        write_dump_observed(
+            src.as_mut(),
+            &opts,
+            BufWriter::new(file),
+            &mut |_, _| Boundary::Continue,
+            &mut |s, code| files.solved(s, code),
+        )
+    };
+    let last_code = match &r {
+        Ok(end) => end.last_code,
+        Err(_) => 0,
+    };
+    if let Err(e) = files.finish(src.as_ref(), last_code) {
+        return (Status::Failed(e), 0);
+    }
     match r {
         Ok(_) => {}
         Err(DumpError::Unavailable(m)) => {
@@ -337,7 +369,12 @@ fn run_case(o: &CheckOptions, c: &Value, m: Option<&Value>) -> (Status, usize) {
         }
         Err(e) => return (Status::Failed(e.to_string()), 0),
     }
-    let status = compare(&out, m);
+    let mut status = compare(&out, m);
+    if status == Status::Match
+        && let Some(p) = &paths.out
+    {
+        status = compare_file(p, &o.path(&o.epanet_ref).join(format!("{name}.out")));
+    }
     if status != Status::Match || !resume {
         return (status, 0);
     }
@@ -380,6 +417,29 @@ fn resume_case(o: &CheckOptions, input: &[u8], opts: &DumpOptions, p: &Pause, m:
     match write_dump(src.as_mut(), &o2, BufWriter::new(file)) {
         Ok(_) => compare(&out, m),
         Err(e) => Status::Failed(e.to_string()),
+    }
+}
+
+/// Compare one of EPANET's files written by hm with the oracle's: equal
+/// bytes, or neither file exists (EPANET writes no `.out` for a failed run).
+pub fn compare_file(got: &Path, want: &Path) -> Status {
+    match (fs::read(got).ok(), fs::read(want).ok()) {
+        (None, None) => Status::Match,
+        (Some(_), None) => {
+            Status::Differs(format!("{} written, but the oracle wrote no {}", got.display(), want.display()))
+        }
+        (None, Some(_)) => Status::Differs(format!("no {}; the oracle wrote {}", got.display(), want.display())),
+        (Some(a), Some(b)) if a == b => Status::Match,
+        (Some(a), Some(b)) => {
+            let at = a.iter().zip(&b).position(|(x, y)| x != y).unwrap_or(a.len().min(b.len()));
+            Status::Differs(format!(
+                "{} differs from {} at byte {at} ({} vs {} bytes)",
+                got.display(),
+                want.display(),
+                a.len(),
+                b.len()
+            ))
+        }
     }
 }
 

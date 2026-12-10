@@ -287,6 +287,9 @@ impl DumpSource for EngineSource {
     fn save_state(&self, ext: &[u8]) -> Option<Vec<u8>> {
         Some(self.sim.save_state(ext))
     }
+    fn simulation(&self) -> Option<&Simulation> {
+        Some(&self.sim)
+    }
     fn restore_state(&mut self, blob: &[u8]) -> Result<Vec<u8>, String> {
         let ext = self.sim.restore_state(blob).map_err(|e| e.to_string())?;
         self.refresh();

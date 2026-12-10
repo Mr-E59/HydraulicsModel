@@ -4,7 +4,7 @@
 //! hm dump  --inp FILE --out FILE [--case NAME] [--input-sha256 HEX] [--set KEY=VALUE]...
 //!          [--mode D0|portable] [--level hashes|full] [--from-step N] [--to-step N]
 //! hm check [--tier quick|full] [--only NAME,...] [--root DIR] [--manifest FILE]
-//!          [--baseline FILE] [--update-baseline] [--resume]
+//!          [--baseline FILE] [--update-baseline] [--resume] [--epanet-files]
 //! hm model-dump --inp FILE --out FILE [--case NAME] [--set KEY=VALUE]... [--mode D0|portable]
 //! hm run    --inp FILE --pause-at SECONDS --save FILE.hms [--set KEY=VALUE]... [--mode D0|portable]
 //! hm resume --inp FILE --state FILE.hms --out FILE [dump options]
@@ -24,7 +24,10 @@
 //! or failure; 2 = runtime error; 3 = the engine cannot run this yet.
 
 use hm_cli::check::{self, CheckOptions, Status};
-use hm_cli::dump::{Boundary, DumpError, DumpOptions, chain_ext, parse_chain_ext, write_dump, write_dump_with};
+use hm_cli::dump::{
+    Boundary, DumpError, DumpOptions, chain_ext, parse_chain_ext, write_dump_observed, write_dump_with,
+};
+use hm_cli::epanet_files::{EpanetFiles, EpanetPaths};
 use hm_cli::model_dump::{ModelDumpInfo, model_dump};
 use hm_cli::{engine, platform};
 use hm_core::Mode;
@@ -38,8 +41,9 @@ use std::process::ExitCode;
 const USAGE: &str = "usage:
   hm dump  --inp FILE --out FILE [--case NAME] [--input-sha256 HEX] [--set KEY=VALUE]...
            [--mode D0|portable] [--level hashes|full] [--from-step N] [--to-step N]
+           [--epanet-out FILE.out]
   hm check [--tier quick|full] [--only NAME,...] [--root DIR] [--manifest FILE]
-           [--baseline FILE] [--update-baseline] [--resume]
+           [--baseline FILE] [--update-baseline] [--resume] [--epanet-files]
   hm model-dump --inp FILE --out FILE [--case NAME] [--set KEY=VALUE]... [--mode D0|portable]
   hm run    --inp FILE --pause-at SECONDS --save FILE.hms [--set KEY=VALUE]... [--mode D0|portable]
   hm resume --inp FILE --state FILE.hms --out FILE [--case NAME] [--input-sha256 HEX]
@@ -64,6 +68,7 @@ fn int(s: &str, what: &str) -> Result<i32, Fail> {
 
 fn cmd_dump(args: &[String], resume: bool) -> Result<(), Fail> {
     let mut state = None;
+    let mut epanet_out: Option<PathBuf> = None;
     let mut inp = None;
     let mut out = None;
     let mut sha = None;
@@ -89,6 +94,7 @@ fn cmd_dump(args: &[String], resume: bool) -> Result<(), Fail> {
             "--from-step" => o.from_step = int(value(args, &mut i)?, "--from-step")?,
             "--to-step" => o.to_step = int(value(args, &mut i)?, "--to-step")?,
             "--state" if resume => state = Some(PathBuf::from(value(args, &mut i)?)),
+            "--epanet-out" => epanet_out = Some(PathBuf::from(value(args, &mut i)?)),
             other => return Err(Fail::Usage(format!("unknown option {other}"))),
         }
         i += 1;
@@ -115,7 +121,16 @@ fn cmd_dump(args: &[String], resume: bool) -> Result<(), Fail> {
         o.resume = Some(parse_chain_ext(&ext).map_err(Fail::Runtime)?);
     }
     let f = fs::File::create(&out).map_err(|e| Fail::Runtime(format!("{}: {e}", out.display())))?;
-    let end = match write_dump(src.as_mut(), &o, BufWriter::new(f)) {
+    // EPANET's own output files, written as the run goes (M10)
+    let mut files = EpanetFiles::attach(EpanetPaths { out: epanet_out.clone() }, src.as_ref(), &o.input, mode)
+        .map_err(Fail::Runtime)?;
+    let end = match write_dump_observed(
+        src.as_mut(),
+        &o,
+        BufWriter::new(f),
+        &mut |_, _| Boundary::Continue,
+        &mut |s, code| files.solved(s, code),
+    ) {
         Ok(end) => end,
         Err(DumpError::Unavailable(m)) => {
             // no partial dumps: a file without an end record is useless
@@ -124,6 +139,7 @@ fn cmd_dump(args: &[String], resume: bool) -> Result<(), Fail> {
         }
         Err(e) => return Err(Fail::Runtime(e.to_string())),
     };
+    files.finish(src.as_ref(), end.last_code).map_err(Fail::Runtime)?;
     let name = if o.case.is_empty() { &o.input } else { &o.case };
     println!("{name}: {} steps, run hash {:016x}, last code {}", end.n_steps, end.run_hash, end.last_code);
     Ok(())
@@ -248,6 +264,7 @@ fn cmd_check(args: &[String]) -> Result<(), Fail> {
             "--baseline" => o.baseline = PathBuf::from(value(args, &mut i)?),
             "--update-baseline" => o.update_baseline = true,
             "--resume" => o.resume = true,
+            "--epanet-files" => o.epanet_files = true,
             other => return Err(Fail::Usage(format!("unknown option {other}"))),
         }
         i += 1;

@@ -11,6 +11,7 @@
 //! build) and are re-exported here under their old paths.
 
 pub mod check;
+pub mod epanet_files;
 pub mod model_dump;
 pub mod platform;
 

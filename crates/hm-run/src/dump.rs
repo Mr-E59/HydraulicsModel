@@ -110,6 +110,11 @@ pub trait DumpSource {
     fn restore_state(&mut self, _blob: &[u8]) -> Result<Vec<u8>, String> {
         Err("this source cannot restore a saved state".into())
     }
+    /// The engine's simulation, if this source runs one (for writers that
+    /// need the model and state, such as EPANET's output files).
+    fn simulation(&self) -> Option<&hm_core::Simulation> {
+        None
+    }
 }
 
 const CHAIN_TAG: &[u8; 8] = b"EORCHAIN";
@@ -233,13 +238,25 @@ pub fn write_dump_with<W: Write>(
     out: W,
     at_boundary: &mut dyn FnMut(&Resume, &mut dyn DumpSource) -> Boundary,
 ) -> Result<EndRecord, DumpError> {
+    write_dump_observed(src, o, out, at_boundary, &mut |_, _| {})
+}
+
+/// [`write_dump_with`], also calling `solved` after every `runH` with the
+/// solved source and the step's `runH` code.
+pub fn write_dump_observed<W: Write>(
+    src: &mut dyn DumpSource,
+    o: &DumpOptions,
+    out: W,
+    at_boundary: &mut dyn FnMut(&Resume, &mut dyn DumpSource) -> Boundary,
+    solved: &mut dyn FnMut(&dyn DumpSource, i32),
+) -> Result<EndRecord, DumpError> {
     let mut d = Dumper::new(src, o, out)?;
     let first = d.next_step();
     while !d.is_done() {
         if d.next_step() > first && at_boundary(&d.chain(), src) == Boundary::Stop {
             break;
         }
-        d.step(src, &mut |_| {})?;
+        d.step(src, solved)?;
     }
     Ok(d.finish()?.0)
 }
@@ -286,12 +303,12 @@ impl<W: Write> Dumper<W> {
     }
 
     /// Run one step and write it. `solved` sees the source right after
-    /// `runH` (the state the step record captures). Returns `None` if the
-    /// run had already ended.
+    /// `runH` (the state the step record captures) and the `runH` code.
+    /// Returns `None` if the run had already ended.
     pub fn step(
         &mut self,
         src: &mut dyn DumpSource,
-        solved: &mut dyn FnMut(&dyn DumpSource),
+        solved: &mut dyn FnMut(&dyn DumpSource, i32),
     ) -> Result<Option<StepInfo>, DumpError> {
         if self.done {
             return Ok(None);
@@ -307,7 +324,7 @@ impl<W: Write> Dumper<W> {
         } else {
             src.run_h(None)
         };
-        solved(src);
+        solved(src, run_code);
         let full = self.level != Level::Hashes && self.header.in_range(step);
         // Capture the solved state now: nextH moves tank volumes and energy.
         self.w.stage_step(&StepArray::ALL.map(|a| src.step_array(a)), full)?;

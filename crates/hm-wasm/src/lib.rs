@@ -110,7 +110,7 @@ impl Session {
     /// has ended.
     pub fn step(&mut self) -> Result<Option<Step>, String> {
         let (heads, flows) = (&mut self.heads, &mut self.flows);
-        let r = self.dumper.step(self.src.as_mut(), &mut |s| {
+        let r = self.dumper.step(self.src.as_mut(), &mut |s, _| {
             copy(s.step_array(StepArray::NodeHead), heads);
             copy(s.step_array(StepArray::LinkFlow), flows);
         });
