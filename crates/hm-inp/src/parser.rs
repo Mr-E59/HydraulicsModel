@@ -2431,14 +2431,29 @@ pub(crate) fn trunc_id(s: &[u8]) -> String {
     String::from_utf8_lossy(s).into_owned()
 }
 
-/// Run both passes. Returns the parser state or EPANET's error code.
-pub(crate) fn read(input: &[u8]) -> Result<Parser, i32> {
+/// Run both passes. Returns the parser state, or EPANET's error code with
+/// the counts `EN_open` leaves behind: zero after a `netsize` failure
+/// (`initpointers`), what `readdata` added after input errors.
+pub(crate) fn read(input: &[u8]) -> Result<Parser, (i32, NetworkSizes)> {
     let lines = lines(input);
     let mut p = Parser::new();
-    p.netsize(&lines)?;
+    p.netsize(&lines).map_err(|c| (c, NetworkSizes::default()))?;
     let errsum = p.readdata(&lines);
     if errsum > 0 {
-        return Err(200);
+        return Err((200, p.sizes()));
     }
     Ok(p)
+}
+
+impl Parser {
+    /// `Nnodes`, `Nlinks`, `Njuncs`, `Ntanks`, `Npumps` as they stand.
+    pub(crate) fn sizes(&self) -> NetworkSizes {
+        NetworkSizes {
+            nodes: self.nnodes,
+            links: self.nlinks,
+            junctions: self.njuncs,
+            tanks: self.ntanks,
+            pumps: self.pumps.len() - 1,
+        }
+    }
 }
