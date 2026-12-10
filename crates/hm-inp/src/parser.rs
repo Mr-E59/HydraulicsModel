@@ -2622,7 +2622,8 @@ pub(crate) fn trunc_id(s: &[u8]) -> String {
 
 /// A failed read: EPANET's error code, the counts `EN_open` leaves behind,
 /// and the lines `readdata` wrote to the report file.
-pub(crate) type ReadError = (i32, NetworkSizes, Vec<Vec<u8>>);
+/// Code, sizes, report lines, `Messageflag` as read.
+pub(crate) type ReadError = (i32, NetworkSizes, Vec<Vec<u8>>, bool);
 
 /// Run both passes. Returns the parser state, or EPANET's error code with
 /// the counts `EN_open` leaves behind: zero after a `netsize` failure
@@ -2630,11 +2631,11 @@ pub(crate) type ReadError = (i32, NetworkSizes, Vec<Vec<u8>>);
 pub(crate) fn read(input: &[u8]) -> Result<Parser, ReadError> {
     let lines = lines(input);
     let mut p = Parser::new();
-    p.netsize(&lines).map_err(|c| (c, NetworkSizes::default(), vec![]))?;
+    p.netsize(&lines).map_err(|c| (c, NetworkSizes::default(), vec![], true))?;
     let errsum = p.readdata(&lines);
     if errsum > 0 {
         let sizes = p.sizes();
-        return Err((200, sizes, std::mem::take(&mut p.report_lines)));
+        return Err((200, sizes, std::mem::take(&mut p.report_lines), p.report.messages));
     }
     Ok(p)
 }

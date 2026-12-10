@@ -288,10 +288,11 @@ impl<W: Write> Report<W> {
     }
 
     /// A report for an input that failed to open: as [`Report::open`],
-    /// without a model (EPANET's defaults: messages on, no page breaks).
-    pub fn open_failed(w: W, date: &str) -> Self {
+    /// without a model (no page breaks), with `[REPORT] MESSAGES` as read.
+    pub fn open_failed(w: W, date: &str, messages: bool) -> Self {
         let mut m = Model::empty();
         m.report = Default::default();
+        m.report.messages = messages;
         Self::open(w, &m, date)
     }
 

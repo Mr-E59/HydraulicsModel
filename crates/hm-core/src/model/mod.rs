@@ -557,6 +557,9 @@ pub struct ImportError {
     /// leading "\n  " (for input errors: one message per error, each
     /// followed by the echoed input line).
     pub report_lines: Vec<Vec<u8>>,
+    /// `[REPORT] MESSAGES` as read (`Messageflag`): it gates the final
+    /// "Error 200" line EPANET writes, but not the lines above.
+    pub messages: bool,
 }
 
 /// Element counts as EPANET's `Network` holds them (`Nnodes`, `Nlinks`,
@@ -585,6 +588,7 @@ impl ImportError {
             message: format!("{what} is not implemented yet"),
             sizes: NetworkSizes::default(),
             report_lines: Vec::new(),
+            messages: true,
         }
     }
 

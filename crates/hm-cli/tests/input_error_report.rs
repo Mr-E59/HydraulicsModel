@@ -38,21 +38,21 @@ fn find(h: &[u8], n: &[u8], from: usize) -> Option<usize> {
     h.get(from..)?.windows(n.len()).position(|w| w == n).map(|k| k + from)
 }
 
-/// The report text after the logo block, if the report ends with error 200.
-/// The logo is the "Page 1" line, then `writeline` of LOGO1..LOGO6 and "".
-fn oracle_error_text(rpt: &[u8]) -> Option<Vec<u8>> {
-    if !rpt.ends_with(END) {
-        return None;
-    }
+/// The report text after the logo block, without the final "Error 200"
+/// line if there is one (`[REPORT] MESSAGES NO` suppresses it). The logo is
+/// the "Page 1" line, then `writeline` of LOGO1..LOGO6 and "".
+fn oracle_error_text(rpt: &[u8]) -> Vec<u8> {
     let v = find(rpt, b"Version ", 0).expect("logo version line");
     let stars = find(rpt, b"\n  ***", v).expect("logo LOGO6");
     let empty = find(rpt, b"\n  ", stars + 3).expect("logo empty line");
     let start = empty + 3;
-    Some(rpt[start..rpt.len() - END.len()].to_vec())
+    let end = if rpt.ends_with(END) { rpt.len() - END.len() } else { rpt.len() };
+    rpt[start..end].to_vec()
 }
 
-/// `writeline` output of hm's report lines, if hm reports error 200.
-fn hm_error_text(input: &[u8]) -> Option<(Vec<u8>, usize)> {
+/// `writeline` output of hm's report lines and the messages flag, if hm
+/// reports error 200.
+fn hm_error_text(input: &[u8]) -> Option<(Vec<u8>, bool)> {
     let e = InpSource::new(Mode::D0).load(input).err()?;
     if e.code != 200 {
         return None;
@@ -62,7 +62,7 @@ fn hm_error_text(input: &[u8]) -> Option<(Vec<u8>, usize)> {
         out.extend_from_slice(b"\n  ");
         out.extend_from_slice(l);
     }
-    Some((out, e.report_lines.len()))
+    Some((out, e.messages))
 }
 
 /// One input to check.
@@ -71,12 +71,13 @@ struct Case {
     bytes: Vec<u8>,
 }
 
-/// Run the oracle on `bytes`; returns the report file, or None if EPANET
+/// Run the oracle on `bytes`; returns the report file and EPANET's
+/// `EN_open` code (from the model dump), or None if EPANET
 /// crashed (e.g. a `[SOURCES]` line "J1 MASS" makes `sourcedata` read the
 /// missing token 2 through a NULL pointer). `--level model` stops after
 /// `EN_open` (and the JSON model dump) instead of running the simulation,
 /// which an input without errors would otherwise do.
-fn oracle_report(oracle: &Path, dir: &Path, k: usize, bytes: &[u8]) -> Option<Vec<u8>> {
+fn oracle_report(oracle: &Path, dir: &Path, k: usize, bytes: &[u8]) -> Option<(Vec<u8>, i64)> {
     let inp = dir.join(format!("m{k}.inp"));
     let prefix = dir.join(format!("m{k}"));
     std::fs::write(&inp, bytes).unwrap();
@@ -91,6 +92,7 @@ fn oracle_report(oracle: &Path, dir: &Path, k: usize, bytes: &[u8]) -> Option<Ve
         .unwrap();
     let rpt_path = prefix.with_extension("rpt");
     let rpt = std::fs::read(&rpt_path);
+    let json = std::fs::read(dir.join(format!("m{k}.json"))).unwrap_or_default();
     for ext in ["inp", "json", "rpt", "out"] {
         let _ = std::fs::remove_file(prefix.with_extension(ext));
     }
@@ -98,7 +100,14 @@ fn oracle_report(oracle: &Path, dir: &Path, k: usize, bytes: &[u8]) -> Option<Ve
     let rpt = rpt.unwrap_or_else(|e| {
         panic!("{}: {e}; oracle stderr: {}", rpt_path.display(), String::from_utf8_lossy(&o.stderr))
     });
-    Some(rpt)
+    // "open_error":N in the model dump
+    let key = b"\"open_error\":";
+    let at = find(&json, key, 0).map(|i| i + key.len());
+    let code = at.map_or(0, |i| {
+        let digits: Vec<u8> = json[i..].iter().take_while(|c| c.is_ascii_digit()).copied().collect();
+        String::from_utf8_lossy(&digits).parse().unwrap_or(0)
+    });
+    Some((rpt, code))
 }
 
 // ------------------------------------------------------------ mutations
@@ -643,19 +652,31 @@ fn input_error_report_lines_equal_epanets() {
                 loop {
                     let k = next.fetch_add(1, Ordering::Relaxed);
                     let Some(c) = cases.get(k) else { break };
-                    let Some(rpt) = oracle_report(&oracle, &tmp, k, &c.bytes) else {
+                    let Some((rpt, open_error)) = oracle_report(&oracle, &tmp, k, &c.bytes) else {
                         // EPANET crashed: nothing to compare (hm panics too).
                         counts.lock().unwrap().3 += 1;
                         continue;
                     };
                     let ours = hm_error_text(&c.bytes);
-                    let Some(theirs) = oracle_error_text(&rpt) else {
+                    if open_error != 200 {
                         counts.lock().unwrap().1 += 1;
                         if ours.is_some() {
                             failures.lock().unwrap().push(format!("{}: hm reports error 200, EPANET does not", c.name));
                         }
                         continue;
-                    };
+                    }
+                    // the final "Error 200" line only when messages are on
+                    if let Some((_, messages)) = &ours
+                        && rpt.ends_with(END) != *messages
+                    {
+                        failures.lock().unwrap().push(format!(
+                            "{}: messages flag {messages}, but EPANET {} the Error 200 line",
+                            c.name,
+                            if rpt.ends_with(END) { "writes" } else { "omits" }
+                        ));
+                        continue;
+                    }
+                    let theirs = oracle_error_text(&rpt);
                     if theirs.contains(&b'\x0c') {
                         // A [REPORT] PAGESIZE made EPANET start a new page
                         // between the lines (not part of writeline's text).

@@ -21,7 +21,7 @@ mod finalize;
 mod parser;
 pub mod text;
 
-use hm_core::{ImportError, Mode, Model, ModelSource, NetworkSizes};
+use hm_core::{ImportError, Mode, Model, ModelSource};
 use hm_math::{Libm, SoftLibm, SystemLibm};
 
 /// Reads EPANET `.inp` text.
@@ -44,22 +44,25 @@ impl ModelSource for InpSource {
             Mode::D0 => &SystemLibm,
             Mode::Portable => &SoftLibm,
         };
-        let err = |(code, sizes, report_lines): (i32, NetworkSizes, Vec<Vec<u8>>)| ImportError {
+        let err = |(code, sizes, report_lines, messages): parser::ReadError| ImportError {
             code,
             section: None,
             line: None,
             message: format!("EPANET input error {code}"),
             sizes,
             report_lines,
+            messages,
         };
         let p = parser::read(input).map_err(err)?;
-        finalize::finalize(p, libm).map_err(|(code, sizes)| err((code, sizes, vec![])))
+        let messages = p.report.messages;
+        finalize::finalize(p, libm).map_err(|(code, sizes)| err((code, sizes, vec![], messages)))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hm_core::NetworkSizes;
 
     const TINY: &str = "[JUNCTIONS]\n J1 100 10\n J2 90 5 ; Residential\n[RESERVOIRS]\n R1 200\n[PIPES]\n P1 R1 J1 1000 12 100\n P2 J1 J2 500 8 100 0 CV\n[DEMANDS]\n J2 3 ;Commercial\n J2 4\n[OPTIONS]\n UNITS GPM\n[END]\n";
 
