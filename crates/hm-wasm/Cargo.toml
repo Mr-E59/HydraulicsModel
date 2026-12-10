@@ -1,6 +1,6 @@
 [package]
 name = "hm-wasm"
-description = "WebAssembly API for the engine (load a model from text, step, read results, save/restore state). Filled in M8."
+description = "WebAssembly API for the engine: load a model from .inp text, step, read heads and flows, save and restore the state, get the .eor dump. Portable mode only."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,7 +11,8 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 hm-core.workspace = true
-hm-inp.workspace = true
+hm-oracle-format.workspace = true
+hm-run.workspace = true
 
 [lints]
 workspace = true

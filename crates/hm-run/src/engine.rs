@@ -116,14 +116,19 @@ pub fn import(input: &[u8], settings: &[(String, String)], mode: Mode) -> Result
 /// Open a case for a run: import, apply settings, prepare hydraulics,
 /// initialise the state (`EN_open`, `--set`, `EN_openH`, `EN_initH`).
 pub fn open(input: &[u8], settings: &[(String, String)], mode: Mode) -> Result<Box<dyn DumpSource>, Unavailable> {
-    let opened = import(input, settings, mode)?;
+    Ok(source(import(input, settings, mode)?, mode))
+}
+
+/// The run of an imported case (`EN_initH`), or its failure. `mode` must be
+/// the one it was imported in.
+pub fn source(opened: Opened, mode: Mode) -> Box<dyn DumpSource> {
     // An input or set-up error is a result, not a failure: the dump gets an
     // X record with EPANET's code (the expected-error corpus cases).
     if opened.codes.fatal().is_some() {
-        return Ok(Box::new(FailedOpen::new(&opened)));
+        return Box::new(FailedOpen::new(&opened));
     }
     let (model, prepared) = (opened.model.unwrap(), opened.prepared.unwrap());
-    Ok(Box::new(EngineSource::new(model, prepared, opened.codes, mode)))
+    Box::new(EngineSource::new(model, prepared, opened.codes, mode))
 }
 
 /// The engine behind the dump loop: one `run_h` is `EN_runH`, one `next_h`

@@ -131,7 +131,8 @@ name = "hm-wasm"
 version = "0.1.0"
 dependencies = [
  "hm-core",
- "hm-inp",
+ "hm-oracle-format",
+ "hm-run",
 ]
 
 [[package]]
