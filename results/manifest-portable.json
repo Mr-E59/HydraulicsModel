@@ -344,6 +344,41 @@
    "run_hash": "8ecdea1f30594841",
    "last_code": 0,
    "same_as_d0": false
+  },
+  {
+   "case": "feat_report_base",
+   "steps": 19,
+   "run_hash": "ad79654f7076df8f",
+   "last_code": 5,
+   "same_as_d0": false
+  },
+  {
+   "case": "feat_report_average",
+   "steps": 19,
+   "run_hash": "ad79654f7076df8f",
+   "last_code": 5,
+   "same_as_d0": false
+  },
+  {
+   "case": "feat_report_minimum",
+   "steps": 19,
+   "run_hash": "ad79654f7076df8f",
+   "last_code": 5,
+   "same_as_d0": false
+  },
+  {
+   "case": "feat_report_maximum",
+   "steps": 19,
+   "run_hash": "ad79654f7076df8f",
+   "last_code": 5,
+   "same_as_d0": false
+  },
+  {
+   "case": "feat_report_range",
+   "steps": 19,
+   "run_hash": "ad79654f7076df8f",
+   "last_code": 5,
+   "same_as_d0": false
   }
  ]
 }
