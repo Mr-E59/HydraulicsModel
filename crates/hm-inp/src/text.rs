@@ -66,7 +66,10 @@ pub fn lines(input: &[u8]) -> Vec<Line<'_>> {
         let text = &input[p..p + take];
         p += take;
         let mut lost = false;
-        if !text.contains(&b'\n') && p < input.len() {
+        // skiprestofline tests strchr(line, '\n'), which stops at a NUL byte:
+        // after a NUL, the line's '\n' is not seen and the next line is
+        // skipped as the rest of this one.
+        if !cstr(text).contains(&b'\n') && p < input.len() {
             // skiprestofline: read to the end of the line (the '\n' is consumed)
             while p < input.len() {
                 let c = input[p];
@@ -85,7 +88,7 @@ pub fn lines(input: &[u8]) -> Vec<Line<'_>> {
 }
 
 /// C `strlen` on a byte slice that may contain NUL.
-fn cstr(s: &[u8]) -> &[u8] {
+pub fn cstr(s: &[u8]) -> &[u8] {
     match s.iter().position(|&c| c == 0) {
         Some(k) => &s[..k],
         None => s,
@@ -258,6 +261,83 @@ pub fn hour(time: &[u8], units: &[u8]) -> f64 {
     -1.0
 }
 
+/// `geterrmsg(errcode, msg)` (project.c): the text of an EPANET error code
+/// from `errors.dat`, or "" for an unknown code.
+pub fn geterrmsg(code: i32) -> &'static str {
+    match code {
+        0 => "ok",
+        101 => "insufficient memory available",
+        102 => "no network data available",
+        103 => "hydraulic solver not opened",
+        104 => "no hydraulics for water quality analysis",
+        105 => "water quality solver not opened",
+        106 => "no results saved to report on",
+        107 => "hydraulics supplied from external file",
+        108 => "cannot use external file while hydraulics solver is active",
+        110 => "cannot solve network hydraulic equations",
+        120 => "cannot solve water quality transport equations",
+        200 => "one or more errors in input file",
+        201 => "syntax error",
+        299 => "invalid section keyword",
+        202 => "illegal numeric value",
+        203 => "undefined node",
+        204 => "undefined link",
+        205 => "undefined time pattern",
+        206 => "undefined curve",
+        207 => "attempt to control CV/GPV link",
+        208 => "illegal PDA pressure limits",
+        209 => "illegal node property value",
+        211 => "illegal link property value",
+        212 => "undefined trace node",
+        213 => "invalid option value",
+        214 => "too many characters in input line",
+        215 => "duplicate ID label",
+        216 => "reference to undefined pump",
+        217 => "invalid pump energy data",
+        219 => "illegal valve connection to tank node",
+        220 => "illegal valve connection to another valve",
+        221 => "mis-placed rule clause in rule-based control",
+        222 => "same start and end nodes for link",
+        223 => "not enough nodes in network",
+        224 => "no tanks or reservoirs in network",
+        225 => "invalid lower/upper levels for tank",
+        226 => "no head curve or power rating for pump",
+        227 => "invalid head curve for pump",
+        228 => "invalid volume curve for tank",
+        230 => "nonincreasing x-values for curve",
+        231 => "no data provided for curve",
+        232 => "no data provided for pattern",
+        233 => "network has unconnected nodes",
+        234 => "network has an unconnected node with ID: ",
+        240 => "nonexistent source",
+        241 => "nonexistent control",
+        250 => "invalid format",
+        251 => "invalid parameter code",
+        252 => "invalid ID name",
+        253 => "nonexistent demand category",
+        254 => "node with no coordinates",
+        255 => "invalid link vertex",
+        257 => "nonexistent rule",
+        258 => "nonexistent rule clause",
+        259 => "attempt to delete a node that still has links connected to it",
+        260 => "attempt to delete node assigned as a Trace Node",
+        261 => "attempt to delete a node or link contained in a control",
+        262 => "attempt to modify network structure while solver is active",
+        263 => "node is not a tank",
+        264 => "link is not a valve",
+        301 => "identical file names",
+        302 => "cannot open input file",
+        303 => "cannot open report file",
+        304 => "cannot open binary output file",
+        305 => "cannot open hydraulics file",
+        306 => "hydraulics file does not match network data",
+        307 => "cannot read hydraulics file",
+        308 => "cannot save results to file",
+        309 => "cannot save results to report file",
+        _ => "",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -329,5 +409,16 @@ mod tests {
         assert_eq!(l[0].text.len(), MAXLINE - 1);
         assert!(l[0].lost);
         assert_eq!(l[1].text, b"next\n");
+    }
+
+    /// A NUL byte hides the line's '\n' from skiprestofline, which then
+    /// swallows the next line (checked against the oracle).
+    #[test]
+    fn nul_byte_swallows_next_line() {
+        let l = lines(b" J1 1\0x\n J2 1\n J3 1\n");
+        assert_eq!(l.len(), 2);
+        assert_eq!(l[0].text, b" J1 1\0x\n");
+        assert!(l[0].lost);
+        assert_eq!(l[1].text, b" J3 1\n");
     }
 }

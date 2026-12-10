@@ -9,7 +9,12 @@
 //!
 //! Errors carry EPANET's code: 200 for any error in the input lines (EPANET
 //! reads the whole file and reports each one), 252 for an over-long pattern
-//! or curve ID in the counting pass.
+//! or curve ID in the counting pass. With code 200, `ImportError::report_lines`
+//! holds the lines EPANET's `readdata` writes to the report file: for each
+//! error its message (`inperrmsg`, `ruleerrmsg`, or error 214's) and the
+//! echoed input line. A successful read writes nothing to the report file;
+//! what `EN_open` writes after it (the input summary) is derived from the
+//! model by the report writer.
 #![forbid(unsafe_code)]
 
 mod finalize;
@@ -39,15 +44,16 @@ impl ModelSource for InpSource {
             Mode::D0 => &SystemLibm,
             Mode::Portable => &SoftLibm,
         };
-        let err = |(code, sizes): (i32, NetworkSizes)| ImportError {
+        let err = |(code, sizes, report_lines): (i32, NetworkSizes, Vec<Vec<u8>>)| ImportError {
             code,
             section: None,
             line: None,
             message: format!("EPANET input error {code}"),
             sizes,
+            report_lines,
         };
         let p = parser::read(input).map_err(err)?;
-        finalize::finalize(p, libm).map_err(err)
+        finalize::finalize(p, libm).map_err(|(code, sizes)| err((code, sizes, vec![])))
     }
 }
 
@@ -79,6 +85,30 @@ mod tests {
         assert_eq!(e.code, 200);
         let e = InpSource::default().load(b"[NOSUCH]\n").unwrap_err();
         assert_eq!(e.code, 200);
+    }
+
+    /// The report lines of `readdata` (checked against the oracle's report
+    /// file in hm-cli's input_error_report test).
+    #[test]
+    fn input_error_report_lines() {
+        let inp = b"[JUNCTIONS]\n J1 abc\n J2 1\n[FOO]\n[PIPES]\n P1 J1 J9 1 1 1\r\n[RULES]\nRULE 1\nIF NODE X LEVEL > 5\n[END]\n";
+        let e = InpSource::default().load(inp).unwrap_err();
+        let lines: Vec<&[u8]> = e.report_lines.iter().map(|l| l.as_slice()).collect();
+        assert_eq!(
+            lines,
+            [
+                &b"Error 202: illegal numeric value abc in [JUNCTIONS] section:"[..],
+                b" J1 abc\n",
+                b"Error 299: invalid section keyword [FOO]: section contents ignored.",
+                b"[FOO]\n",
+                b"Error 203: undefined node J9 in [PIPES] section:",
+                b" P1 J1 J9 1 1 1\r\n",
+                b"Input Error 203: undefined node in following line of Rule 1:",
+                b"IF NODE X LEVEL > 5",
+                b"Error 200: one or more errors in input file  in [RULES] section:",
+                b"IF NODE X LEVEL > 5\n",
+            ]
+        );
     }
 
     /// The counts EPANET keeps after a failed `EN_open` (checked against the
