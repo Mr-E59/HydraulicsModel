@@ -1,0 +1,82 @@
+[TITLE]
+Rule quirks the other cases miss: equal-priority conflicts on one link,
+and the asymmetric 0.001 tolerance of <= and >= (written for this project)
+
+[JUNCTIONS]
+;ID  Elev  Demand  Pattern
+ J1   10    50
+ J2   10    100
+ J3   10    50
+
+[RESERVOIRS]
+;ID  Head
+ R1   50
+
+[TANKS]
+;ID  Elev  InitLvl  MinLvl  MaxLvl  Diam  MinVol
+ T1   60    10       0       20      120   0
+
+[PIPES]
+;ID  N1  N2  Length  Diam  Rough
+ P1   J1  T1  1000    12    100
+ P2   J1  J2  1000    8     100
+ P3   J1  J3  1000    8     100
+ P4   J2  J3  1000    8     100
+ P5   T1  J3  2000    8     100
+
+[PUMPS]
+ PU1  R1  J1  HEAD C1
+
+[CURVES]
+ C1   600   100
+
+[RULES]
+; Equal priority, same link, both true from 1 AM: the earlier rule wins
+; (onactionlist replaces only on a strictly higher priority), so P2 closes.
+RULE TieClose
+IF SYSTEM CLOCKTIME >= 1 AM
+THEN PIPE P2 STATUS IS CLOSED
+PRIORITY 2
+
+RULE TieOpen
+IF SYSTEM CLOCKTIME >= 1 AM
+THEN PIPE P2 STATUS IS OPEN
+PRIORITY 2
+
+; The running pump's setting is exactly 1.0. "<= 1" is FALSE in EPANET
+; (x > v - 0.001), so the ELSE branch keeps P3 open; ">= 1" is FALSE too
+; (x < v + 0.001), so P4 stays open. A symmetric tolerance would close both.
+RULE SettingLE
+IF PUMP PU1 SETTING <= 1
+THEN PIPE P3 STATUS IS CLOSED
+ELSE PIPE P3 STATUS IS OPEN
+PRIORITY 1
+
+RULE SettingGE
+IF PUMP PU1 SETTING >= 1
+THEN PIPE P4 STATUS IS CLOSED
+ELSE PIPE P4 STATUS IS OPEN
+PRIORITY 1
+
+; Control: "< 1" and "> 1" are TRUE at exactly 1.0 (x > v + 0.001 is false),
+; so this rule acts: it closes P5 from 3 AM.
+RULE SettingLT
+IF PUMP PU1 SETTING < 1
+AND SYSTEM CLOCKTIME >= 3 AM
+THEN PIPE P5 STATUS IS CLOSED
+PRIORITY 1
+
+[TIMES]
+ Duration            6:00
+ Hydraulic Timestep  1:00
+ Rule Timestep       0:15
+ Start ClockTime     12 AM
+
+[REPORT]
+ Status  Full
+
+[OPTIONS]
+ Units     GPM
+ Headloss  H-W
+
+[END]

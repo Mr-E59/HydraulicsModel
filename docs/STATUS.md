@@ -11,9 +11,9 @@ Update this file in every milestone PR or commit series. Newest first in the log
 | M2: model dump + `.inp` importer | **done**, merged into `dev` (PR #4, 7 Dec 2026) | met: `hm model-dump` equals the oracle's `open` stage (docs/MODEL_DUMP.md) bit for bit on all 23 cases; EXNET fails with 200 and 233 |
 | M3: sparse setup | **done**, merged into `dev` (PR #5, 8 Dec 2026) | met: `Order`, `Row`, `Ndx`, `XLNZ`, `NZSUB`, `LNZ`, adjacency lists, pump curve fits and curve types equal the oracle's `openh` stage on all 23 cases; `openh_error` equal; set-up time recorded below |
 | M4: single-period GGA | **done**, merged into `dev` (PRs #7, #9, #10, 8 Dec 2026) | met: step-0 Newton iterations identical; the single-step cases match the manifest |
-| M5: extended period | **done on `feature/m5-extended-period`** (8 Dec 2026), awaiting merge into `dev` | met: all 38 cases without rules match the manifest (every step, the timeline, warning codes, energy and flow balance), 1-s cases included; the 9 cases with rules wait for M6 |
-| M6: rules (= D0) | **next** | all 25 cases match |
-| M7: pause/resume | — | restored runs match at every pause point |
+| M5: extended period | **done**, merged into `dev` (PR #11, 8 Dec 2026) | met: all 38 cases without rules match the manifest (every step, the timeline, warning codes, energy and flow balance), 1-s cases included; the 9 cases with rules wait for M6 |
+| M6: rules (= D0) | **done on `feature/m6-rules`** (9 Dec 2026), awaiting merge into `dev` | met: **D0** — all 48 cases match the manifest (run hash, steps, last code), 1-s and full-tier cases included |
+| M7: pause/resume | **next** | restored runs match at every pause point |
 | M8: WASM + portable mode | — | native portable = WASM hashes |
 | M9: baseline + hardening | — | benchmarks recorded, zero allocations per step |
 
@@ -23,8 +23,7 @@ Filled in from M4 on (`hm check` output): `match`, `differs at step k`, or `—`
 
 | case | status |
 |---|---|
-| 38 cases (all without rules, plus the error cases) | match; listed in `results/d0-baseline.json` |
-| coverage, coverage_1s, coverage_dw, coverage_dw_1s, nw_model_24h, bwsn2_r100, bwsn2_r100_1s_1h, feat_timing_rules, feat_timing_rules_1s_6h | — (rules: M6) |
+| all 48 cases (error cases included) | match; listed in `results/d0-baseline.json` |
 
 ## Set-up time (M3)
 
@@ -62,6 +61,7 @@ The speed-up on the grid comes from one change that keeps the arrays identical: 
 
 ## Log
 
+- 2026-12-09: M6 on `feature/m6-rules`: `ruletimestep` and `checkrules` (`solver/rules.rs`, a literal port of rules.c's run-time part): premises with AND short-circuit and OR only rescuing a false result, TIME/CLOCKTIME interval tests, the asymmetric 0.001 tolerance, the action list (earlier rule keeps a link on equal priority), and `takeactions` counting only real changes. All 47 existing cases match (**D0**). Mutation runs showed that no case tied priorities or hit the `<=`/`>=` tolerance at exactly the boundary, so `corpus/networks/features/rules_ties_tolerance.inp` adds case `feat_rules_ties_tolerance` (manifest: additions only, the 47 entries unchanged; reproduces on all build variants). With it, flipping the tie-break, making `<=` or `>=` symmetric, and evaluating OR always each break at least one case; reordering actions within a rule is equivalent (each action touches its own link). 48/48 match.
 - 2026-12-08: M5 on `feature/m5-extended-period`: `timestep()` (pattern, report and duration boundaries, tank fill/drain times with C's `ROUND`, control times), `tanklevels`/`tankgrade`, and `nexthyd` for every step (energy for the step, flow balance, clock, report time). All 38 rule-free cases match the manifest on the first run (baseline 38/47); the 9 cases with rules stop cleanly until M6. Mutations of the fill-time rounding, the energy accumulation and the report-time advance each break 5 to 15 cases.
 - 2026-12-08: Review of #10 (planning chat): end-to-end check on 229 random snapshot networks found that on error 110 EPANET runs writehydstat()'s state effect unconditionally (via writehyderr()); 33 networks differed in OldStatus only. Fixed in `hydsolve`; `hm check` now also counts a run-time error (code > 100) for expected-error cases. Two cases added (`feat_random_cm_flowchange`, `feat_ill_conditioned_110`), 47 in total; manifest regenerated (the 45 existing entries unchanged); both match, so the D0 baseline is 8/47.
 - 2026-12-08: M4 step 3 on `feature/m4-step0-outputs`: warnings, halt flag, `writehydstat`'s `OldStatus` side effect (new quirk; `[REPORT] STATUS` is now part of the model and the model dump), pump energy and flow balance, end-of-run `nexthyd`, the engine behind `hm dump`/`hm check` including `--level iter`. The four single-step cases match the manifest (baseline: 6/45). **M4 gate met.**

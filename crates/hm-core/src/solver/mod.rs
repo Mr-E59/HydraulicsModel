@@ -13,6 +13,7 @@
 mod coeffs;
 mod linsolve;
 mod outputs;
+mod rules;
 mod status;
 mod timestep;
 
@@ -144,7 +145,7 @@ pub(crate) fn tankvolume(m: &Model, i: usize, h: f64) -> f64 {
 }
 
 /// `resetpumpflow(k)`.
-fn resetpumpflow(c: &Ctx<'_>, s: &mut State, k: usize) {
+pub(crate) fn resetpumpflow(c: &Ctx<'_>, s: &mut State, k: usize) {
     let p = c.p.pump_of_link[k] as usize;
     if c.p.pumps.ptype[p] == PumpType::ConstHp {
         s.link_flow[k] = c.p.pumps.q0[p];
@@ -152,7 +153,7 @@ fn resetpumpflow(c: &Ctx<'_>, s: &mut State, k: usize) {
 }
 
 /// `setlinksetting(k, value)` (status and setting of the state).
-fn setlinksetting(c: &Ctx<'_>, s: &mut State, k: usize, mut value: f64) {
+pub(crate) fn setlinksetting(c: &Ctx<'_>, s: &mut State, k: usize, mut value: f64) {
     let t = c.m.links.kind[k];
     if t == LinkType::Pump {
         if value < 0.0 {
@@ -321,9 +322,9 @@ pub fn run_hyd(
 }
 
 /// `nexthyd()`: pump energy, the next time step (which also moves tank
-/// levels), energy and flow-balance accounting, the clock. Returns (time
-/// step, code). Rule-based controls (`ruletimestep`) are M6: a model with
-/// rules returns an error when it must advance.
+/// levels and evaluates rules), energy and flow-balance accounting, the
+/// clock. Returns (time step, code). The `Result` is kept for engines that
+/// cannot advance; this port always can.
 pub fn next_hyd(m: &Model, p: &Prepared, s: &mut State, libm: &dyn Libm) -> Result<(i64, i32), String> {
     let c = Ctx { m, p, libm, nj: m.njuncs() };
     let t = &m.times;
@@ -334,9 +335,6 @@ pub fn next_hyd(m: &Model, p: &Prepared, s: &mut State, libm: &dyn Libm) -> Resu
     }
     let mut hydstep = 0;
     if s.htime < t.dur {
-        if !m.rules.is_empty() {
-            return Err("rule-based controls (ruletimestep, milestone M6) are not implemented yet".into());
-        }
         hydstep = timestep::timestep(&c, s);
     }
     if t.dur == 0 {
