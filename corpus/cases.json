@@ -56,6 +56,11 @@
     {"name": "feat_ill_conditioned_110", "inp": "networks/features/ill_conditioned_110.inp",      "set": [], "tier": "quick", "expect_error": true,
      "note": "EN_runH returns 110 (ill-conditioned matrix) at step 0; writehyderr() then calls writehydstat() whatever [REPORT] STATUS says, which changes the exported OldStatus."},
     {"name": "feat_rules_ties_tolerance", "inp": "networks/features/rules_ties_tolerance.inp",   "set": [], "tier": "quick"},
-    {"name": "feat_pcv_control", "inp": "networks/features/pcv_control.inp",              "set": [], "tier": "quick"}
+    {"name": "feat_pcv_control", "inp": "networks/features/pcv_control.inp",              "set": [], "tier": "quick"},
+    {"name": "feat_report_base", "inp": "networks/features/report_base.inp",          "set": [], "tier": "quick"},
+    {"name": "feat_report_average", "inp": "networks/features/report_average.inp",       "set": [], "tier": "quick"},
+    {"name": "feat_report_minimum", "inp": "networks/features/report_minimum.inp",       "set": [], "tier": "quick"},
+    {"name": "feat_report_maximum", "inp": "networks/features/report_maximum.inp",       "set": [], "tier": "quick"},
+    {"name": "feat_report_range", "inp": "networks/features/report_range.inp",         "set": [], "tier": "quick"}
   ]
 }
