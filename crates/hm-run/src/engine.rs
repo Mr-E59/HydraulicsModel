@@ -114,6 +114,27 @@ pub fn import(input: &[u8], settings: &[(String, String)], mode: Mode) -> Result
     Ok(Opened { model: Some(model), prepared, codes, open_sizes: NetworkSizes::default() })
 }
 
+/// The model as the oracle holds it before `EN_openH`: imported, the
+/// `--set` overrides applied, quality off. `None` if the input does not open
+/// (or a setting fails). For timing set-up separately (`hm bench`).
+pub fn import_model(input: &[u8], settings: &[(String, String)], mode: Mode) -> Result<Option<Model>, Unavailable> {
+    let mut model = match hm_inp::InpSource::new(mode).load(input) {
+        Ok(m) => m,
+        Err(_) => return Ok(None),
+    };
+    for (k, v) in settings {
+        let Some(p) = TimeParam::from_key(k) else {
+            return Err(Unavailable::NotImplemented(format!("setting {k} (EN_setoption) is not implemented yet")));
+        };
+        let x: f64 = v.trim().parse().unwrap_or(0.0);
+        if model.set_time_param(p, x as i64).is_err() {
+            return Ok(None);
+        }
+    }
+    model.set_quality_none();
+    Ok(Some(model))
+}
+
 /// Open a case for a run: import, apply settings, prepare hydraulics,
 /// initialise the state (`EN_open`, `--set`, `EN_openH`, `EN_initH`).
 pub fn open(input: &[u8], settings: &[(String, String)], mode: Mode) -> Result<Box<dyn DumpSource>, Unavailable> {

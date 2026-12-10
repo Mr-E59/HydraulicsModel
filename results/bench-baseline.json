@@ -1,0 +1,226 @@
+{
+ "comment": "Median of --repeat alternating runs of oracle/build/epanet-bench and hm bench (tools/bench.py, docs/BENCHMARKS.md). Not comparable across machines.",
+ "date": "2026-12-10",
+ "repeat": 5,
+ "machine": {
+  "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+  "cores": 4,
+  "kernel": "6.18.44-fc-v1478",
+  "rustc": "rustc 1.97.0 (2d8144b78 2026-07-07)",
+  "gcc": "gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+  "glibc": "2.39"
+ },
+ "cases": [
+  {
+   "case": "bwsn2_1s_1h",
+   "input": "corpus/networks/ext/BWSN2.inp",
+   "set": [
+    "DURATION=3600",
+    "HYDSTEP=1",
+    "RULESTEP=1"
+   ],
+   "epanet": {
+    "open_s": 0.01842,
+    "setup_s": 0.007236,
+    "run_s": 6.253576,
+    "peak_rss_kb": 13576,
+    "steps": 3601,
+    "iterations": 3612,
+    "last_code": 0,
+    "ms_per_step": 1.7366,
+    "iterations_per_step": 1.0031
+   },
+   "hm": {
+    "open_s": 0.036784,
+    "setup_s": 0.00551,
+    "run_s": 4.283059,
+    "peak_rss_kb": 20056,
+    "steps": 3601,
+    "iterations": 3612,
+    "last_code": 0,
+    "ms_per_step": 1.1894,
+    "iterations_per_step": 1.0031
+   },
+   "hm_over_epanet": {
+    "run": 0.685,
+    "setup": 0.761,
+    "peak_rss": 1.477
+   }
+  },
+  {
+   "case": "bwsn2_r100_1s_1h",
+   "input": "corpus/networks/ext/BWSN2_r100.inp",
+   "set": [
+    "DURATION=3600",
+    "HYDSTEP=1",
+    "RULESTEP=1"
+   ],
+   "epanet": {
+    "open_s": 0.018304,
+    "setup_s": 0.00746,
+    "run_s": 6.191518,
+    "peak_rss_kb": 13548,
+    "steps": 3601,
+    "iterations": 3612,
+    "last_code": 0,
+    "ms_per_step": 1.7194,
+    "iterations_per_step": 1.0031
+   },
+   "hm": {
+    "open_s": 0.036714,
+    "setup_s": 0.005697,
+    "run_s": 4.292164,
+    "peak_rss_kb": 20068,
+    "steps": 3601,
+    "iterations": 3612,
+    "last_code": 0,
+    "ms_per_step": 1.1919,
+    "iterations_per_step": 1.0031
+   },
+   "hm_over_epanet": {
+    "run": 0.693,
+    "setup": 0.764,
+    "peak_rss": 1.481
+   }
+  },
+  {
+   "case": "ltown_1s_6h",
+   "input": "corpus/networks/ext/L-TOWN.inp",
+   "set": [
+    "DURATION=21600",
+    "HYDSTEP=1",
+    "RULESTEP=1"
+   ],
+   "epanet": {
+    "open_s": 0.002695,
+    "setup_s": 0.000454,
+    "run_s": 1.40589,
+    "peak_rss_kb": 3424,
+    "steps": 21601,
+    "iterations": 21665,
+    "last_code": 0,
+    "ms_per_step": 0.0651,
+    "iterations_per_step": 1.003
+   },
+   "hm": {
+    "open_s": 0.00432,
+    "setup_s": 0.000392,
+    "run_s": 1.444105,
+    "peak_rss_kb": 4900,
+    "steps": 21601,
+    "iterations": 21665,
+    "last_code": 0,
+    "ms_per_step": 0.0669,
+    "iterations_per_step": 1.003
+   },
+   "hm_over_epanet": {
+    "run": 1.027,
+    "setup": 0.863,
+    "peak_rss": 1.431
+   }
+  },
+  {
+   "case": "ky12_1s_1h",
+   "input": "corpus/networks/ext/KY12.inp",
+   "set": [
+    "DURATION=3600",
+    "HYDSTEP=1",
+    "RULESTEP=1"
+   ],
+   "epanet": {
+    "open_s": 0.005765,
+    "setup_s": 0.000853,
+    "run_s": 0.683976,
+    "peak_rss_kb": 4760,
+    "steps": 3601,
+    "iterations": 3641,
+    "last_code": 0,
+    "ms_per_step": 0.1899,
+    "iterations_per_step": 1.0111
+   },
+   "hm": {
+    "open_s": 0.007941,
+    "setup_s": 0.000753,
+    "run_s": 0.621809,
+    "peak_rss_kb": 6728,
+    "steps": 3601,
+    "iterations": 3641,
+    "last_code": 0,
+    "ms_per_step": 0.1727,
+    "iterations_per_step": 1.0111
+   },
+   "hm_over_epanet": {
+    "run": 0.909,
+    "setup": 0.883,
+    "peak_rss": 1.413
+   }
+  },
+  {
+   "case": "grid57460_snapshot",
+   "input": "corpus/networks/ext/GRID57460.inp",
+   "set": [],
+   "epanet": {
+    "open_s": 0.044312,
+    "setup_s": 11.663363,
+    "run_s": 0.092186,
+    "peak_rss_kb": 72920,
+    "steps": 1,
+    "iterations": 3,
+    "last_code": 0,
+    "ms_per_step": 92.186,
+    "iterations_per_step": 3.0
+   },
+   "hm": {
+    "open_s": 0.092677,
+    "setup_s": 1.025454,
+    "run_s": 0.091491,
+    "peak_rss_kb": 57920,
+    "steps": 1,
+    "iterations": 3,
+    "last_code": 0,
+    "ms_per_step": 91.491,
+    "iterations_per_step": 3.0
+   },
+   "hm_over_epanet": {
+    "run": 0.992,
+    "setup": 0.088,
+    "peak_rss": 0.794
+   }
+  },
+  {
+   "case": "grid57460_1s_1min",
+   "input": "corpus/networks/ext/GRID57460.inp",
+   "set": [
+    "DURATION=60",
+    "HYDSTEP=1"
+   ],
+   "epanet": {
+    "open_s": 0.043296,
+    "setup_s": 11.630171,
+    "run_s": 1.989451,
+    "peak_rss_kb": 72916,
+    "steps": 61,
+    "iterations": 63,
+    "last_code": 0,
+    "ms_per_step": 32.614,
+    "iterations_per_step": 1.0328
+   },
+   "hm": {
+    "open_s": 0.095993,
+    "setup_s": 1.062963,
+    "run_s": 2.007362,
+    "peak_rss_kb": 57632,
+    "steps": 61,
+    "iterations": 63,
+    "last_code": 0,
+    "ms_per_step": 32.9076,
+    "iterations_per_step": 1.0328
+   },
+   "hm_over_epanet": {
+    "run": 1.009,
+    "setup": 0.091,
+    "peak_rss": 0.79
+   }
+  }
+ ]
+}

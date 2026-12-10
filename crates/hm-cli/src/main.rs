@@ -9,6 +9,7 @@
 //! hm run    --inp FILE --pause-at SECONDS --save FILE.hms [--set KEY=VALUE]... [--mode D0|portable]
 //!           [--epanet-out FILE.out] [--epanet-rpt FILE.rpt]
 //! hm resume --inp FILE --state FILE.hms --out FILE [dump options]
+//! hm bench  --inp FILE [--set KEY=VALUE]... [--mode D0|portable]
 //! hm version
 //! ```
 //!
@@ -50,6 +51,7 @@ const USAGE: &str = "usage:
            [--epanet-out FILE.out] [--epanet-rpt FILE.rpt]
   hm resume --inp FILE --state FILE.hms --out FILE [--case NAME] [--input-sha256 HEX]
            [--set KEY=VALUE]... [--mode D0|portable] [--level hashes|full] [--from-step N] [--to-step N]
+  hm bench  --inp FILE [--set KEY=VALUE]... [--mode D0|portable]
   hm version";
 
 enum Fail {
@@ -253,6 +255,82 @@ fn cmd_run(args: &[String]) -> Result<(), Fail> {
     Ok(())
 }
 
+/// Peak resident set size of this process in kB (Linux `VmHWM`; 0
+/// elsewhere).
+fn peak_rss_kb() -> u64 {
+    fs::read_to_string("/proc/self/status")
+        .ok()
+        .and_then(|s| {
+            s.lines()
+                .find_map(|l| l.strip_prefix("VmHWM:"))
+                .and_then(|v| v.trim().trim_end_matches("kB").trim().parse().ok())
+        })
+        .unwrap_or(0)
+}
+
+/// `hm bench --inp FILE [--set K=V]... [--mode M]`: time a run as
+/// `epanet-bench` times EPANET's (docs/BENCHMARKS.md): import, set-up
+/// (`EN_openH` + `EN_initH`), the step loop; no dump, no files. Prints one
+/// JSON object with the same keys.
+fn cmd_bench(args: &[String]) -> Result<(), Fail> {
+    let mut inp = None;
+    let mut settings = vec![];
+    let mut mode = Mode::D0;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--inp" => inp = Some(value(args, &mut i)?.to_string()),
+            "--set" => settings.push(engine::parse_setting(value(args, &mut i)?).map_err(Fail::Usage)?),
+            "--mode" => {
+                let v = value(args, &mut i)?;
+                mode = Mode::parse(v).ok_or_else(|| Fail::Usage(format!("unknown mode {v}")))?;
+            }
+            other => return Err(Fail::Usage(format!("unknown option {other}"))),
+        }
+        i += 1;
+    }
+    let inp = inp.ok_or_else(|| Fail::Usage("--inp is required".into()))?;
+    let input = fs::read(&inp).map_err(|e| Fail::Runtime(format!("{inp}: {e}")))?;
+    let clock = std::time::Instant::now;
+    // EN_open (+ settings, quality off): the importer
+    let t0 = clock();
+    let opened = engine::import_model(&input, &settings, mode).map_err(|u| Fail::NotImplemented(u.to_string()))?;
+    let t1 = clock();
+    let Some(model) = opened else {
+        return Err(Fail::Runtime(format!("{inp}: the input does not open")));
+    };
+    // EN_openH + EN_initH
+    let t2 = clock();
+    let mut sim = hm_core::Simulation::open(model, mode)
+        .map_err(|code| Fail::Runtime(format!("{inp}: EN_openH error {code}")))?;
+    let t3 = clock();
+    let (mut steps, mut iters, mut last) = (0u64, 0i64, 0i32);
+    loop {
+        let r = sim.run_h();
+        iters += sim.state().solver.iterations;
+        let (tstep, ne) = sim.next_h().map_err(Fail::Runtime)?;
+        if r.code != 0 {
+            last = r.code;
+        }
+        if ne != 0 {
+            last = ne;
+        }
+        steps += 1;
+        if r.code > 100 || ne > 100 || tstep <= 0 {
+            break;
+        }
+    }
+    let t4 = clock();
+    println!(
+        "{{\"open_s\":{:.6},\"setup_s\":{:.6},\"run_s\":{:.6},\"steps\":{steps},\"iterations\":{iters},\"last_code\":{last},\"peak_rss_kb\":{}}}",
+        (t1 - t0).as_secs_f64(),
+        (t3 - t2).as_secs_f64(),
+        (t4 - t3).as_secs_f64(),
+        peak_rss_kb()
+    );
+    Ok(())
+}
+
 /// `hm model-dump`: the imported model as the `open` stage of the oracle's
 /// `--level model` JSON (docs/MODEL_DUMP.md).
 fn cmd_model_dump(args: &[String]) -> Result<(), Fail> {
@@ -384,6 +462,7 @@ fn main() -> ExitCode {
         Some("dump") => cmd_dump(rest, false),
         Some("resume") => cmd_dump(rest, true),
         Some("run") => cmd_run(rest),
+        Some("bench") => cmd_bench(rest),
         Some("check") => cmd_check(rest),
         Some("model-dump") => cmd_model_dump(rest),
         Some("version") | Some("--version") => {
