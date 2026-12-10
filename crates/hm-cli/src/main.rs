@@ -7,6 +7,7 @@
 //!          [--baseline FILE] [--update-baseline] [--resume] [--epanet-files]
 //! hm model-dump --inp FILE --out FILE [--case NAME] [--set KEY=VALUE]... [--mode D0|portable]
 //! hm run    --inp FILE --pause-at SECONDS --save FILE.hms [--set KEY=VALUE]... [--mode D0|portable]
+//!           [--epanet-out FILE.out] [--epanet-rpt FILE.rpt]
 //! hm resume --inp FILE --state FILE.hms --out FILE [dump options]
 //! hm version
 //! ```
@@ -15,7 +16,9 @@
 //! the complete state (docs/STATE_FORMAT.md). `hm resume` restores it and
 //! writes the rest of the run as a dump whose end record covers the whole
 //! run, so its run hash equals an uninterrupted run's. Give both the same
-//! input and `--set` values: the blob refuses another model.
+//! input and `--set` values: the blob refuses another model. With
+//! `--epanet-out`/`--epanet-rpt`, `hm run` leaves EPANET's files as they
+//! stand at the pause and `hm resume` (given the same paths) continues them.
 //!
 //! `hm dump` takes the same options as `epanet-oracle`, so the two dumps of a
 //! case can be compared with `oracle-diff diff`.
@@ -24,9 +27,7 @@
 //! or failure; 2 = runtime error; 3 = the engine cannot run this yet.
 
 use hm_cli::check::{self, CheckOptions, Status};
-use hm_cli::dump::{
-    Boundary, DumpError, DumpOptions, chain_ext, parse_chain_ext, write_dump_observed, write_dump_with,
-};
+use hm_cli::dump::{Boundary, DumpError, DumpOptions, chain_ext_with, ext_extra, parse_chain_ext, write_dump_observed};
 use hm_cli::epanet_files::{EpanetFiles, EpanetPaths};
 use hm_cli::model_dump::{ModelDumpInfo, model_dump};
 use hm_cli::{engine, platform};
@@ -46,6 +47,7 @@ const USAGE: &str = "usage:
            [--baseline FILE] [--update-baseline] [--resume] [--epanet-files]
   hm model-dump --inp FILE --out FILE [--case NAME] [--set KEY=VALUE]... [--mode D0|portable]
   hm run    --inp FILE --pause-at SECONDS --save FILE.hms [--set KEY=VALUE]... [--mode D0|portable]
+           [--epanet-out FILE.out] [--epanet-rpt FILE.rpt]
   hm resume --inp FILE --state FILE.hms --out FILE [--case NAME] [--input-sha256 HEX]
            [--set KEY=VALUE]... [--mode D0|portable] [--level hashes|full] [--from-step N] [--to-step N]
   hm version";
@@ -117,18 +119,21 @@ fn cmd_dump(args: &[String], resume: bool) -> Result<(), Fail> {
         );
     }
     let mut src = engine::open(&input, &o.settings, mode).map_err(|u| Fail::NotImplemented(u.to_string()))?;
+    let mut ext = None;
     if let Some(state) = &state {
         let blob = fs::read(state).map_err(|e| Fail::Runtime(format!("{}: {e}", state.display())))?;
-        let ext = src.restore_state(&blob).map_err(|e| Fail::Runtime(format!("{}: {e}", state.display())))?;
-        o.resume = Some(parse_chain_ext(&ext).map_err(Fail::Runtime)?);
+        let e = src.restore_state(&blob).map_err(|e| Fail::Runtime(format!("{}: {e}", state.display())))?;
+        o.resume = Some(parse_chain_ext(&e).map_err(Fail::Runtime)?);
+        ext = Some(e);
     }
     let f = fs::File::create(&out).map_err(|e| Fail::Runtime(format!("{}: {e}", out.display())))?;
     // EPANET's own output files, written as the run goes (M10)
     let paths = EpanetPaths { out: epanet_out.clone(), rpt: epanet_rpt.clone() };
-    let mut files = if paths.out.is_some() || paths.rpt.is_some() {
-        Some(EpanetFiles::attach(paths, src.as_mut(), &input, &o.input, mode).map_err(Fail::Runtime)?)
-    } else {
-        None
+    let mut files = match (paths.out.is_some() || paths.rpt.is_some(), &ext) {
+        // continue the files the paused run wrote
+        (true, Some(e)) => Some(EpanetFiles::resume(paths, src.as_mut(), ext_extra(e), mode).map_err(Fail::Runtime)?),
+        (true, None) => Some(EpanetFiles::attach(paths, src.as_mut(), &input, &o.input, mode).map_err(Fail::Runtime)?),
+        _ => None,
     };
     let end = match write_dump_observed(
         src.as_mut(),
@@ -163,6 +168,7 @@ fn cmd_run(args: &[String]) -> Result<(), Fail> {
     let mut inp = None;
     let mut save = None;
     let mut pause_at = None;
+    let mut paths = EpanetPaths::default();
     let mut o = DumpOptions { to_step: -1, build: hm_cli::build_info(), ..Default::default() };
     let mut mode = Mode::D0;
     let mut i = 0;
@@ -170,6 +176,8 @@ fn cmd_run(args: &[String]) -> Result<(), Fail> {
         match args[i].as_str() {
             "--inp" => inp = Some(value(args, &mut i)?.to_string()),
             "--save" => save = Some(PathBuf::from(value(args, &mut i)?)),
+            "--epanet-out" => paths.out = Some(PathBuf::from(value(args, &mut i)?)),
+            "--epanet-rpt" => paths.rpt = Some(PathBuf::from(value(args, &mut i)?)),
             "--pause-at" => {
                 let v = value(args, &mut i)?;
                 pause_at = Some(
@@ -194,19 +202,48 @@ fn cmd_run(args: &[String]) -> Result<(), Fail> {
     if let Some(code) = src.codes().fatal() {
         return Err(Fail::Runtime(format!("{inp}: the run cannot start (EPANET error {code})")));
     }
+    o.input = inp.clone();
+    // EPANET's files so far, left as they stand at the pause (M10)
+    let files = if paths.out.is_some() || paths.rpt.is_some() {
+        Some(EpanetFiles::attach(paths, src.as_mut(), &input, &inp, mode).map_err(Fail::Runtime)?)
+    } else {
+        None
+    };
+    let files = std::cell::RefCell::new(files);
     let mut saved = None;
-    write_dump_with(src.as_mut(), &o, std::io::sink(), &mut |chain, src| {
-        let ArrayData::I64(ints) = src.step_array(StepArray::IntScalars) else { unreachable!() };
-        if ints[0] < pause_at {
-            return Boundary::Continue;
-        }
-        saved = Some((chain.step, ints[0], src.save_state(&chain_ext(chain))));
-        Boundary::Stop
-    })
+    let mut files_err = None;
+    write_dump_observed(
+        src.as_mut(),
+        &o,
+        std::io::sink(),
+        &mut |chain, src| {
+            let ArrayData::I64(ints) = src.step_array(StepArray::IntScalars) else { unreachable!() };
+            if ints[0] < pause_at {
+                return Boundary::Continue;
+            }
+            let mut extra = vec![];
+            if let Some(f) = files.borrow_mut().as_mut() {
+                if let Err(e) = f.flush() {
+                    files_err = Some(e);
+                }
+                extra = f.state_bytes();
+            }
+            saved = Some((chain.step, ints[0], src.save_state(&chain_ext_with(chain, &extra))));
+            Boundary::Stop
+        },
+        &mut |s, code| {
+            if let Some(f) = files.borrow_mut().as_mut() {
+                f.solved(s, code)
+            }
+        },
+    )
     .map_err(|e| match e {
         DumpError::Unavailable(m) => Fail::NotImplemented(m),
         e => Fail::Runtime(e.to_string()),
     })?;
+    if let Some(e) = files_err {
+        return Err(Fail::Runtime(e));
+    }
     let Some((step, t, blob)) = saved else {
         return Err(Fail::Runtime(format!("the run ended before t = {pause_at} s; nothing saved")));
     };

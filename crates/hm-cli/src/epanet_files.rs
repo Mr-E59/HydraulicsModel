@@ -83,12 +83,6 @@ pub fn ctime_now() -> String {
     )
 }
 
-/// The lines EPANET writes while reading an input with errors.
-fn input_error_lines(_e: &ImportError) -> Vec<Vec<u8>> {
-    // filled in by the importer's error messages (in progress)
-    vec![]
-}
-
 /// `unlinked()`'s report lines (error 234 per unconnected junction, at
 /// most 10).
 fn unlinked_lines(m: &Model) -> Vec<String> {
@@ -135,8 +129,8 @@ impl EpanetFiles {
                     r
                 }
                 Err(e) => {
-                    let r = Report::open_failed(file, &date);
-                    r.lines(&input_error_lines(e));
+                    let r = Report::open_failed(file, &date, e.messages);
+                    r.lines(&e.report_lines);
                     r.errmsg(e.code);
                     r
                 }
