@@ -16,6 +16,7 @@ Update this file in every milestone PR or commit series. Newest first in the log
 | M7: pause/resume | **done**, merged into `dev` (PR #14, 10 Dec 2026) | met: `hm check --tier full --resume` pauses all 49 cases at up to 7 points each (25/50/90 % of the steps, the first status or setting change and the step after it, the first setting change, mid-hour); all 226 resumed runs, each restored into a freshly opened engine with a scrambled workspace, reproduce the manifest's run hash, steps and last code. Blob format and audit: docs/STATE_FORMAT.md. CLI→WASM restore is M8. |
 | M8: WASM + portable mode | **done on `feature/m8-wasm-portable`** (10 Dec 2026), awaiting merge into `dev` | met: on all 49 cases (the plan asks for the quick tier), native `--mode portable` and WASM under node give the same steps, run hash and last code, recorded in `results/manifest-portable.json`. In both directions (native → WASM, WASM → native), 82 state blobs restore on the other side and reproduce the run. The module imports nothing and declares no SIMD or relaxed-SIMD. API: docs/WASM_API.md |
 | M9: baseline + hardening | **next** | benchmarks recorded, zero allocations per step |
+| M10: EPANET output files | — (added 10 Dec 2026, owner decision) | `.out` byte-identical to the oracle's on every case; `.rpt` identical apart from date and time lines |
 
 ## D0 per case
 
