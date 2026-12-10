@@ -13,9 +13,10 @@ Update this file in every milestone PR or commit series. Newest first in the log
 | M4: single-period GGA | **done**, merged into `dev` (PRs #7, #9, #10, 8 Dec 2026) | met: step-0 Newton iterations identical; the single-step cases match the manifest |
 | M5: extended period | **done**, merged into `dev` (PR #11, 8 Dec 2026) | met: all 38 cases without rules match the manifest (every step, the timeline, warning codes, energy and flow balance), 1-s cases included; the 9 cases with rules wait for M6 |
 | M6: rules (= D0) | **done**, merged into `dev` (PR #12, 9 Dec 2026) | met: **D0** — all 48 cases match the manifest (run hash, steps, last code), 1-s and full-tier cases included |
-| M7: pause/resume | **done on `feature/m7-pause-resume`** (10 Dec 2026), awaiting merge into `dev` | met: `hm check --tier full --resume` pauses all 49 cases at up to 7 points each (25/50/90 % of the steps, the first status or setting change and the step after it, the first setting change, mid-hour); all 226 resumed runs, each restored into a freshly opened engine with a scrambled workspace, reproduce the manifest's run hash, steps and last code. Blob format and audit: docs/STATE_FORMAT.md. CLI→WASM restore is M8. |
+| M7: pause/resume | **done**, merged into `dev` (PR #14, 10 Dec 2026) | met: `hm check --tier full --resume` pauses all 49 cases at up to 7 points each (25/50/90 % of the steps, the first status or setting change and the step after it, the first setting change, mid-hour); all 226 resumed runs, each restored into a freshly opened engine with a scrambled workspace, reproduce the manifest's run hash, steps and last code. Blob format and audit: docs/STATE_FORMAT.md. CLI→WASM restore is M8. |
 | M8: WASM + portable mode | **next** | native portable = WASM hashes |
 | M9: baseline + hardening | — | benchmarks recorded, zero allocations per step |
+| M10: EPANET output files | — (added 10 Dec 2026, owner decision) | `.out` byte-identical to the oracle's on every case; `.rpt` identical apart from date and time lines |
 
 ## D0 per case
 

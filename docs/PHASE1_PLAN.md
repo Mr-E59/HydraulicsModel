@@ -9,7 +9,8 @@
 2. Save → restore → continue reproduces the uninterrupted run hash for every case, at several pause points.
 3. `hm-core` builds for `wasm32-unknown-unknown`, and the portable (soft-libm) mode gives the same run hash natively and under WASM.
 4. No allocation inside a time step.
-5. `hm check` runs all of the above locally with one command. (GitHub CI is deferred by the owner, 3 Dec 2026; add it later.)
+5. `hm` writes EPANET's binary output file (`.out`) byte for byte as the oracle does, for every case (M10).
+6. `hm check` runs all of the above locally with one command. (GitHub CI is deferred by the owner, 3 Dec 2026; add it later.)
 
 ---
 
@@ -146,6 +147,14 @@ Work follows `docs/BRANCHING.md`: each piece of work goes on its own `feature/m<
 - Differential fuzzing of the importer against the oracle: mutated corpus `.inp` files; the error codes, or the model dump, must agree.
 - Update docs: architecture, the state format and the WASM API.
 
+### M10 — EPANET-compatible output files
+Owner decision (10 Dec 2026): results come out as they do from EPANET. Report Timestep controls the volume, as in EPANET; on BWSN2 a year of `.out` is about 6 GB at 1-h reporting, 24 GB at 15 min, 350 GB at 1 min and 21 TB at 1 s.
+- **Binary output file (`.out`):** port `output.c`: the prolog, the per-period node and link results at each reporting time (Report Start, then every Report Timestep) as 4-byte floats, the energy section and the epilog. Quality is not run, so the quality fields hold what EPANET writes when quality is off. Write it while the run goes (streaming, no allocation per step), and keep it working across pause and resume.
+- **Text report (`.rpt`):** port the `report.c` parts that hydraulics-only runs use: the `[REPORT]` options (nodes, links, status, summary, energy, fields and limits). Status-report text that EPANET writes during a run (`writehydstat`, `writeruleaction`) comes from the same code paths the engine already mirrors.
+- **Oracle:** add an option to the harness that also writes EPANET's own `.out` and `.rpt` for a case. Harness code only; the oracle's compiler flags stay as they are (`oracle/Makefile`).
+- **Gate:** for every case in `corpus/cases.json`, hm's `.out` is byte-identical to the oracle's, and its `.rpt` is identical apart from the lines with the run's date and time. Add one feature network whose `[REPORT]` section uses non-default options. Also check that a run paused and resumed writes the same `.out` as an uninterrupted run.
+- **Order:** after M8; it can run alongside M9.
+
 Rough size: about 10,500 lines of EPANET C (hydraulics, input, rules, sparse, leakage, flow balance) become an estimated 9,000–12,000 lines of Rust plus tests. M4 and M6 are the largest milestones.
 
 ---
@@ -195,6 +204,13 @@ tools/check.sh                                                       # every mer
 1. **Development machine:** Windows 11 on an Intel i7-11370H (Tiger Lake, 4 cores / 8 threads, AVX2, AVX-512, FMA).
 2. **Naming:** the crate prefix `hm-` and the binary name `hm` are approved.
 3. **Networks:** use public networks only. No private networks will be added. The corpus stays as it is (EPANET examples plus the KIOS benchmark collection, fetched by pinned commit). Further public networks may be added the same way, with a pinned source and a SHA-256.
+
+### Owner decisions (10 Dec 2026)
+
+4. **Demands:** as in EPANET: base demand × pattern, changing every Pattern Timestep. There is no separate source of 1-s demands. A 1-s Pattern Timestep works as in EPANET, if wanted.
+5. **Outputs:** as in EPANET: the binary `.out` file and the `.rpt` report at each Report Timestep (milestone M10).
+6. **Runs:** one run at a time, as in EPANET. Running many scenarios side by side is a later option.
+7. **Team and timeline:** one owner, no deadline. This is a research project: a modern, upgraded hydraulic engine and tools. Correctness against EPANET comes first, then the research improvements (Phase 2 onwards).
 
 ## 5. Development environment (Windows 11)
 
