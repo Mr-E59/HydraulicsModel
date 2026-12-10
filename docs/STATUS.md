@@ -12,9 +12,9 @@ Update this file in every milestone PR or commit series. Newest first in the log
 | M3: sparse setup | **done**, merged into `dev` (PR #5, 8 Dec 2026) | met: `Order`, `Row`, `Ndx`, `XLNZ`, `NZSUB`, `LNZ`, adjacency lists, pump curve fits and curve types equal the oracle's `openh` stage on all 23 cases; `openh_error` equal; set-up time recorded below |
 | M4: single-period GGA | **done**, merged into `dev` (PRs #7, #9, #10, 8 Dec 2026) | met: step-0 Newton iterations identical; the single-step cases match the manifest |
 | M5: extended period | **done**, merged into `dev` (PR #11, 8 Dec 2026) | met: all 38 cases without rules match the manifest (every step, the timeline, warning codes, energy and flow balance), 1-s cases included; the 9 cases with rules wait for M6 |
-| M6: rules (= D0) | **done on `feature/m6-rules`** (9 Dec 2026), awaiting merge into `dev` | met: **D0** — all 48 cases match the manifest (run hash, steps, last code), 1-s and full-tier cases included |
-| M7: pause/resume | **next** | restored runs match at every pause point |
-| M8: WASM + portable mode | — | native portable = WASM hashes |
+| M6: rules (= D0) | **done**, merged into `dev` (PR #12, 9 Dec 2026) | met: **D0** — all 48 cases match the manifest (run hash, steps, last code), 1-s and full-tier cases included |
+| M7: pause/resume | **done on `feature/m7-pause-resume`** (10 Dec 2026), awaiting merge into `dev` | met: `hm check --tier full --resume` pauses all 49 cases at up to 7 points each (25/50/90 % of the steps, the first status or setting change and the step after it, the first setting change, mid-hour); all 226 resumed runs, each restored into a freshly opened engine with a scrambled workspace, reproduce the manifest's run hash, steps and last code. Blob format and audit: docs/STATE_FORMAT.md. CLI→WASM restore is M8. |
+| M8: WASM + portable mode | **next** | native portable = WASM hashes |
 | M9: baseline + hardening | — | benchmarks recorded, zero allocations per step |
 
 ## D0 per case
@@ -23,7 +23,7 @@ Filled in from M4 on (`hm check` output): `match`, `differs at step k`, or `—`
 
 | case | status |
 |---|---|
-| all 48 cases (error cases included) | match; listed in `results/d0-baseline.json` |
+| all 49 cases (error cases included) | match, and every paused-and-resumed run matches too; listed in `results/d0-baseline.json` |
 
 ## Set-up time (M3)
 
@@ -61,6 +61,13 @@ The speed-up on the grid comes from one change that keeps the arrays identical: 
 
 ## Log
 
+- 2026-12-10: M7 on `feature/m7-pause-resume`:
+  - **State blob** (`hm_core::state::blob`, docs/STATE_FORMAT.md): versioned little-endian layout with mode, engine version, a model hash (FNV-1a over the model's exact `Debug` text, so the `--set` values count), every `State` field as raw bits, an opaque caller extension and an FNV-1a checksum. Restore checks all of these and every array length. The API is `State::save` / `State::restore`; the `Simulation` wrapper from the plan comes with the WASM API (M8).
+  - **Audit** of EPANET's run-time globals (table in docs/STATE_FORMAT.md): every value a step reads from an earlier one is in `State`, because the solver gets `Model` and `Prepared` read-only. The dead field `State::hydstep` (never read or written) was removed.
+  - **Dumps across a pause:** the `.eor` header gains an optional `resume` field (the hash chain before the pause), so `hm resume` writes the rest of a run whose end record has the whole run's hash. New commands `hm run --pause-at T --save F` and `hm resume --state F`.
+  - **Gate:** `hm check --resume` (now in tools/check.sh). The quick tier gives 158 resumed runs, the full tier 226; all match. The CLI round trip in separate processes (`tests/state_blob.rs`) gives the manifest hash for Net1 and Net3.
+  - **Mutations:** restoring each field from `State::init` instead of the blob breaks the gate for 14 fields. Nine are equivalent by construction (rewritten before read, or constant), as docs/STATE_FORMAT.md explains. `link_r` was not caught at first, because every PCV in the corpus has a minor loss of 0, so PCV settings have no hydraulic effect (`LINK VPCV 20 AT TIME 12` in `valves_all.inp` changes nothing). `corpus/networks/features/pcv_control.inp` (case `feat_pcv_control`, quick) closes that gap: manifest additions only, the 48 entries unchanged, 49/49 identical on every build variant. With it the `link_r` mutation fails.
+  - Also fixed during the gate: pause points are not picked for cases that fail at open.
 - 2026-12-09: M6 on `feature/m6-rules`: `ruletimestep` and `checkrules` (`solver/rules.rs`, a literal port of rules.c's run-time part): premises with AND short-circuit and OR only rescuing a false result, TIME/CLOCKTIME interval tests, the asymmetric 0.001 tolerance, the action list (earlier rule keeps a link on equal priority), and `takeactions` counting only real changes. All 47 existing cases match (**D0**). Mutation runs showed that no case tied priorities or hit the `<=`/`>=` tolerance at exactly the boundary, so `corpus/networks/features/rules_ties_tolerance.inp` adds case `feat_rules_ties_tolerance` (manifest: additions only, the 47 entries unchanged; reproduces on all build variants). With it, flipping the tie-break, making `<=` or `>=` symmetric, and evaluating OR always each break at least one case; reordering actions within a rule is equivalent (each action touches its own link). 48/48 match.
 - 2026-12-08: M5 on `feature/m5-extended-period`: `timestep()` (pattern, report and duration boundaries, tank fill/drain times with C's `ROUND`, control times), `tanklevels`/`tankgrade`, and `nexthyd` for every step (energy for the step, flow balance, clock, report time). All 38 rule-free cases match the manifest on the first run (baseline 38/47); the 9 cases with rules stop cleanly until M6. Mutations of the fill-time rounding, the energy accumulation and the report-time advance each break 5 to 15 cases.
 - 2026-12-08: Review of #10 (planning chat): end-to-end check on 229 random snapshot networks found that on error 110 EPANET runs writehydstat()'s state effect unconditionally (via writehyderr()); 33 networks differed in OldStatus only. Fixed in `hydsolve`; `hm check` now also counts a run-time error (code > 100) for expected-error cases. Two cases added (`feat_random_cm_flowchange`, `feat_ill_conditioned_110`), 47 in total; manifest regenerated (the 45 existing entries unchanged); both match, so the D0 baseline is 8/47.
