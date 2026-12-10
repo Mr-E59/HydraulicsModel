@@ -1,6 +1,6 @@
 # State blob (pause and resume)
 
-M7 of docs/PHASE1_PLAN.md. The engine's complete run state can be saved between two time steps and restored, in this process or another one. The restored run continues bit for bit: its run hash equals an uninterrupted run's. The code is in `crates/hm-core/src/state/blob.rs`; the blob is produced by `State::save` and read by `State::restore`.
+M7 of docs/PHASE1_PLAN.md. The engine's complete run state can be saved between two time steps and restored, in this process or another one, and in a native build or the WASM build (M8). The restored run continues bit for bit: its run hash equals an uninterrupted run's. The code is in `crates/hm-core/src/state/blob.rs`; the blob is produced by `State::save` and read by `State::restore`.
 
 ## Where a run can pause
 
@@ -12,14 +12,14 @@ A run pauses at a step boundary: after `EN_nextH` has advanced the clock and bef
 
 So `State` plus the model is the whole simulation. `hm check --resume` tests both claims: it restores every blob into an engine opened afresh from the input file, and it overwrites the new workspace with NaN and `u32::MAX` (`Workspace::scramble`) before continuing.
 
-## Layout (format version 1)
+## Layout (format version 2)
 
 Little-endian throughout; floats are raw IEEE-754 bits (NaN payloads and the sign of zero survive).
 
 | part | content |
 |---|---|
 | magic | `HMSTATE\0` (8 bytes) |
-| `u32` | format version: 1 |
+| `u32` | format version: 2 (1 was M7's, with the `Debug`-text model hash) |
 | `u8` | determinism mode: 0 = D0, 1 = portable |
 | `u32` + bytes | engine version, e.g. `hm-core 0.1.0 epanet 57d8bd8` |
 | `u64` | model hash (see below) |
@@ -54,7 +54,17 @@ Little-endian throughout; floats are raw IEEE-754 bits (NaN payloads and the sig
 6. every count and array length, against the state the given model initialises;
 7. every status code, and that no bytes trail.
 
-The **model hash** is FNV-1a 64 over the model's `Debug` text, streamed without building the string. Rust prints `f64` in its shortest round-trip form, which is exact and the same on every platform, WASM included, and the model holds no hash maps. So the hash covers every imported value, the `--set` overrides included. A one-ULP change to one pipe length changes it.
+The **model hash** is FNV-1a 64 over the tag `hm-model\0` and a canonical byte encoding of the whole `Model` (`crates/hm-core/src/model/canon.rs`):
+- `f64` as raw IEEE-754 bits, little-endian;
+- integers little-endian at their own width (`usize` as `u64`);
+- `bool` and enum codes as one byte;
+- strings and vectors as a `u64` length followed by the elements;
+- `Option` as a 0/1 byte followed by the value;
+- structs as their fields in declaration order.
+
+Each struct is encoded by destructuring it without `..`, so a new model field does not compile until it is encoded. So the hash covers every imported value, the `--set` overrides included; a one-ULP change to one pipe length changes it.
+
+The encoding depends only on the values, not on how rustc prints them or on field names, so a native build and the WASM build agree, and so do builds before and after a compiler upgrade. M7's version printed the model with `Debug`, which the review of #14 flagged. `tests/state_blob.rs` pins the hash of a test model, so an accidental change to the encoding fails. A deliberate change needs a new format version.
 
 ### The extension
 

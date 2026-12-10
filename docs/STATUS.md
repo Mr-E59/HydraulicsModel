@@ -13,9 +13,9 @@ Update this file in every milestone PR or commit series. Newest first in the log
 | M4: single-period GGA | **done**, merged into `dev` (PRs #7, #9, #10, 8 Dec 2026) | met: step-0 Newton iterations identical; the single-step cases match the manifest |
 | M5: extended period | **done**, merged into `dev` (PR #11, 8 Dec 2026) | met: all 38 cases without rules match the manifest (every step, the timeline, warning codes, energy and flow balance), 1-s cases included; the 9 cases with rules wait for M6 |
 | M6: rules (= D0) | **done**, merged into `dev` (PR #12, 9 Dec 2026) | met: **D0** — all 48 cases match the manifest (run hash, steps, last code), 1-s and full-tier cases included |
-| M7: pause/resume | **done on `feature/m7-pause-resume`** (10 Dec 2026), awaiting merge into `dev` | met: `hm check --tier full --resume` pauses all 49 cases at up to 7 points each (25/50/90 % of the steps, the first status or setting change and the step after it, the first setting change, mid-hour); all 226 resumed runs, each restored into a freshly opened engine with a scrambled workspace, reproduce the manifest's run hash, steps and last code. Blob format and audit: docs/STATE_FORMAT.md. CLI→WASM restore is M8. |
-| M8: WASM + portable mode | **next** | native portable = WASM hashes |
-| M9: baseline + hardening | — | benchmarks recorded, zero allocations per step |
+| M7: pause/resume | **done**, merged into `dev` (PR #14, 10 Dec 2026) | met: `hm check --tier full --resume` pauses all 49 cases at up to 7 points each (25/50/90 % of the steps, the first status or setting change and the step after it, the first setting change, mid-hour); all 226 resumed runs, each restored into a freshly opened engine with a scrambled workspace, reproduce the manifest's run hash, steps and last code. Blob format and audit: docs/STATE_FORMAT.md. CLI→WASM restore is M8. |
+| M8: WASM + portable mode | **done on `feature/m8-wasm-portable`** (10 Dec 2026), awaiting merge into `dev` | met: on all 49 cases (the plan asks for the quick tier), native `--mode portable` and WASM under node give the same steps, run hash and last code, recorded in `results/manifest-portable.json`. In both directions (native → WASM, WASM → native), 82 state blobs restore on the other side and reproduce the run. The module imports nothing and declares no SIMD or relaxed-SIMD. API: docs/WASM_API.md |
+| M9: baseline + hardening | **next** | benchmarks recorded, zero allocations per step |
 
 ## D0 per case
 
@@ -61,6 +61,12 @@ The speed-up on the grid comes from one change that keeps the arrays identical: 
 
 ## Log
 
+- 2026-12-10: M8 on `feature/m8-wasm-portable`:
+  - **Model hash (review of #14):** now a canonical byte encoding of every model field (`model/canon.rs`, exhaustive destructuring) instead of the `Debug` text, so it no longer depends on rustc or on field names. Blob format version 2; a test pins the hash of one model.
+  - **`hm_core::Simulation`** (model, prepared data, state, workspace, mode, libm choice). The engine driver and dump loop moved from hm-cli to the new OS-free crate `hm-run`, re-exported under the old paths, so CLI and WASM run the same code. The dump loop is a steppable `Dumper`.
+  - **`hm-wasm`:** `Session` with `load_inp`, `step`, `heads`, `flows`, `save_state`, `restore_state` and `finish` (`.eor` bytes), exported to JavaScript through two byte buffers, with no imports and no `unsafe` blocks; `tools/wasm/hm.mjs` wraps it. Docs: docs/WASM_API.md.
+  - **Gate:** `tools/wasm/portable_check.mjs`, in tools/check.sh. All 49 cases: native portable = WASM; 82 blob crossings, native → WASM and WASM → native, all reproduce the run. Portable hashes are recorded in `results/manifest-portable.json`; only the three error cases equal their D0 hash, because soft-libm `pow` differs from glibc's in the last bits. A 1-ULP change to `pow` in WASM only fails every case it reaches. The full tier takes about 2¼ min.
+  - **Not done:** a native Windows (MSVC) build checked against the portable manifest. It needs the owner's laptop: build `hm` there, then run `node tools/wasm/portable_check.mjs`.
 - 2026-12-10: M7 on `feature/m7-pause-resume`:
   - **State blob** (`hm_core::state::blob`, docs/STATE_FORMAT.md): versioned little-endian layout with mode, engine version, a model hash (FNV-1a over the model's exact `Debug` text, so the `--set` values count), every `State` field as raw bits, an opaque caller extension and an FNV-1a checksum. Restore checks all of these and every array length. The API is `State::save` / `State::restore`; the `Simulation` wrapper from the plan comes with the WASM API (M8).
   - **Audit** of EPANET's run-time globals (table in docs/STATE_FORMAT.md): every value a step reads from an earlier one is in `State`, because the solver gets `Model` and `Prepared` read-only. The dead field `State::hydstep` (never read or written) was removed.
