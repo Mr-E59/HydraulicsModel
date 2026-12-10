@@ -9,7 +9,12 @@
 //!
 //! Errors carry EPANET's code: 200 for any error in the input lines (EPANET
 //! reads the whole file and reports each one), 252 for an over-long pattern
-//! or curve ID in the counting pass.
+//! or curve ID in the counting pass. With code 200, `ImportError::report_lines`
+//! holds the lines EPANET's `readdata` writes to the report file: for each
+//! error its message (`inperrmsg`, `ruleerrmsg`, or error 214's) and the
+//! echoed input line. A successful read writes nothing to the report file;
+//! what `EN_open` writes after it (the input summary) is derived from the
+//! model by the report writer.
 #![forbid(unsafe_code)]
 
 mod finalize;
@@ -39,15 +44,16 @@ impl ModelSource for InpSource {
             Mode::D0 => &SystemLibm,
             Mode::Portable => &SoftLibm,
         };
-        let err = |(code, sizes): (i32, NetworkSizes)| ImportError {
+        let err = |(code, sizes, report_lines): (i32, NetworkSizes, Vec<Vec<u8>>)| ImportError {
             code,
             section: None,
             line: None,
             message: format!("EPANET input error {code}"),
             sizes,
+            report_lines,
         };
         let p = parser::read(input).map_err(err)?;
-        finalize::finalize(p, libm).map_err(err)
+        finalize::finalize(p, libm).map_err(|(code, sizes)| err((code, sizes, vec![])))
     }
 }
 

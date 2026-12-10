@@ -550,6 +550,11 @@ pub struct ImportError {
     /// The network sizes EPANET holds after the failed `EN_open` (the
     /// oracle writes them into the dump header of an expected-error case).
     pub sizes: NetworkSizes,
+    /// The lines EPANET writes to its report file while reading the input,
+    /// in order, each exactly as passed to `writeline`, i.e. without the
+    /// leading "\n  " (for input errors: one message per error, each
+    /// followed by the echoed input line).
+    pub report_lines: Vec<Vec<u8>>,
 }
 
 /// Element counts as EPANET's `Network` holds them (`Nnodes`, `Nlinks`,
@@ -577,6 +582,7 @@ impl ImportError {
             line: None,
             message: format!("{what} is not implemented yet"),
             sizes: NetworkSizes::default(),
+            report_lines: Vec::new(),
         }
     }
 
