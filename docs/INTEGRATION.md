@@ -1,4 +1,4 @@
-# Integration layer: live control, streaming and bindings (M11–M13)
+# Integration layer: observers, commands and bindings (M11–M12)
 
 Owner's requirement (10–11 Dec 2026): keep full EPANET compatibility (`.inp`, `.out`, `.rpt`, D0), **and** let other applications work with a run while it happens:
 - pause and resume a run;
@@ -6,7 +6,9 @@ Owner's requirement (10–11 Dec 2026): keep full EPANET compatibility (`.inp`, 
 - receive callbacks from language bindings (Python first);
 - send changes back while the run continues (two-way control, e.g. close a valve from a UI).
 
-This document is the design. M11–M13 implement it; their gates are in §10.
+This document is the design. M11 and M12 implement it; their gates are in §10.
+
+**Scope (owner, 11 Dec 2026): the core only provides the interface.** hm gives other software the means to watch a run (observers, Arrow snapshots), steer it (commands between steps, recorded) and embed it (C API, Python, WASM). Anything built *on* that interface is out of scope for the core. The one exception allowed is an **IPC server**: optional, not scheduled, and if built it lives in `plugins/hm-serve` and uses only the public C API (§11 has the sketch). Nothing more: no plugin loader, controller SDK or UI. In real-world use such components would be separate projects.
 
 ## 1. Principles (binding; summarised in CLAUDE.md)
 
@@ -45,9 +47,8 @@ Conclusions:
 |---|---|---|
 | `hm-core` | engine; gains `StepObserver` and `Command` (§4) | nothing new |
 | `hm-stream` (new) | subscriptions, snapshot rings, Arrow encoding (record batches, IPC stream), command log | `hm-core`, `arrow` (minimal features) |
-| `hm-capi` (new) | C ABI: open, run, step, pause, commands, subscriptions; Arrow C Data and C Stream Interface export | `hm-stream` |
+| `hm-capi` (new) | C ABI: open, run, step, pause, commands, subscriptions; Arrow C Data and C Stream Interface export. The one public interface everything else builds on | `hm-stream` |
 | `hm-py` (new) | Python package (PyO3, stable ABI `abi3`); Arrow PyCapsule export | `hm-stream` |
-| `hm-serve` (new) | `hm serve`: control protocol, transports, pacing | `hm-stream` |
 | `hm-wasm` | gains subscriptions: `Float64Array` views; optional Arrow IPC bytes | `hm-stream` (no threads in WASM) |
 
 Pin the `arrow` crate version in one place (workspace dependency) and use only the features needed (`ipc`, `ffi`). Arrow makes frequent major releases, so an upgrade should touch only `hm-stream`.
@@ -119,7 +120,45 @@ Three streams per subscription, each an Arrow schema:
   - An optional EPANET-toolkit-style layer (`getnodevalue`, `setlinkvalue`, `runH`, `nextH`, …) eases porting of existing scripts.
 - **JavaScript (`hm-wasm`):** `Float64Array` views over WASM memory, one per subscribed field and step, plus optional Arrow IPC bytes for `apache-arrow` JS.
 
-**From another process (`hm serve`, M12):**
+## 8. Command recording, replay and D0 (M11)
+
+- Every applied command is appended to the run's command log: simulation time, step number, the command, and the client that sent it.
+- `hm replay --inp NET.inp --commands LOG` reruns a session and must give the same run hash.
+- **Oracle side:** the harness gains `--commands LOG`, applying the same commands through `EN_setlinkvalue`, `EN_setnodevalue` and so on between `EN_nextH` and `EN_runH`. The manifest gains commanded cases. So a run with interactive changes is still bit-identical to EPANET doing the same calls.
+- Random command scripts (time, element, kind, value) join the random-network tests used in reviews.
+
+## 9. Python packaging rules
+
+- **No build-time dependency on NumPy.** EPANET Python tooling compiled against NumPy's 1.x C API stopped working with NumPy 2.0 (its ABI break). hm's package must not have that trap. Data crosses only through the Arrow C Data/Stream Interface (PyCapsule protocol) or the Python buffer protocol.
+- **Python's stable ABI (`abi3`, via PyO3):** one wheel per platform covers all supported Python versions.
+- **Test matrix:** NumPy 1.26 and the latest 2.x, pandas, Polars, PyArrow, and an environment with no NumPy at all.
+
+## 10. Milestones and gates
+
+**M11: observers and commands (`hm-core`, `hm-stream`).**
+- **D0 unchanged:** the full corpus with a recording observer attached gives the manifest's run hashes. `hm check --observe` subscribes to every field of every element.
+- **A recorded stream equals the engine:** the values recorded through `hm-stream` (internal units, f64) equal the `.eor` full dump bit for bit on every case, also across pause and resume.
+- **No allocation per step** with subscriptions attached (the M9 test, extended).
+- **Overhead:** a full subscription (all heads and flows, every step, `record` mode, consumer in-process) adds at most 3% to BWSN2's step time; a `display` subscription with a deliberately slow reader adds at most 1%. Recorded in `docs/BENCHMARKS.md`.
+- **Commands:** `Simulation::apply` for the command set of §4, each with an oracle test.
+- **Replay:** `hm replay` reproduces a recorded command log bit for bit, and the command log is in the state blob, so pause and resume work in commanded runs.
+- **D0 with commands:** the oracle `--commands` option is added; commanded corpus cases are bit-identical to EPANET, and random command scripts on random networks agree with the oracle.
+
+**M12: bindings (`hm-capi`, `hm-py`, `hm-wasm`).**
+- **C API:** open, run, step, pause, commands and subscriptions, with snapshots through the Arrow C Data and C Stream Interface. An example C program receives every step of a corpus case and its values equal the `.eor` dump.
+- **Python:**
+  - the test matrix of §9 passes;
+  - a callback receives each step;
+  - `pyarrow`, `polars` and `numpy.frombuffer` read the data without copying (checked by memory addresses);
+  - commands from Python give the same run hash as the same command log through `hm replay`.
+- **WASM:** subscriptions as `Float64Array` views; native portable and WASM give the same values for a subscribed run.
+
+## 11. Out of scope for the core, and open points
+
+- **Not in M11–M12:** an IPC server, a plugin loader, a controller SDK, UIs. They can all be built on the C API. **Allowed later, if wanted: the IPC server only,** in `plugins/hm-serve` (same repo), using only the public C API. Nothing else is planned; in real-world use, others build such components as separate projects.
+- **For reference, the IPC server as sketched on 10–11 Dec:**
+
+**`hm serve` (allowed in `plugins/hm-serve`; optional, not scheduled):**
 - **Control channel:** JSON messages with request ids and replies: `open`, `run`, `pause`, `resume`, `step {n}`, `run_until {t}`, `set_pacing`, `subscribe`, `unsubscribe`, `command`, `save_state`, `restore_state`, `close`.
 - **Data channel:** one Arrow IPC stream per subscription.
 - **Transports:**
@@ -137,51 +176,6 @@ Three streams per subscription, each an Arrow schema:
   - In memory, the engine stops at the next step boundary.
   - `save_state` writes the M7 blob (with the command log), so a paused run can also be closed and resumed later, in this or another process.
 
-## 8. Command recording, replay and D0 (M13)
-
-- Every applied command is appended to the run's command log: simulation time, step number, the command, and the client that sent it.
-- `hm replay --inp NET.inp --commands LOG` reruns a session and must give the same run hash.
-- **Oracle side:** the harness gains `--commands LOG`, applying the same commands through `EN_setlinkvalue`, `EN_setnodevalue` and so on between `EN_nextH` and `EN_runH`. The manifest gains commanded cases. So a run with interactive changes is still bit-identical to EPANET doing the same calls.
-- Random command scripts (time, element, kind, value) join the random-network tests used in reviews.
-
-## 9. Python packaging rules
-
-- **No build-time dependency on NumPy.** EPANET Python tooling compiled against NumPy's 1.x C API stopped working with NumPy 2.0 (its ABI break). hm's package must not have that trap. Data crosses only through the Arrow C Data/Stream Interface (PyCapsule protocol) or the Python buffer protocol.
-- **Python's stable ABI (`abi3`, via PyO3):** one wheel per platform covers all supported Python versions.
-- **Test matrix:** NumPy 1.26 and the latest 2.x, pandas, Polars, PyArrow, and an environment with no NumPy at all.
-
-## 10. Milestones and gates
-
-**M11: core hooks, `hm-stream`, C API, Python package.**
-- **D0 unchanged:** the full corpus with a recording observer attached gives the manifest's run hashes. `hm check --observe` subscribes to every field of every element.
-- **A recorded stream equals the engine:** the values recorded through `hm-stream` (internal units, f64) equal the `.eor` full dump bit for bit on every case, also across pause and resume.
-- **No allocation per step** with subscriptions attached (the M9 test, extended).
-- **Overhead:** a full subscription (all heads and flows, every step, `record` mode, consumer in-process) adds at most 3% to BWSN2's step time; a `display` subscription with a deliberately slow reader adds at most 1%. Recorded in `docs/BENCHMARKS.md`.
-- **Python:**
-  - the test matrix of §9 passes;
-  - a callback receives each step;
-  - `pyarrow`, `polars` and `numpy.frombuffer` read the data without copying (checked by memory addresses).
-
-**M12: `hm serve`.**
-- **The control protocol works on every transport:**
-  - pause, resume, step and run_until;
-  - save and restore over IPC;
-  - two clients at once;
-  - a client killed mid-stream doesn't stop the run.
-- **A stream recorded over IPC equals the in-process recording** bit for bit.
-- **A slow display client doesn't slow the engine:** within 1% of a run with no client.
-- **Example clients:** a Python client, and a minimal browser page (WebSocket plus `apache-arrow` JS) that shows live heads.
-- **Real-time pacing** keeps to the wall clock within the tolerance stated in the docs.
-
-**M13: commands, recording, replay.**
-- **Commands:** `Simulation::apply` for the command set of §4, each with an oracle test.
-- **Replay:** `hm replay` reproduces recorded sessions bit for bit.
-- **D0 with commands:** the oracle `--commands` option is added, and commanded corpus cases are bit-identical to EPANET.
-- **Random command scripts on random networks** agree with the oracle.
-- **The command log is in the state blob,** so pause and resume work in commanded runs.
-
-## 11. Open points (owner to decide when they come up)
-
-- Whether to build the shared-memory transport in M12, or later.
-- The exact command set, beyond link status and setting, demand and tank level.
-- Whether the EPANET-toolkit-style Python layer is wanted, and how complete it should be.
+- **Open points (owner to decide when they come up):**
+  - the exact command set, beyond link status and setting, demand and tank level;
+  - whether the EPANET-toolkit-style Python layer is wanted, and how complete it should be.
