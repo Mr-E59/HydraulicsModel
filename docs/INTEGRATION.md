@@ -1,0 +1,187 @@
+# Integration layer: live control, streaming and bindings (M11–M13)
+
+Owner's requirement (10–11 Dec 2026): keep full EPANET compatibility (`.inp`, `.out`, `.rpt`, D0), **and** let other applications work with a run while it happens:
+- pause and resume a run;
+- stream results to a display;
+- receive callbacks from language bindings (Python first);
+- send changes back while the run continues (two-way control, e.g. close a valve from a UI).
+
+This document is the design. M11–M13 implement it; their gates are in §10.
+
+## 1. Principles (binding; summarised in CLAUDE.md)
+
+1. **The engine is the only writer.** Observers (callbacks, subscribers, streams) get read-only views or copies. Attaching any number of them never changes a result: the run hash with observers equals the run hash without.
+2. **Commands act only between steps, and every command is recorded.** A command (close a link, change a pump speed, set a demand) is applied after `next_h` and before the next `run_h`, exactly where an EPANET toolkit user would call `EN_setlinkvalue`. Each one is logged with its simulation time. Replaying the log reproduces the run bit for bit, and the oracle can apply the same log through the EPANET API, so commanded runs stay D0-verifiable (§8).
+3. **`hm-core` stays small.** No Arrow, threads, sockets, files or Python in the core. The core only gains the step-boundary hook and the command entry point (§4). Everything else lives in outer crates.
+4. **Binary data path, text only for control.** Results travel as Apache Arrow columnar data. Control messages (load, run, pause, subscribe, commands, replies) are small JSON objects.
+5. **No allocation per step, still.** Snapshot buffers are allocated when a subscription is created, never inside the time loop. The M9 allocation gate is extended to runs with observers attached.
+6. **Stable public order.** Streams and APIs address nodes and links by EPANET index (input order) and ID. If Phase 2 permutes storage internally, a permutation gather restores the public order; apps never see internal order.
+7. **Live means serial.** Interactive and streamed runs step forward in order. Parareal (Phase 3) is for batch runs and is not used when a live client is attached.
+8. **The slow side never slows the engine.** Formatting, networking and other languages run on other threads and read only finished snapshots. Display subscribers drop frames; only a recorder that asks for lossless delivery may make the engine wait (§6).
+
+## 2. Measured costs that drive the design
+
+On BWSN2 size (12,527 nodes, 14,831 links); sandbox measurements (11 Dec 2026, claude.ai project). One 1-s step takes about 1.3 ms in hm (M9).
+
+| Getting one step's heads and flows out | Cost |
+|---|---|
+| copy the arrays (213 KB, f64) | 5.5 µs |
+| convert to f32 | 19 µs |
+| gather 500 chosen nodes | 0.2 µs |
+| Python callback once per step, whole array as a view | 0.07 µs |
+| Python callback once per element (empty body) | 2.1 ms |
+| format every value as text (JSON-like) | 7.7 ms |
+| Arrow IPC message header | ~192 bytes |
+| read one step from an Arrow stream into a zero-copy NumPy view | 3.9 µs |
+
+Conclusions:
+- Moving data in its own shape is nearly free.
+- Reshaping it (text, per-element calls) costs more than the solve. So: whole arrays only, binary only, never per element across a language boundary.
+- Small subscriptions put many steps in one Arrow batch; otherwise the 192-byte header dominates (5 nodes: 184 bytes per 40 bytes of data).
+
+## 3. Crates
+
+| Crate | Role | Depends on |
+|---|---|---|
+| `hm-core` | engine; gains `StepObserver` and `Command` (§4) | nothing new |
+| `hm-stream` (new) | subscriptions, snapshot rings, Arrow encoding (record batches, IPC stream), command log | `hm-core`, `arrow` (minimal features) |
+| `hm-capi` (new) | C ABI: open, run, step, pause, commands, subscriptions; Arrow C Data and C Stream Interface export | `hm-stream` |
+| `hm-py` (new) | Python package (PyO3, stable ABI `abi3`); Arrow PyCapsule export | `hm-stream` |
+| `hm-serve` (new) | `hm serve`: control protocol, transports, pacing | `hm-stream` |
+| `hm-wasm` | gains subscriptions: `Float64Array` views; optional Arrow IPC bytes | `hm-stream` (no threads in WASM) |
+
+Pin the `arrow` crate version in one place (workspace dependency) and use only the features needed (`ipc`, `ffi`). Arrow makes frequent major releases, so an upgrade should touch only `hm-stream`.
+
+## 4. Core additions (`hm-core`)
+
+- **`StepObserver`:** `fn on_step(&mut self, view: &StepView)`, called once after each `run_h` (results of the step) and once after each `next_h` (time advanced). `StepView` borrows the state arrays read-only and carries the time, step length and code. It is called through `&mut dyn`: one call per step, never per element.
+- **Events:** the M10 `RunLog` events (rule and control actions, status changes, warnings) are forwarded to observers as they happen. Events are `Copy` and allocate nothing.
+- **`Command`:** an enum of what the EPANET toolkit allows between steps:
+  - link status;
+  - link setting (pump speed, valve setting, pipe roughness if wanted);
+  - node base demand or demand pattern;
+  - tank level;
+  - emitter coefficient;
+  - pattern and curve values.
+
+  `Simulation::apply(cmd)` validates it and changes the model or state exactly as the corresponding `EN_set*` call does in EPANET 2.3, including its side effects. Doing it at any other point in the cycle is an error.
+- **Determinism notes:**
+  - An `EN_set*` call can change derived data (for example `EN_setlinkvalue` on a pump curve, or tank geometry).
+  - Port only commands whose EPANET semantics are clear. Each command needs a D0 test against the oracle (§8). Record each EPANET quirk found in `docs/EPANET_ISSUES.md`. The existing API quirk (`EN_settimeparam(EN_HYDSTEP)` leaves `Rulestep`) shows these exist.
+  - Model changes from commands are part of the resumable state: the blob extension holds the command log, and restore replays it.
+
+## 5. Data contract (Arrow)
+
+Three streams per subscription, each an Arrow schema:
+
+| Stream | Rows | Columns (subset chosen by the subscriber) |
+|---|---|---|
+| `nodes` | selected nodes in EPANET order | `head`, `pressure`, `demand`, `demand_full`, `emitter_flow`, `leakage_flow`, `tank_volume` (tanks only) |
+| `links` | selected links in EPANET order | `flow`, `velocity`, `headloss`, `status` (uint8 code), `setting`, `energy_power` (pumps) |
+| `events` | one row per event | `t` (int64 s), `kind` (uint8 code), `element` (int32 index), `old`, `new` (f64), `detail` (int32) |
+
+- **One step per batch** for large selections: batch metadata holds `t`, `step`, `tstep` and `code`.
+- **Many steps per batch** for small selections (rows = steps × elements, with columns `t` and `index`), up to a size or time limit the subscriber sets.
+- **Catalog message, sent once before the data:** IDs, element types, units, the status-code and event-code names (Arrow dictionary style), the model hash and the engine version.
+- **Types:**
+  - f64 by default, which is exact, so a recorded stream gives the engine's bits;
+  - f32 on request for displays;
+  - statuses and kinds as uint8 codes.
+- **Units:** values in the model's units, as `EN_getnodevalue` returns them (US or SI from the `.inp`), with a per-subscription option for EPANET's internal units (ft, cfs) for exact comparison with `.eor` dumps. The conversion is one multiply per value and deterministic.
+- **Buffers:** 64-byte aligned and padded, so the ring slots can be exported as Arrow buffers without copying.
+
+## 6. Subscriptions and snapshots
+
+- **What a subscription chooses:**
+  - elements;
+  - fields;
+  - rate: every step, every N simulated seconds, or at most F frames per wall-clock second;
+  - precision;
+  - batching;
+  - delivery mode.
+- **Snapshot ring:** at the end of each step, `hm-stream` copies the selected fields into the next slot of a preallocated ring: a gather for chosen elements, a block copy for all. Readers only read slots the engine has finished; a slot is reused only after every reader has released it.
+- **Delivery modes:**
+  - `display` (default): lossy, newest wins. If a reader falls behind, intermediate slots are skipped and the reader is told how many.
+  - `record`: lossless. If the ring is full, the engine waits. Use it only for recorders that must keep every step, and expect it to slow the run to the recorder's speed.
+- **Change-only fields:** status, setting and event streams can send only changes since the previous message. The catalog says which fields are change-only.
+
+## 7. Connecting
+
+**In the same process:**
+- **C API (`hm-capi`):**
+  - functions to open, run, step, pause, apply commands and subscribe;
+  - callbacks are C function pointers called on a reader thread with an `ArrowArray` and `ArrowSchema` (Arrow C Data Interface), or pulled through an `ArrowArrayStream` (C Stream Interface).
+  - The structs are the ones from the Arrow specification, copied into our header; no Arrow library is needed by C callers.
+- **Python (`hm-py`):**
+  - Snapshot and stream objects implement `__arrow_c_array__` and `__arrow_c_stream__` (Arrow PyCapsule Interface), so PyArrow, Polars, DuckDB, pandas (ArrowDtype) and nanoarrow take them without copying.
+  - Callbacks are Python callables receiving such objects, once per delivered step or batch.
+  - A buffer-protocol fallback gives `memoryview`s that `numpy.frombuffer` reads, for users with no Arrow library.
+  - An optional EPANET-toolkit-style layer (`getnodevalue`, `setlinkvalue`, `runH`, `nextH`, …) eases porting of existing scripts.
+- **JavaScript (`hm-wasm`):** `Float64Array` views over WASM memory, one per subscribed field and step, plus optional Arrow IPC bytes for `apache-arrow` JS.
+
+**From another process (`hm serve`, M12):**
+- **Control channel:** JSON messages with request ids and replies: `open`, `run`, `pause`, `resume`, `step {n}`, `run_until {t}`, `set_pacing`, `subscribe`, `unsubscribe`, `command`, `save_state`, `restore_state`, `close`.
+- **Data channel:** one Arrow IPC stream per subscription.
+- **Transports:**
+  - Unix domain socket (Linux, WSL);
+  - Windows named pipe;
+  - TCP on localhost;
+  - WebSocket for browser UIs.
+
+  A shared-memory ring for same-machine clients is an optional later addition: the Arrow buffers can live in shared memory and be read with no copy.
+- **Pacing:**
+  - `free` (as fast as possible);
+  - `realtime ×k` (k simulated seconds per wall second);
+  - `step` (only on request).
+- **Pause:**
+  - In memory, the engine stops at the next step boundary.
+  - `save_state` writes the M7 blob (with the command log), so a paused run can also be closed and resumed later, in this or another process.
+
+## 8. Command recording, replay and D0 (M13)
+
+- Every applied command is appended to the run's command log: simulation time, step number, the command, and the client that sent it.
+- `hm replay --inp NET.inp --commands LOG` reruns a session and must give the same run hash.
+- **Oracle side:** the harness gains `--commands LOG`, applying the same commands through `EN_setlinkvalue`, `EN_setnodevalue` and so on between `EN_nextH` and `EN_runH`. The manifest gains commanded cases. So a run with interactive changes is still bit-identical to EPANET doing the same calls.
+- Random command scripts (time, element, kind, value) join the random-network tests used in reviews.
+
+## 9. Python packaging rules
+
+- **No build-time dependency on NumPy.** EPANET Python tooling compiled against NumPy's 1.x C API stopped working with NumPy 2.0 (its ABI break). hm's package must not have that trap. Data crosses only through the Arrow C Data/Stream Interface (PyCapsule protocol) or the Python buffer protocol.
+- **Python's stable ABI (`abi3`, via PyO3):** one wheel per platform covers all supported Python versions.
+- **Test matrix:** NumPy 1.26 and the latest 2.x, pandas, Polars, PyArrow, and an environment with no NumPy at all.
+
+## 10. Milestones and gates
+
+**M11: core hooks, `hm-stream`, C API, Python package.**
+- **D0 unchanged:** the full corpus with a recording observer attached gives the manifest's run hashes. `hm check --observe` subscribes to every field of every element.
+- **A recorded stream equals the engine:** the values recorded through `hm-stream` (internal units, f64) equal the `.eor` full dump bit for bit on every case, also across pause and resume.
+- **No allocation per step** with subscriptions attached (the M9 test, extended).
+- **Overhead:** a full subscription (all heads and flows, every step, `record` mode, consumer in-process) adds at most 3% to BWSN2's step time; a `display` subscription with a deliberately slow reader adds at most 1%. Recorded in `docs/BENCHMARKS.md`.
+- **Python:**
+  - the test matrix of §9 passes;
+  - a callback receives each step;
+  - `pyarrow`, `polars` and `numpy.frombuffer` read the data without copying (checked by memory addresses).
+
+**M12: `hm serve`.**
+- **The control protocol works on every transport:**
+  - pause, resume, step and run_until;
+  - save and restore over IPC;
+  - two clients at once;
+  - a client killed mid-stream doesn't stop the run.
+- **A stream recorded over IPC equals the in-process recording** bit for bit.
+- **A slow display client doesn't slow the engine:** within 1% of a run with no client.
+- **Example clients:** a Python client, and a minimal browser page (WebSocket plus `apache-arrow` JS) that shows live heads.
+- **Real-time pacing** keeps to the wall clock within the tolerance stated in the docs.
+
+**M13: commands, recording, replay.**
+- **Commands:** `Simulation::apply` for the command set of §4, each with an oracle test.
+- **Replay:** `hm replay` reproduces recorded sessions bit for bit.
+- **D0 with commands:** the oracle `--commands` option is added, and commanded corpus cases are bit-identical to EPANET.
+- **Random command scripts on random networks** agree with the oracle.
+- **The command log is in the state blob,** so pause and resume work in commanded runs.
+
+## 11. Open points (owner to decide when they come up)
+
+- Whether to build the shared-memory transport in M12, or later.
+- The exact command set, beyond link status and setting, demand and tank level.
+- Whether the EPANET-toolkit-style Python layer is wanted, and how complete it should be.
