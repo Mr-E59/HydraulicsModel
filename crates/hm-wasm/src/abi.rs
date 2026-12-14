@@ -94,7 +94,8 @@ pub extern "C" fn hm_version() -> i32 {
 }
 
 /// `load_inp`. The input buffer holds the `.inp` text (`text_len` bytes),
-/// then optional `KEY=VALUE` settings, one per line. `level`: 0 = hashes,
+/// then optional `KEY=VALUE` settings, one per line, then optionally a line
+/// `--commands` and a command log (docs/COMMANDS.md). `level`: 0 = hashes,
 /// 1 = full arrays in the dump. Returns 0; an input or set-up error is not
 /// a failure (see `hm_open_error`).
 #[unsafe(no_mangle)]
@@ -108,8 +109,13 @@ pub extern "C" fn hm_load(text_len: u32, level: u32) -> i32 {
         let n = (text_len as usize).min(i.len());
         let (text, rest) = i.split_at(n);
         let rest = std::str::from_utf8(rest).map_err(|_| "settings are not UTF-8".to_string())?;
-        let settings: Vec<&str> = rest.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
-        Session::load_inp(text, &settings, level)
+        // settings, then optionally a `--commands` line and a command log
+        let (sets, commands) = match rest.split_once("--commands\n") {
+            Some((a, b)) => (a, b),
+            None => (rest, ""),
+        };
+        let settings: Vec<&str> = sets.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+        Session::load_inp_with(text, &settings, commands, level)
     });
     LAST.with_borrow_mut(|l| *l = None);
     match r {

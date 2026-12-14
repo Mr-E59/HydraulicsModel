@@ -30,7 +30,7 @@ use std::fmt;
 /// File magic.
 pub const MAGIC: &[u8; 8] = b"HMSTATE\0";
 /// Layout version; bump on any change to the layout or to what a field means.
-pub const FORMAT_VERSION: u32 = 3;
+pub const FORMAT_VERSION: u32 = 4;
 /// The engine that wrote the blob. A state is only meaningful to the engine
 /// version (and the EPANET commit it reproduces) that produced it.
 pub const ENGINE_VERSION: &str = concat!("hm-core ", env!("CARGO_PKG_VERSION"), " epanet 57d8bd8");
@@ -213,6 +213,13 @@ impl State {
     /// verbatim and returned by [`State::restore`]; callers keep their own
     /// run bookkeeping there (the CLI keeps the dump's hash chain).
     pub fn save(&self, m: &Model, mode: Mode, ext: &[u8]) -> Vec<u8> {
+        self.save_hashed(m, model_hash(m), mode, ext)
+    }
+
+    /// [`State::save`] with the model hash given: a commanded run stores
+    /// the hash of the model as imported, before any command changed it
+    /// (the commands are replayed on restore).
+    pub fn save_hashed(&self, m: &Model, hash: u64, mode: Mode, ext: &[u8]) -> Vec<u8> {
         // Destructured without `..`: a new State field fails to compile here
         // until it is written to the blob.
         let State {
@@ -244,7 +251,7 @@ impl State {
         e.u32(FORMAT_VERSION);
         e.u8(mode_code(mode));
         e.bytes(ENGINE_VERSION.as_bytes());
-        e.u64(model_hash(m));
+        e.u64(hash);
         for n in counts(m) {
             e.len(n);
         }
@@ -314,6 +321,18 @@ impl State {
     /// as for the run, in the same mode. Returns the state and the caller's
     /// extension bytes.
     pub fn restore(m: &Model, p: &Prepared, mode: Mode, blob: &[u8]) -> Result<(State, Vec<u8>), BlobError> {
+        Self::restore_hashed(m, p, model_hash(m), mode, blob)
+    }
+
+    /// [`State::restore`] checking the blob against a given model hash
+    /// (see [`State::save_hashed`]).
+    pub fn restore_hashed(
+        m: &Model,
+        p: &Prepared,
+        hash: u64,
+        mode: Mode,
+        blob: &[u8],
+    ) -> Result<(State, Vec<u8>), BlobError> {
         if blob.len() < MAGIC.len() + 8 || &blob[..MAGIC.len()] != MAGIC {
             return Err(BlobError::Malformed("no HMSTATE magic".into()));
         }
@@ -333,7 +352,7 @@ impl State {
         if ev != ENGINE_VERSION.as_bytes() {
             return Err(BlobError::EngineVersion(String::from_utf8_lossy(ev).into_owned()));
         }
-        if d.u64("model hash")? != model_hash(m) {
+        if d.u64("model hash")? != hash {
             return Err(BlobError::Model);
         }
         for (n, what) in counts(m).into_iter().zip(["nodes", "links", "tanks", "pumps"]) {

@@ -31,6 +31,7 @@ use crate::dump::{
 };
 use crate::engine;
 use crate::epanet_files::{EpanetFiles, EpanetPaths};
+use crate::observe::Recording;
 use hm_core::Mode;
 use hm_oracle_format::{ArrayData, Level, StepArray, read_summary};
 use serde_json::{Value, json};
@@ -68,6 +69,10 @@ pub struct CheckOptions {
     pub epanet_files: bool,
     /// The oracle's files (`tools/run_cases.py --epanet-files`).
     pub epanet_ref: PathBuf,
+    /// Also record every run (resumed runs too) through an `hm-stream`
+    /// subscription to every field of every element, and require the
+    /// hashes rebuilt from the stream to equal the manifest's (M11).
+    pub observe: bool,
 }
 
 impl CheckOptions {
@@ -85,6 +90,7 @@ impl CheckOptions {
             resume: false,
             epanet_files: false,
             epanet_ref: "results/runs/epanet".into(),
+            observe: false,
         }
     }
 
@@ -208,8 +214,9 @@ fn write_baseline(p: &Path, names: &BTreeSet<String>) -> Result<(), String> {
     fs::write(p, s).map_err(|e| format!("{}: {e}", p.display()))
 }
 
-/// A case's input bytes, its path relative to the root, and its settings.
-type CaseInput = (Vec<u8>, String, Vec<(String, String)>);
+/// A case's input bytes, its path relative to the root, its settings and
+/// its command log (M11; empty if none).
+type CaseInput = (Vec<u8>, String, Vec<(String, String)>, String);
 
 fn open_case(o: &CheckOptions, c: &Value) -> Result<CaseInput, Status> {
     let inp_rel = format!("corpus/{}", c["inp"].as_str().unwrap_or(""));
@@ -219,7 +226,52 @@ fn open_case(o: &CheckOptions, c: &Value) -> Result<CaseInput, Status> {
     for s in c["set"].as_array().into_iter().flatten() {
         settings.push(engine::parse_setting(s.as_str().unwrap_or("")).map_err(Status::Failed)?);
     }
-    Ok((input, inp_rel, settings))
+    let commands = match c["commands"].as_str() {
+        Some(f) => fs::read_to_string(o.root.join("corpus").join(f))
+            .map_err(|e| Status::MissingInput(format!("corpus/{f}: {e}")))?,
+        None => String::new(),
+    };
+    Ok((input, inp_rel, settings, commands))
+}
+
+/// Give a source the case's commands, if any.
+fn set_commands(src: &mut dyn DumpSource, commands: &str) -> Result<(), Status> {
+    if commands.is_empty() {
+        return Ok(());
+    }
+    src.set_commands(commands).map_err(Status::Failed)
+}
+
+/// The command codes must equal the oracle's (manifest `command_codes`).
+fn check_command_codes(src: &dyn DumpSource, commands: &str, m: &Value, from: usize) -> Status {
+    if commands.is_empty() {
+        return Status::Match;
+    }
+    let got = match src.command_codes() {
+        Ok(c) => c,
+        Err(e) => return Status::Failed(e),
+    };
+    let want: Vec<i64> = m["command_codes"].as_array().into_iter().flatten().filter_map(|v| v.as_i64()).collect();
+    let want = want.get(from..).unwrap_or(&[]);
+    let got: Vec<i64> = got.iter().map(|&c| c as i64).collect();
+    if got == want { Status::Match } else { Status::Differs(format!("command codes {got:?}, the oracle's {want:?}")) }
+}
+
+/// The recorded stream must give the manifest's hashes.
+fn check_recording(rec: Result<hm_stream::recorder::EorRecorder, String>, m: &Value) -> Status {
+    let rec = match rec {
+        Ok(r) => r,
+        Err(e) => return Status::Failed(format!("observer: {e}")),
+    };
+    let got = format!("{:016x}", rec.run_hash);
+    let want = m["run_hash"].as_str().unwrap_or("");
+    if got != want || Some(rec.steps as u64) != m["steps"].as_u64() {
+        return Status::Differs(format!(
+            "recorded stream: run hash {got} over {} steps, expected {want} over {}",
+            rec.steps, m["steps"]
+        ));
+    }
+    Status::Match
 }
 
 /// A state saved during the run, and why that step was chosen.
@@ -293,13 +345,26 @@ fn run_case(o: &CheckOptions, c: &Value, m: Option<&Value>) -> (Status, usize) {
     let Some(m) = m else {
         return (Status::Failed("not in the manifest".into()), 0);
     };
-    let (input, inp_rel, settings) = match open_case(o, c) {
+    let (input, inp_rel, settings, commands) = match open_case(o, c) {
         Ok(x) => x,
         Err(s) => return (s, 0),
     };
     let mut src = match engine::open(&input, &settings, Mode::D0) {
         Ok(s) => s,
         Err(u) => return (Status::NotRun(u.to_string()), 0),
+    };
+    if src.codes().fatal().is_none()
+        && let Err(s) = set_commands(src.as_mut(), &commands)
+    {
+        return (s, 0);
+    }
+    let recording = if o.observe && src.codes().fatal().is_none() {
+        match Recording::attach(src.as_mut(), None) {
+            Ok(r) => Some(r),
+            Err(e) => return (Status::Failed(e), 0),
+        }
+    } else {
+        None
     };
     let out_dir = o.path(&o.out_dir);
     if let Err(e) = fs::create_dir_all(&out_dir) {
@@ -386,6 +451,7 @@ fn run_case(o: &CheckOptions, c: &Value, m: Option<&Value>) -> (Status, usize) {
     if let Some(e) = copy_err {
         return (Status::Failed(e), 0);
     }
+    let recorded = recording.map(|r| r.finish(src.as_mut()));
     let last_code = match &r {
         Ok(end) => end.last_code,
         Err(_) => 0,
@@ -404,6 +470,14 @@ fn run_case(o: &CheckOptions, c: &Value, m: Option<&Value>) -> (Status, usize) {
         Err(e) => return (Status::Failed(e.to_string()), 0),
     }
     let mut status = compare(&out, m);
+    if status == Status::Match {
+        status = check_command_codes(src.as_ref(), &commands, m, 0);
+    }
+    if status == Status::Match
+        && let Some(r) = recorded
+    {
+        status = check_recording(r, m);
+    }
     if status == Status::Match
         && let Some(p) = &paths.out
     {
@@ -419,7 +493,7 @@ fn run_case(o: &CheckOptions, c: &Value, m: Option<&Value>) -> (Status, usize) {
     }
     let mut resumed = 0;
     for p in &picker.pauses {
-        match resume_case(o, &input, &opts, p, m, &paths) {
+        match resume_case(o, &input, &opts, p, m, &paths, &commands) {
             Status::Match => resumed += 1,
             s => {
                 let d = format!("resumed at step {} ({}): {s}", p.step, p.why);
@@ -460,11 +534,15 @@ fn resume_case(
     p: &Pause,
     m: &Value,
     paths: &EpanetPaths,
+    commands: &str,
 ) -> Status {
     let mut src = match engine::open(input, &opts.settings, Mode::D0) {
         Ok(s) => s,
         Err(u) => return Status::NotRun(u.to_string()),
     };
+    if let Err(s) = set_commands(src.as_mut(), commands) {
+        return s;
+    }
     let ext = match src.restore_state(&p.blob) {
         Ok(e) => e,
         Err(e) => return Status::Failed(format!("restore at step {}: {e}", p.step)),
@@ -476,6 +554,22 @@ fn resume_case(
     if chain.step != p.step {
         return Status::Failed(format!("blob saved at step {} says step {}", p.step, chain.step));
     }
+    // commands applied before the pause came back with the blob's log
+    // (failed ones included: the codes are per script line)
+    let applied_before = match src.simulation() {
+        Some(sim) if !commands.is_empty() => hm_core::command::parse_log(sim.model(), commands)
+            .map(|v| v.iter().filter(|r| r.step < chain.step as u64).count())
+            .unwrap_or(0),
+        _ => 0,
+    };
+    let recording = if o.observe {
+        match Recording::attach(src.as_mut(), Some(chain)) {
+            Ok(r) => Some(r),
+            Err(e) => return Status::Failed(e),
+        }
+    } else {
+        None
+    };
     let parts = partial_paths(paths, p.step);
     let files = if o.epanet_files {
         match EpanetFiles::resume(parts.clone(), src.as_mut(), ext_extra(&ext), Mode::D0) {
@@ -506,12 +600,21 @@ fn resume_case(
         Ok(end) => end,
         Err(e) => return Status::Failed(e.to_string()),
     };
+    let recorded = recording.map(|r| r.finish(src.as_mut()));
     if let Some(f) = files.into_inner()
         && let Err(e) = f.finish(src.as_mut(), end.last_code)
     {
         return Status::Failed(e);
     }
     let mut status = compare(&out, m);
+    if status == Status::Match {
+        status = check_command_codes(src.as_ref(), commands, m, applied_before);
+    }
+    if status == Status::Match
+        && let Some(r) = recorded
+    {
+        status = check_recording(r, m);
+    }
     let name = &opts.case;
     if status == Status::Match
         && let Some(p) = &parts.out

@@ -97,7 +97,7 @@
    "nodes": 11,
    "links": 13,
    "eor_sha256": "99923a6b37ad40d0c7335f8c54fad352488126a5a7ba9fa2e8ce9efbd180f2ac",
-   "seconds": 0.308
+   "seconds": 0.281
   },
   {
    "case": "net1_1s_inp",
@@ -114,7 +114,7 @@
    "nodes": 11,
    "links": 13,
    "eor_sha256": "48ff5ac789627b8d0fd80ad4a8ef15360b304ad4ff5840c1e679f3b552d365b3",
-   "seconds": 0.362
+   "seconds": 0.348
   },
   {
    "case": "net3_1s",
@@ -134,7 +134,7 @@
    "nodes": 97,
    "links": 119,
    "eor_sha256": "b1334a6912098b74393769633ddb4f750131d3ed9cbf179400f4da444a225155",
-   "seconds": 1.044
+   "seconds": 1.385
   },
   {
    "case": "coverage_1s",
@@ -154,7 +154,7 @@
    "nodes": 9,
    "links": 18,
    "eor_sha256": "ee9bac08a0ec7cedaceb23104b228bff75e33c15ed9e2bbbef52e3641f57816d",
-   "seconds": 0.508
+   "seconds": 0.467
   },
   {
    "case": "coverage_dw",
@@ -191,7 +191,7 @@
    "nodes": 14,
    "links": 23,
    "eor_sha256": "fe4915ca31071142cc92ac9f6c2a60a9089a784752898a4af647b877317d1738",
-   "seconds": 0.757
+   "seconds": 0.768
   },
   {
    "case": "ky12_snapshot",
@@ -208,7 +208,7 @@
    "nodes": 2355,
    "links": 2463,
    "eor_sha256": "612e95c33c5e98ed09a63b43f1da74c7bbed84309231506067f1f138636c4642",
-   "seconds": 0.012
+   "seconds": 0.017
   },
   {
    "case": "ky12_24h",
@@ -227,7 +227,7 @@
    "nodes": 2355,
    "links": 2463,
    "eor_sha256": "936534a38f419c02b54b2bd6d94fc687fa4fa8c3a43458603af2a7848a58e5ee",
-   "seconds": 0.071
+   "seconds": 0.07
   },
   {
    "case": "nw_model_snapshot",
@@ -244,7 +244,7 @@
    "nodes": 8569,
    "links": 9982,
    "eor_sha256": "dd3c08e69185f4e3125326d85cf25794ddbb69700f820cba3e45ffe35dca2778",
-   "seconds": 0.088
+   "seconds": 0.106
   },
   {
    "case": "nw_model_24h",
@@ -263,7 +263,7 @@
    "nodes": 8569,
    "links": 9982,
    "eor_sha256": "be267bc3a1d5d4e5f4a2497aeed81f0b61ba395ee311e6977c95d904e41bf453",
-   "seconds": 0.15
+   "seconds": 0.142
   },
   {
    "case": "pacific_city",
@@ -280,7 +280,7 @@
    "nodes": 8724,
    "links": 9660,
    "eor_sha256": "9260c5d627c64eedbd846734f44b2344c3028bc4ac186221a0312342ab9b0dc9",
-   "seconds": 1.035
+   "seconds": 1.118
   },
   {
    "case": "bwsn2",
@@ -297,7 +297,7 @@
    "nodes": 12527,
    "links": 14831,
    "eor_sha256": "a811051efae46b5f3346f2271d75a09e977ca119150850c899d3ee202249d3e2",
-   "seconds": 0.386
+   "seconds": 0.454
   },
   {
    "case": "bwsn2_r100",
@@ -314,7 +314,7 @@
    "nodes": 12527,
    "links": 14831,
    "eor_sha256": "b03cb0ae3d78a3311f63b326332d6b89c3a8537afc6f07d6335f878d73657d0d",
-   "seconds": 0.375
+   "seconds": 0.433
   },
   {
    "case": "grid57460",
@@ -331,7 +331,7 @@
    "nodes": 28900,
    "links": 57460,
    "eor_sha256": "ee65601f25fe830892fc4347e45815252d3c0bef5b85bbcbf1fd0069edd9bc02",
-   "seconds": 12.982
+   "seconds": 12.991
   },
   {
    "case": "ltown_7d",
@@ -369,7 +369,7 @@
    "nodes": 2355,
    "links": 2463,
    "eor_sha256": "65e000225142c1fae03cbce287b5749a3fe1bf2fd605bab7e3e8224ddaad9cd2",
-   "seconds": 0.806
+   "seconds": 0.894
   },
   {
    "case": "bwsn2_r100_1s_1h",
@@ -390,7 +390,7 @@
    "nodes": 12527,
    "links": 14831,
    "eor_sha256": "b7c2329e7e8dc2593fee9ff816b11e084c1557ac67f2f5cace87d7f83d824132",
-   "seconds": 7.407
+   "seconds": 8.548
   },
   {
    "case": "ltown_1s_6h",
@@ -411,7 +411,7 @@
    "nodes": 785,
    "links": 909,
    "eor_sha256": "0932bca271d4d5e2ce66af23af7cdfab55225106829c3d89bb763a831b0573a8",
-   "seconds": 1.801
+   "seconds": 1.998
   },
   {
    "case": "pacific_1s_1h",
@@ -432,7 +432,7 @@
    "nodes": 8724,
    "links": 9660,
    "eor_sha256": "6409a318015de81e9652962a9aa6249d5642050b633e62cd5c9407d267071389",
-   "seconds": 5.065
+   "seconds": 5.822
   },
   {
    "case": "exnet_raw",
@@ -449,7 +449,7 @@
    "nodes": 1894,
    "links": 2467,
    "eor_sha256": "b3d1cc6878ad63f6cb111913b4bf0a25aa3f7aa1031948f38f4ef018a849e8ec",
-   "seconds": 0.006
+   "seconds": 0.009
   },
   {
    "case": "exnet_fixed",
@@ -466,7 +466,7 @@
    "nodes": 1894,
    "links": 2467,
    "eor_sha256": "c153a88c6cd8d7a95e873650cb1e6f03bebc1d7db7ac62ee69c3b30d8a7909a2",
-   "seconds": 0.007
+   "seconds": 0.011
   },
   {
    "case": "feat_valves_all",
@@ -500,7 +500,7 @@
    "nodes": 12,
    "links": 15,
    "eor_sha256": "c634ef9b21e3cb51dbcfd08bf5d5ecd40049b864e26f8a8b133d962af2529b0f",
-   "seconds": 0.003
+   "seconds": 0.004
   },
   {
    "case": "feat_pumps_trials3",
@@ -534,7 +534,7 @@
    "nodes": 12,
    "links": 15,
    "eor_sha256": "29c285a30bc233e627ebfe57f825296e4a4c2817a625d9f909aad4bee6d1edfb",
-   "seconds": 0.002
+   "seconds": 0.003
   },
   {
    "case": "feat_isolation",
@@ -551,7 +551,7 @@
    "nodes": 7,
    "links": 6,
    "eor_sha256": "fb95fc10625ed71d9f0967ed8089688f1dd1f8dcfc6155d2f882fff8df1af316",
-   "seconds": 0.002
+   "seconds": 0.004
   },
   {
    "case": "feat_timing_rules",
@@ -585,7 +585,7 @@
    "nodes": 18,
    "links": 22,
    "eor_sha256": "8a951ea8d7c6556518e3fa24c9e2a20dfaefe5ce9af43bfc6ac8f447ed7fdf52",
-   "seconds": 0.003
+   "seconds": 0.004
   },
   {
    "case": "feat_units_afd",
@@ -602,7 +602,7 @@
    "nodes": 9,
    "links": 8,
    "eor_sha256": "a94f441831cf8655622d2f48ba23ac4af526405f9e81ad9ae9c274987760fa98",
-   "seconds": 0.002
+   "seconds": 0.003
   },
   {
    "case": "feat_units_cfs",
@@ -619,7 +619,7 @@
    "nodes": 9,
    "links": 8,
    "eor_sha256": "a2eae8f0b6c0cadd6fac7b7c59e42987b9958c4b1ca97c6d0d0ced470fc606de",
-   "seconds": 0.002
+   "seconds": 0.003
   },
   {
    "case": "feat_units_cmd",
@@ -636,7 +636,7 @@
    "nodes": 9,
    "links": 8,
    "eor_sha256": "b7c2882547351dfe9c924ec5208e1f690fc4c13d4494d1ddf230203cb205c4f0",
-   "seconds": 0.002
+   "seconds": 0.003
   },
   {
    "case": "feat_units_cmh",
@@ -653,7 +653,7 @@
    "nodes": 9,
    "links": 8,
    "eor_sha256": "c4cba49abe2a63ae1e466594fbedc868ab7e5d88b5d98804c016dfded5e2be01",
-   "seconds": 0.002
+   "seconds": 0.004
   },
   {
    "case": "feat_units_cms",
@@ -670,7 +670,7 @@
    "nodes": 9,
    "links": 8,
    "eor_sha256": "4c394a89df687e86b206c988f0840e427e2df9d317c0724f358aad7d7a4b712d",
-   "seconds": 0.002
+   "seconds": 0.003
   },
   {
    "case": "feat_units_gpm",
@@ -687,7 +687,7 @@
    "nodes": 9,
    "links": 8,
    "eor_sha256": "44631379dbd9c4e4cd47ba4a61072fe17730728899ee174ccf40024941afaf42",
-   "seconds": 0.002
+   "seconds": 0.004
   },
   {
    "case": "feat_units_imgd",
@@ -704,7 +704,7 @@
    "nodes": 9,
    "links": 8,
    "eor_sha256": "69e2f1a7b6b28d596fa9ecaa1438664b22893a81392f766e87d58754e938b759",
-   "seconds": 0.002
+   "seconds": 0.007
   },
   {
    "case": "feat_units_lpm",
@@ -721,7 +721,7 @@
    "nodes": 9,
    "links": 8,
    "eor_sha256": "fa213082c6e707c7a0da337c0661c241680cd42a77495f3447cae38864a042de",
-   "seconds": 0.002
+   "seconds": 0.003
   },
   {
    "case": "feat_units_lps",
@@ -738,7 +738,7 @@
    "nodes": 9,
    "links": 8,
    "eor_sha256": "09dce3185dd483fb639a3c6a0b7750ca668b4530dbd8101a237608a1fc7b046a",
-   "seconds": 0.002
+   "seconds": 0.003
   },
   {
    "case": "feat_units_mgd",
@@ -755,7 +755,7 @@
    "nodes": 9,
    "links": 8,
    "eor_sha256": "ec91f643204c7c0da189bf636a4cfae35a3d9581c2be343f335c7d6082b9c9a0",
-   "seconds": 0.002
+   "seconds": 0.004
   },
   {
    "case": "feat_units_mld",
@@ -772,7 +772,7 @@
    "nodes": 9,
    "links": 8,
    "eor_sha256": "c6ba40240b318fbec2fcf106d0fb8c1ba33c954e3e673aa091e40f5a0c6ffe6b",
-   "seconds": 0.002
+   "seconds": 0.003
   },
   {
    "case": "feat_valves_all_1s_6h",
@@ -793,7 +793,7 @@
    "nodes": 21,
    "links": 23,
    "eor_sha256": "77f4094a5cca0d24d633865a6ce79c0466d384d3befb9b55f51e3d11eee11e14",
-   "seconds": 0.12
+   "seconds": 0.077
   },
   {
    "case": "feat_timing_rules_1s_6h",
@@ -814,7 +814,7 @@
    "nodes": 11,
    "links": 14,
    "eor_sha256": "31a206a3638308282a23ed44ad0b4ba154932bcfb6b919f374090d787d607723",
-   "seconds": 0.085
+   "seconds": 0.067
   },
   {
    "case": "feat_random_cm_flowchange",
@@ -848,7 +848,7 @@
    "nodes": 31,
    "links": 32,
    "eor_sha256": "51f45cdd0e3a46a0ecfb8bb495249bd2477f496683242c8100b134151e3e94ae",
-   "seconds": 0.002
+   "seconds": 0.003
   },
   {
    "case": "feat_rules_ties_tolerance",
@@ -933,7 +933,7 @@
    "nodes": 14,
    "links": 16,
    "eor_sha256": "7eea676727c9ecf30f4dcb4a24c42df5a0a2ba44ffa339118c4255ed63d32016",
-   "seconds": 0.004
+   "seconds": 0.003
   },
   {
    "case": "feat_report_maximum",
@@ -950,7 +950,7 @@
    "nodes": 14,
    "links": 16,
    "eor_sha256": "2dfe89b1b2cc0fb30d0fce2144eaaaa233a8cb89dac86e7f4bcca24037c75da3",
-   "seconds": 0.004
+   "seconds": 0.003
   },
   {
    "case": "feat_report_range",
@@ -967,7 +967,7 @@
    "nodes": 14,
    "links": 16,
    "eor_sha256": "9eb1cee20e06666a0cc19bf06e3ebf577dc9dd55f89ef069aeb9cb014064d860",
-   "seconds": 0.004
+   "seconds": 0.003
   },
   {
    "case": "feat_tank_levels",
@@ -1001,7 +1001,237 @@
    "nodes": 9,
    "links": 10,
    "eor_sha256": "d0d024b0f04e270ce08b75f0e6934517310787527a6316639b889119339b2384",
-   "seconds": 0.002
+   "seconds": 0.003
+  },
+  {
+   "case": "net1_commands",
+   "input": "networks/Net1.inp",
+   "input_sha256": "7dc5446f381d1c788ac144860da79e443bff2d80bacf7ed3cc5669a41f92beeb",
+   "set": [],
+   "steps": 27,
+   "run_hash": "c320f3f2b90c822e",
+   "last_warning": 6,
+   "open_error": 0,
+   "openh_error": 0,
+   "error": 0,
+   "expected_error": false,
+   "nodes": 11,
+   "links": 13,
+   "eor_sha256": "f08c5c1b71e20146486211267821e446807715c18d087f69b783305b552cae2a",
+   "seconds": 0.004,
+   "commands": "commands/net1.cmd",
+   "commands_sha256": "310e2d29cfa654354659673da96f2138b3cc1e4a9d4b2beebe09c41ea55f5754",
+   "command_codes": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    225,
+    204,
+    211,
+    0,
+    253
+   ]
+  },
+  {
+   "case": "net1_1s_commands",
+   "input": "networks/Net1.inp",
+   "input_sha256": "7dc5446f381d1c788ac144860da79e443bff2d80bacf7ed3cc5669a41f92beeb",
+   "set": [
+    "HYDSTEP=1",
+    "RULESTEP=1"
+   ],
+   "steps": 86401,
+   "run_hash": "f472110cfc95978f",
+   "last_warning": 0,
+   "open_error": 0,
+   "openh_error": 0,
+   "error": 0,
+   "expected_error": false,
+   "nodes": 11,
+   "links": 13,
+   "eor_sha256": "07df98a4705c4dd5e91aba742b99f5e6cc4390c702ffbf9de93a7b7ca582156d",
+   "seconds": 0.277,
+   "commands": "commands/net1_1s.cmd",
+   "commands_sha256": "ee897c65cd2b905300af78c9c112e5d41986cb5604dce9f1a3054309df8727f9",
+   "command_codes": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ]
+  },
+  {
+   "case": "coverage_dw_commands",
+   "input": "networks/coverage_dw_si.inp",
+   "input_sha256": "79103fe4800013b2b8b7bc48d050d414c865feb06f6cc9096b5707157ab06b5a",
+   "set": [],
+   "steps": 26,
+   "run_hash": "268fa909910e6c85",
+   "last_warning": 5,
+   "open_error": 0,
+   "openh_error": 0,
+   "error": 0,
+   "expected_error": false,
+   "nodes": 14,
+   "links": 23,
+   "eor_sha256": "278f51d8796527fa66508c2104e543f666f522fa8d9af26b33e09162ee1546d9",
+   "seconds": 0.005,
+   "commands": "commands/coverage_dw.cmd",
+   "commands_sha256": "3afd7b2021756b25fa0be7b2ba2613d89f8a7819c4f0eb474aa3dc86beda6ad5",
+   "command_codes": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    207,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    230,
+    225
+   ]
+  },
+  {
+   "case": "feat_valves_all_commands",
+   "input": "networks/features/valves_all.inp",
+   "input_sha256": "be5f8dfb93b886aabba9c931f3e6a547e0c479c6615341961fac5a7eb01dd5a2",
+   "set": [],
+   "steps": 28,
+   "run_hash": "2d2ecc9b3a92ca4b",
+   "last_warning": 5,
+   "open_error": 0,
+   "openh_error": 0,
+   "error": 0,
+   "expected_error": false,
+   "nodes": 21,
+   "links": 23,
+   "eor_sha256": "1a25b00ff96e75c142b06d942ecb2bc803ed6a2ac8b7bad50b742c806153c11b",
+   "seconds": 0.003,
+   "commands": "commands/valves_all.cmd",
+   "commands_sha256": "4fff5527ce60d7fef2ea806f668e5f051da4a0df6dca5ca9c9806e2a5b22d2a5",
+   "command_codes": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    207
+   ]
+  },
+  {
+   "case": "feat_pumps_energy_commands",
+   "input": "networks/features/pumps_energy.inp",
+   "input_sha256": "410621d9f0325be492561acd897874c35158674cf28541625259076d1c750bc9",
+   "set": [],
+   "steps": 59,
+   "run_hash": "deb4a207851fa3a0",
+   "last_warning": 4,
+   "open_error": 0,
+   "openh_error": 0,
+   "error": 0,
+   "expected_error": false,
+   "nodes": 12,
+   "links": 15,
+   "eor_sha256": "77edaa1ffd3e8501fe10e1ec8bf18fc99346f8961fab7ee31c5f01fa3c5aeba4",
+   "seconds": 0.003,
+   "commands": "commands/pumps_energy.cmd",
+   "commands_sha256": "1e87360091d3217749162f4cc69c338a5b7e9f277c065ae3450a17282a37fb85",
+   "command_codes": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    230
+   ]
+  },
+  {
+   "case": "feat_report_average_commands",
+   "input": "networks/features/report_average.inp",
+   "input_sha256": "28a6dc4a79a7271fbc6f65b4f6369cddc606ed2c299b9c8ea4a4afef61ba97c4",
+   "set": [],
+   "steps": 20,
+   "run_hash": "dad2d78b456109b7",
+   "last_warning": 5,
+   "open_error": 0,
+   "openh_error": 0,
+   "error": 0,
+   "expected_error": false,
+   "nodes": 14,
+   "links": 16,
+   "eor_sha256": "f3131ffee02ee1a8da4c4acd09d5ff9f9e0bbbb3247311642dbb5a9f72c4f288",
+   "seconds": 0.004,
+   "commands": "commands/report_reservoir.cmd",
+   "commands_sha256": "1f54079a2bc2121c74216e0b79f63527781140372b2482c6602d0dfea385d0dc",
+   "command_codes": [
+    0,
+    0,
+    0,
+    0
+   ]
+  },
+  {
+   "case": "feat_report_range_commands",
+   "input": "networks/features/report_range.inp",
+   "input_sha256": "8e845546dc29b621bc2ee315ba2927bb9ec353af031aedb5c79020ad72592404",
+   "set": [],
+   "steps": 20,
+   "run_hash": "dad2d78b456109b7",
+   "last_warning": 5,
+   "open_error": 0,
+   "openh_error": 0,
+   "error": 0,
+   "expected_error": false,
+   "nodes": 14,
+   "links": 16,
+   "eor_sha256": "605476a02574097f8329a3a78734baa2319ae55812a157645a41962705f7d4b5",
+   "seconds": 0.002,
+   "commands": "commands/report_reservoir.cmd",
+   "commands_sha256": "1f54079a2bc2121c74216e0b79f63527781140372b2482c6602d0dfea385d0dc",
+   "command_codes": [
+    0,
+    0,
+    0,
+    0
+   ]
   }
  ]
 }

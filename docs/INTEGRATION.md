@@ -153,6 +153,18 @@ Three streams per subscription, each an Arrow schema:
   - commands from Python give the same run hash as the same command log through `hm replay`.
 - **WASM:** subscriptions as `Float64Array` views; native portable and WASM give the same values for a subscribed run.
 
+### M11 as built (14 Dec 2026)
+
+Status and gates: docs/STATUS.md. Details: docs/COMMANDS.md (commands, log, replay, oracle), docs/BENCHMARKS.md (overhead), docs/STATE_FORMAT.md (the log in the blob). Where the build refines the design above:
+
+- **Core hook:** `hm_core::StepObserver` (`on_step`, `on_event`), `StepView`/`EventView`, `Simulation::attach`/`detach`. `StepPhase::Solved` after `run_h`, `StepPhase::Advanced` after `next_h`. Events come from the same `RunLog` calls the report writer uses.
+- **Display delivery is pull:** the engine copies a frame only at a step boundary where the reader has asked for one (`Reader::next` waiting, or `try_next` since its last frame); the reader gets the first boundary after it asked and the number skipped. "Newest wins" holds, and a slow display costs the engine a flag test per step instead of a copy (measured: the copy alone is about 1.2% of a BWSN2 step). Record mode wakes the reader once half the ring is ready.
+- **Arrow tables:** `nodes`, `links`, `tanks`, `links_tanks` (`old_status`), `pumps` and `scalars`, plus `steps` (one row per snapshot: the step metadata, since Arrow IPC streams carry no per-batch metadata in arrow-rs), `events`, and `changes` (the change-only fields as rows: step, table, index, field, old, new). Rows carry EPANET's 1-based `index`. Tank volume is a `tanks` table, not a node column. f32 and the batched layout are done by the encoder, on the reader's side; the engine always copies f64.
+- **Units:** internal (bit-identical to `.eor`) or the model's, as `EN_getnodevalue`/`EN_getlinkvalue` give them (`flow` 0 for closed links, `velocity`, `headloss` and model-unit `setting` as EPANET computes them).
+- **Slots** are 64-byte aligned `arrow_buffer::MutableBuffer`s. Exporting them through the Arrow C Data Interface without a copy is M12 (`hm-capi`); M11's encoder copies into record batches.
+- **Commands:** link status and setting, base demand, demand pattern, tank level, emitter, pattern value, curve value (existing points). Authored scripts may write `*` for the step; hm resolves them.
+- **Clocks:** `Rate::MaxPerSecond` uses `std::time::Instant`, which `wasm32-unknown-unknown` lacks; the M12 WASM subscriptions need another clock or no wall-clock rate.
+
 ## 11. Out of scope for the core, and open points
 
 - **Not in M11–M12:** an IPC server, a plugin loader, a controller SDK, UIs. They can all be built on the C API. **Allowed later, if wanted: the IPC server only,** in `plugins/hm-serve` (same repo), using only the public C API. Nothing else is planned; in real-world use, others build such components as separate projects.

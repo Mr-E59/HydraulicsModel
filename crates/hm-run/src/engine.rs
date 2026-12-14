@@ -7,7 +7,9 @@
 use crate::dump::{DumpSource, IterSink, OpenCodes};
 use hm_core::simulation::libm_for;
 use hm_core::solver::{IterHook, NoHook, RunLog, Workspace};
-use hm_core::{Mode, Model, ModelSource, NetworkSizes, Prepared, Simulation, State, TimeParam};
+use hm_core::{
+    ApplyError, CommandRecord, Mode, Model, ModelSource, NetworkSizes, Prepared, Simulation, State, TimeParam,
+};
 use hm_oracle_format::{ArrayData, Counts, StepArray};
 use std::fmt;
 use std::rc::Rc;
@@ -166,6 +168,12 @@ pub struct EngineSource {
     link_status: Vec<u8>,
     old_status: Vec<u8>,
     pump_energy: Vec<f64>,
+    // the command script of `set_commands`, its cursor, the codes so far
+    script: Vec<CommandRecord>,
+    next_cmd: usize,
+    cmd_codes: Vec<i32>,
+    cmd_error: Option<String>,
+    attempts: Vec<CommandRecord>,
 }
 
 impl EngineSource {
@@ -189,6 +197,11 @@ impl EngineSource {
             counts,
             int_scalars: [0; 3],
             solver_scalars: [0.0; 8],
+            script: vec![],
+            next_cmd: 0,
+            cmd_codes: vec![],
+            cmd_error: None,
+            attempts: vec![],
         };
         e.refresh();
         e
@@ -197,6 +210,51 @@ impl EngineSource {
     /// The simulation being run.
     pub fn simulation(&self) -> &Simulation {
         &self.sim
+    }
+
+    /// The simulation, to attach observers or apply commands.
+    pub fn simulation_mut(&mut self) -> &mut Simulation {
+        &mut self.sim
+    }
+
+    /// Apply the script's commands for the step about to run (oracle.c's
+    /// `apply_commands`). Commands of earlier steps (before a restore) are
+    /// in the restored log already and are skipped. A `*` line applies at
+    /// the first boundary at or after its time.
+    fn apply_script(&mut self) {
+        use hm_core::command::ANY_STEP;
+        let (step, now) = (self.sim.step(), self.sim.time());
+        while self.next_cmd < self.script.len() && self.script[self.next_cmd].step < step {
+            self.next_cmd += 1;
+        }
+        while let Some(&r) = self.script.get(self.next_cmd) {
+            let due = if r.step == ANY_STEP { r.t <= now } else { r.step == step };
+            if !due {
+                break;
+            }
+            self.next_cmd += 1;
+            if r.step != ANY_STEP && r.t != now && self.cmd_error.is_none() {
+                self.cmd_error = Some(format!("command for step {} at t={}, but the time is {now}", r.step, r.t));
+            }
+            let code = match self.sim.apply(r.cmd, r.client) {
+                Ok(()) => 0,
+                Err(ApplyError::Epanet(c)) => c,
+                Err(e) => {
+                    if self.cmd_error.is_none() {
+                        self.cmd_error = Some(e.to_string());
+                    }
+                    -1
+                }
+            };
+            self.cmd_codes.push(code);
+            self.attempts.push(CommandRecord { step, t: now, ..r });
+        }
+    }
+
+    /// Every command tried so far, with the step and time it was applied
+    /// at (refused ones too, in order): a script with `*` lines, resolved.
+    pub fn attempts(&self) -> &[CommandRecord] {
+        &self.attempts
     }
 
     /// Copy the state into the dump's array layouts.
@@ -268,6 +326,9 @@ impl DumpSource for EngineSource {
         self.codes
     }
     fn run_h(&mut self, iters: Option<&mut dyn IterSink>) -> (i64, i32) {
+        if self.next_cmd < self.script.len() {
+            self.apply_script();
+        }
         let r = match iters {
             Some(sink) => {
                 let mut hook = HookToSink {
@@ -323,8 +384,40 @@ impl DumpSource for EngineSource {
     fn simulation(&self) -> Option<&Simulation> {
         Some(&self.sim)
     }
+    fn simulation_mut(&mut self) -> Option<&mut Simulation> {
+        Some(&mut self.sim)
+    }
     fn set_run_log(&mut self, log: Rc<dyn RunLog>) {
         self.log = Some(log);
+    }
+    fn set_commands(&mut self, log: &str) -> Result<(), String> {
+        self.script = hm_core::command::parse_log(self.sim.model(), log)?;
+        use hm_core::command::ANY_STEP;
+        let explicit = self.script.iter().filter(|r| r.step != ANY_STEP).count();
+        if explicit != 0 && explicit != self.script.len() {
+            return Err("command log: either every line has a step or none (`*`)".into());
+        }
+        if self.script.windows(2).any(|w| w[1].step < w[0].step || (w[0].step == ANY_STEP && w[1].t < w[0].t)) {
+            return Err("command log: steps (or times of `*` lines) must not decrease".into());
+        }
+        self.next_cmd = 0;
+        Ok(())
+    }
+    fn command_texts(&self) -> Option<(String, String)> {
+        let m = self.sim.model();
+        Some((hm_core::command::format_log(m, self.sim.command_log()), hm_core::command::format_log(m, &self.attempts)))
+    }
+    fn command_codes(&self) -> Result<Vec<i32>, String> {
+        if let Some(e) = &self.cmd_error {
+            return Err(e.clone());
+        }
+        // a resolved log must be used up (the oracle insists too); an
+        // authored `*` script may name times the run never reached
+        let explicit = self.script.first().is_some_and(|r| r.step != hm_core::command::ANY_STEP);
+        if explicit && self.next_cmd < self.script.len() && self.sim.state().htime > self.sim.model().times.dur {
+            return Err(format!("{} commands after the last step were not applied", self.script.len() - self.next_cmd));
+        }
+        Ok(self.cmd_codes.clone())
     }
     fn restore_state(&mut self, blob: &[u8]) -> Result<Vec<u8>, String> {
         let ext = self.sim.restore_state(blob).map_err(|e| e.to_string())?;

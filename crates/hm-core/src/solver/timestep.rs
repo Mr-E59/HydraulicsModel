@@ -15,7 +15,7 @@ const SECPERDAY: i64 = 86400;
 
 /// C's `ROUND(x)` macro (types.h): `(int)(x + .5)` / `(int)(x - .5)`,
 /// clamped to the `int` range (NaN gives INT_MIN).
-fn round(x: f64) -> i64 {
+pub(crate) fn round(x: f64) -> i64 {
     let r = if x >= i32::MAX as f64 {
         i32::MAX
     } else if x >= 0.0 {

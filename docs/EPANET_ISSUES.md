@@ -109,3 +109,15 @@ When the linear solve fails (ill-conditioned matrix), `hydsolve()` calls `writeh
 
 EPANET turns some input numbers into integers with a plain C cast: control times `(long)(3600*t + 0.5)`, `[TIMES]` values, and `CHECKFREQ`, `MAXCHECK` and `TRIALS` `(int)y`; the oracle harness does the same for `--set` values. For a value outside the type's range (for example a control time of `99999999999999999999` hours) C leaves the result undefined. On the reference platform, gcc on x86-64 (`cvttsd2si`), it is the type's **minimum**: `-9223372036854775808` or `-2147483648`, and the same for NaN. Rust's `as` saturates to the maximum instead. hm uses `hm_core::cconv::{c_int, c_long}`, which return the minimum, at every such cast. Regression test: `oversized_numbers_cast_as_in_c` in hm-inp.
 
+
+## `EN_set*` during a run (M11, 14 Dec 2026)
+
+Found while porting the toolkit setters that hm's commands mirror (docs/COMMANDS.md); every one is reproduced and checked against the oracle's `--commands`:
+
+- `EN_setnodevalue(EN_TANKLEVEL)` on a tank also sets the current volume (`Tank.V = V0`) and the head; on a reservoir it also sets the elevation, `Hmin` and `Hmax`. A level outside `[Hmin, Hmax]` gives 225 and changes nothing.
+- `EN_setlinkvalue(EN_SETTING)` on a pipe is `EN_ROUGHNESS`: `Kc` and the resistance change, `LinkSetting` does not. The pipe's exported setting keeps its old value for the rest of the run.
+- `EN_setnodevalue(EN_EMITTER)` on a tank or reservoir returns 0 and does nothing. On a junction whose emitter flow is 0 (a new emitter) it sets the emitter flow to 1 (as `inithyd` does at the start).
+- `EN_setnodevalue(EN_PATTERN)` on a tank (not a reservoir) is stored and never read by hydraulics.
+- `EN_setcurvevalue` refits nothing: 1- and 3-point pump curves keep their fit from `EN_openH`; custom pump curves, valve curves and tank volume curves see the new point (tanks with that volume curve get new `Vmin`, `V0`, `Vmax`). A point index past the end adds a point; hm does not port that (code 299).
+- `EN_setlinkvalue(EN_STATUS)` accepts any value in [0, 1] and rounds it (0.4 closes, 0.5 opens); NaN gives 211. Check valves give 207.
+- The `.out` file is written in `EN_saveH`, after the run. Its prolog shows the final model, and each period's node pressure is that period's head minus the **final** elevation, so a reservoir whose level a command changed reports every period against its last elevation (found by `feat_valves_all_commands` and `coverage_dw_commands`; the time statistics fold those same values). The report's node tables come from the same file, so they show it too; the corpus report cases list no reservoir, so this was checked by hand on `report_average.inp` and `report_base.inp` with `Nodes All` and `corpus/commands/report_reservoir.cmd`: hm's `.out` and `.rpt` equal EPANET's (reservoir R1 at its final elevation, 118, in every period).

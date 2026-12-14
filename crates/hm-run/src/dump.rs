@@ -115,9 +115,30 @@ pub trait DumpSource {
     fn simulation(&self) -> Option<&hm_core::Simulation> {
         None
     }
+    /// The simulation, to attach observers (`hm check --observe`).
+    fn simulation_mut(&mut self) -> Option<&mut hm_core::Simulation> {
+        None
+    }
     /// Send the run's report events (what EPANET writes to its report file
     /// during `runH` and `nextH`) to `log`. Sources without a solver ignore it.
     fn set_run_log(&mut self, _log: std::rc::Rc<dyn hm_core::solver::RunLog>) {}
+    /// Commands to apply as the oracle's `--commands` does: before each
+    /// `run_h`, those recorded for that step (text form: docs/COMMANDS.md).
+    fn set_commands(&mut self, _log: &str) -> Result<(), String> {
+        Err("this source cannot apply commands".into())
+    }
+    /// The code of every command applied so far (0 = applied), as the
+    /// oracle's `--command-codes` writes them; `Err` if a command's time
+    /// did not match the run.
+    fn command_codes(&self) -> Result<Vec<i32>, String> {
+        Ok(vec![])
+    }
+    /// The run's command log (applied commands, docs/COMMANDS.md) and the
+    /// script as resolved (every command tried, with its actual step and
+    /// time), as text.
+    fn command_texts(&self) -> Option<(String, String)> {
+        None
+    }
 }
 
 const CHAIN_TAG: &[u8; 8] = b"EORCHAIN";

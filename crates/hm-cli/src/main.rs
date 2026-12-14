@@ -9,7 +9,23 @@
 //! hm run    --inp FILE --pause-at SECONDS --save FILE.hms [--set KEY=VALUE]... [--mode D0|portable]
 //!           [--epanet-out FILE.out] [--epanet-rpt FILE.rpt]
 //! hm resume --inp FILE --state FILE.hms --out FILE [dump options]
-//! hm bench  --inp FILE [--set KEY=VALUE]... [--mode D0|portable]
+//! hm replay --inp FILE --commands LOG [--out FILE] [dump options]
+//! hm bench  --inp FILE [--set KEY=VALUE]... [--mode D0|portable] [--observe record|display] [--slow-reader-us N] [--ring-slots N]
+//! hm version
+//! ```
+//!
+//! M11: `dump`, `resume`, `run` and `replay` take `--commands LOG` (a
+//! command log, docs/COMMANDS.md: each line is applied before the `run_h`
+//! of its step, as `epanet-oracle --commands` applies it through EN_set*)
+//! and `--command-codes FILE` (one EPANET code per command). `--observe`
+//! records the run through an hm-stream subscription and checks that the
+//! stream gives the dump's run hash. `hm replay` reruns a recorded session
+//! and prints its run hash; `--out` is optional. A script may give `*` for
+//! the step ("the first boundary at or after TIME"); `--log-out` writes the
+//! commands as applied and recorded, `--resolved-out` every command tried,
+//! both with their actual steps and times.
+//!
+//! ```text
 //! hm version
 //! ```
 //!
@@ -51,8 +67,12 @@ const USAGE: &str = "usage:
            [--epanet-out FILE.out] [--epanet-rpt FILE.rpt]
   hm resume --inp FILE --state FILE.hms --out FILE [--case NAME] [--input-sha256 HEX]
            [--set KEY=VALUE]... [--mode D0|portable] [--level hashes|full] [--from-step N] [--to-step N]
-  hm bench  --inp FILE [--set KEY=VALUE]... [--mode D0|portable]
-  hm version";
+  hm replay --inp FILE --commands LOG [--out FILE] [dump options]
+  hm bench  --inp FILE [--set KEY=VALUE]... [--mode D0|portable] [--observe record|display] [--slow-reader-us N] [--ring-slots N]
+  hm version
+  dump, resume, run and replay also take --commands LOG [--command-codes FILE] [--observe]
+    [--log-out FILE] (the applied commands, recorded) [--resolved-out FILE] (every command tried);
+  check also takes --observe";
 
 enum Fail {
     Usage(String),
@@ -70,8 +90,13 @@ fn int(s: &str, what: &str) -> Result<i32, Fail> {
     s.parse().map_err(|_| Fail::Usage(format!("{what}: not an integer: {s}")))
 }
 
-fn cmd_dump(args: &[String], resume: bool) -> Result<(), Fail> {
+fn cmd_dump(args: &[String], resume: bool, replay: bool) -> Result<(), Fail> {
     let mut state = None;
+    let mut commands: Option<PathBuf> = None;
+    let mut codes_out: Option<PathBuf> = None;
+    let mut log_out: Option<PathBuf> = None;
+    let mut resolved_out: Option<PathBuf> = None;
+    let mut observe = false;
     let mut epanet_out: Option<PathBuf> = None;
     let mut epanet_rpt: Option<PathBuf> = None;
     let mut inp = None;
@@ -101,12 +126,24 @@ fn cmd_dump(args: &[String], resume: bool) -> Result<(), Fail> {
             "--state" if resume => state = Some(PathBuf::from(value(args, &mut i)?)),
             "--epanet-out" => epanet_out = Some(PathBuf::from(value(args, &mut i)?)),
             "--epanet-rpt" => epanet_rpt = Some(PathBuf::from(value(args, &mut i)?)),
+            "--commands" => commands = Some(PathBuf::from(value(args, &mut i)?)),
+            "--command-codes" => codes_out = Some(PathBuf::from(value(args, &mut i)?)),
+            "--log-out" => log_out = Some(PathBuf::from(value(args, &mut i)?)),
+            "--resolved-out" => resolved_out = Some(PathBuf::from(value(args, &mut i)?)),
+            "--observe" => observe = true,
             other => return Err(Fail::Usage(format!("unknown option {other}"))),
         }
         i += 1;
     }
     let inp = inp.ok_or_else(|| Fail::Usage("--inp is required".into()))?;
-    let out = out.ok_or_else(|| Fail::Usage("--out is required".into()))?;
+    if replay && commands.is_none() {
+        return Err(Fail::Usage("--commands is required".into()));
+    }
+    let out = match out {
+        Some(o) => Some(o),
+        None if replay => None,
+        None => return Err(Fail::Usage("--out is required".into())),
+    };
     if resume && state.is_none() {
         return Err(Fail::Usage("--state is required".into()));
     }
@@ -121,6 +158,12 @@ fn cmd_dump(args: &[String], resume: bool) -> Result<(), Fail> {
         );
     }
     let mut src = engine::open(&input, &o.settings, mode).map_err(|u| Fail::NotImplemented(u.to_string()))?;
+    if let Some(c) = &commands {
+        let text = fs::read_to_string(c).map_err(|e| Fail::Runtime(format!("{}: {e}", c.display())))?;
+        if src.codes().fatal().is_none() {
+            src.set_commands(&text).map_err(Fail::Runtime)?;
+        }
+    }
     let mut ext = None;
     if let Some(state) = &state {
         let blob = fs::read(state).map_err(|e| Fail::Runtime(format!("{}: {e}", state.display())))?;
@@ -128,7 +171,15 @@ fn cmd_dump(args: &[String], resume: bool) -> Result<(), Fail> {
         o.resume = Some(parse_chain_ext(&e).map_err(Fail::Runtime)?);
         ext = Some(e);
     }
-    let f = fs::File::create(&out).map_err(|e| Fail::Runtime(format!("{}: {e}", out.display())))?;
+    let f: Box<dyn std::io::Write> = match &out {
+        Some(out) => Box::new(fs::File::create(out).map_err(|e| Fail::Runtime(format!("{}: {e}", out.display())))?),
+        None => Box::new(std::io::sink()),
+    };
+    let recording = if observe && src.codes().fatal().is_none() {
+        Some(hm_cli::observe::Recording::attach(src.as_mut(), o.resume).map_err(Fail::Runtime)?)
+    } else {
+        None
+    };
     // EPANET's own output files, written as the run goes (M10)
     let paths = EpanetPaths { out: epanet_out.clone(), rpt: epanet_rpt.clone() };
     let mut files = match (paths.out.is_some() || paths.rpt.is_some(), &ext) {
@@ -151,7 +202,9 @@ fn cmd_dump(args: &[String], resume: bool) -> Result<(), Fail> {
         Ok(end) => end,
         Err(DumpError::Unavailable(m)) => {
             // no partial dumps: a file without an end record is useless
-            let _ = fs::remove_file(&out);
+            if let Some(out) = &out {
+                let _ = fs::remove_file(out);
+            }
             return Err(Fail::NotImplemented(m));
         }
         Err(e) => return Err(Fail::Runtime(e.to_string())),
@@ -161,6 +214,32 @@ fn cmd_dump(args: &[String], resume: bool) -> Result<(), Fail> {
     }
     let name = if o.case.is_empty() { &o.input } else { &o.case };
     println!("{name}: {} steps, run hash {:016x}, last code {}", end.n_steps, end.run_hash, end.last_code);
+    if commands.is_some() {
+        let codes = src.command_codes().map_err(Fail::Runtime)?;
+        let failed = codes.iter().filter(|&&c| c != 0).count();
+        println!("commands: {} applied, {failed} refused", codes.len() - failed);
+        if let Some(p) = &codes_out {
+            let text: String = codes.iter().map(|c| format!("{c}\n")).collect();
+            fs::write(p, text).map_err(|e| Fail::Runtime(format!("{}: {e}", p.display())))?;
+        }
+        if let Some((log, resolved)) = src.command_texts() {
+            for (p, t) in [(&log_out, log), (&resolved_out, resolved)] {
+                if let Some(p) = p {
+                    fs::write(p, t).map_err(|e| Fail::Runtime(format!("{}: {e}", p.display())))?;
+                }
+            }
+        }
+    }
+    if let Some(r) = recording {
+        let rec = r.finish(src.as_mut()).map_err(Fail::Runtime)?;
+        if rec.run_hash != end.run_hash || rec.steps != end.n_steps {
+            return Err(Fail::Runtime(format!(
+                "observer: the recorded stream gives run hash {:016x} over {} steps, the dump {:016x}",
+                rec.run_hash, rec.steps, end.run_hash
+            )));
+        }
+        println!("observe: the recorded stream gives the same run hash");
+    }
     Ok(())
 }
 
@@ -171,6 +250,7 @@ fn cmd_run(args: &[String]) -> Result<(), Fail> {
     let mut save = None;
     let mut pause_at = None;
     let mut paths = EpanetPaths::default();
+    let mut commands: Option<PathBuf> = None;
     let mut o = DumpOptions { to_step: -1, build: hm_cli::build_info(), ..Default::default() };
     let mut mode = Mode::D0;
     let mut i = 0;
@@ -180,6 +260,7 @@ fn cmd_run(args: &[String]) -> Result<(), Fail> {
             "--save" => save = Some(PathBuf::from(value(args, &mut i)?)),
             "--epanet-out" => paths.out = Some(PathBuf::from(value(args, &mut i)?)),
             "--epanet-rpt" => paths.rpt = Some(PathBuf::from(value(args, &mut i)?)),
+            "--commands" => commands = Some(PathBuf::from(value(args, &mut i)?)),
             "--pause-at" => {
                 let v = value(args, &mut i)?;
                 pause_at = Some(
@@ -203,6 +284,10 @@ fn cmd_run(args: &[String]) -> Result<(), Fail> {
     let mut src = engine::open(&input, &o.settings, mode).map_err(|u| Fail::NotImplemented(u.to_string()))?;
     if let Some(code) = src.codes().fatal() {
         return Err(Fail::Runtime(format!("{inp}: the run cannot start (EPANET error {code})")));
+    }
+    if let Some(c) = &commands {
+        let text = fs::read_to_string(c).map_err(|e| Fail::Runtime(format!("{}: {e}", c.display())))?;
+        src.set_commands(&text).map_err(Fail::Runtime)?;
     }
     o.input = inp.clone();
     // EPANET's files so far, left as they stand at the pause (M10)
@@ -276,6 +361,9 @@ fn cmd_bench(args: &[String]) -> Result<(), Fail> {
     let mut inp = None;
     let mut settings = vec![];
     let mut mode = Mode::D0;
+    let mut observe: Option<hm_stream::Delivery> = None;
+    let mut slow_us = 0u64;
+    let mut ring_slots = 8usize;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -284,6 +372,21 @@ fn cmd_bench(args: &[String]) -> Result<(), Fail> {
             "--mode" => {
                 let v = value(args, &mut i)?;
                 mode = Mode::parse(v).ok_or_else(|| Fail::Usage(format!("unknown mode {v}")))?;
+            }
+            "--observe" => {
+                observe = Some(match value(args, &mut i)? {
+                    "record" => hm_stream::Delivery::Record,
+                    "display" => hm_stream::Delivery::Display,
+                    v => return Err(Fail::Usage(format!("--observe: record or display, not {v}"))),
+                })
+            }
+            "--ring-slots" => {
+                let v = value(args, &mut i)?;
+                ring_slots = v.parse().map_err(|_| Fail::Usage(format!("--ring-slots: not a number: {v}")))?;
+            }
+            "--slow-reader-us" => {
+                let v = value(args, &mut i)?;
+                slow_us = v.parse().map_err(|_| Fail::Usage(format!("--slow-reader-us: not a number: {v}")))?;
             }
             other => return Err(Fail::Usage(format!("unknown option {other}"))),
         }
@@ -303,9 +406,55 @@ fn cmd_bench(args: &[String]) -> Result<(), Fail> {
     let t2 = clock();
     let mut sim = hm_core::Simulation::open(model, mode)
         .map_err(|code| Fail::Runtime(format!("{inp}: EN_openH error {code}")))?;
+    let mut observer = None;
+    // M11 overhead: all heads and flows every step, an in-process reader
+    // on another thread that copies each snapshot out (and sleeps, if asked)
+    let reader = match observe {
+        None => None,
+        Some(d) => {
+            let spec = hm_stream::Spec {
+                delivery: d,
+                slots: ring_slots,
+                event_mask: 0,
+                ..hm_stream::Spec::new(&[hm_stream::Field::Head, hm_stream::Field::Flow])
+            };
+            let (id, r) = hm_stream::subscribe(&mut sim, spec).map_err(Fail::Runtime)?;
+            observer = Some(id);
+            Some(std::thread::spawn(move || {
+                let (mut n, mut sum) = (0u64, 0.0f64);
+                while let Some(s) = r.next() {
+                    sum += s.column(0)[0] + s.column(1)[0];
+                    n += 1;
+                    if slow_us > 0 {
+                        std::thread::sleep(std::time::Duration::from_micros(slow_us));
+                    }
+                }
+                (n, r.lost(), sum)
+            }))
+        }
+    };
     let t3 = clock();
     let (mut steps, mut iters, mut last) = (0u64, 0i64, 0i32);
+    // With an observer, it is attached and detached in alternate blocks of
+    // BLOCK steps (the same subscription, so no allocation): the overhead
+    // is the median ratio of adjacent blocks' times, which cancels the
+    // drift of a shared machine.
+    const BLOCK: u64 = 100;
+    let mut parked: Option<Box<dyn hm_core::StepObserver>> = None;
+    let (mut block_t0, mut blocks) = (clock(), Vec::<(bool, f64)>::new());
     loop {
+        if let Some(id) = observer
+            && steps > 0
+            && steps % BLOCK == 0
+        {
+            let now = clock();
+            blocks.push((parked.is_none(), (now - block_t0).as_secs_f64()));
+            block_t0 = now;
+            match parked.take() {
+                Some(o) => observer = Some(sim.attach(o)),
+                None => parked = sim.detach(id),
+            }
+        }
         let r = sim.run_h();
         iters += sim.state().solver.iterations;
         let (tstep, ne) = sim.next_h().map_err(Fail::Runtime)?;
@@ -321,8 +470,29 @@ fn cmd_bench(args: &[String]) -> Result<(), Fail> {
         }
     }
     let t4 = clock();
+    // ratio of each observed block to the unobserved block next to it
+    let mut ratios: Vec<f64> = blocks
+        .windows(2)
+        .filter(|w| w[0].0 != w[1].0)
+        .map(|w| if w[0].0 { w[0].1 / w[1].1 } else { w[1].1 / w[0].1 })
+        .collect();
+    ratios.sort_by(f64::total_cmp);
+    let paired = ratios.get(ratios.len() / 2).map(|r| r - 1.0);
+    drop(parked);
+    drop(sim); // ends the stream
+    let observed = match reader {
+        None => String::new(),
+        Some(h) => {
+            let (n, lost, _) = h.join().map_err(|_| Fail::Runtime("reader thread panicked".into()))?;
+            format!(
+                ",\"observed\":{n},\"lost\":{lost},\"paired_overhead\":{:.5},\"pairs\":{}",
+                paired.unwrap_or(f64::NAN),
+                ratios.len()
+            )
+        }
+    };
     println!(
-        "{{\"open_s\":{:.6},\"setup_s\":{:.6},\"run_s\":{:.6},\"steps\":{steps},\"iterations\":{iters},\"last_code\":{last},\"peak_rss_kb\":{}}}",
+        "{{\"open_s\":{:.6},\"setup_s\":{:.6},\"run_s\":{:.6},\"steps\":{steps},\"iterations\":{iters},\"last_code\":{last},\"peak_rss_kb\":{}{observed}}}",
         (t1 - t0).as_secs_f64(),
         (t3 - t2).as_secs_f64(),
         (t4 - t3).as_secs_f64(),
@@ -392,6 +562,7 @@ fn cmd_check(args: &[String]) -> Result<(), Fail> {
             "--update-baseline" => o.update_baseline = true,
             "--resume" => o.resume = true,
             "--epanet-files" => o.epanet_files = true,
+            "--observe" => o.observe = true,
             other => return Err(Fail::Usage(format!("unknown option {other}"))),
         }
         i += 1;
@@ -428,6 +599,11 @@ fn cmd_check(args: &[String]) -> Result<(), Fail> {
         let n: usize = r.results.iter().map(|c| c.resumed).sum();
         println!("resume: {n} paused-and-resumed runs matched the manifest");
     }
+    if o.observe {
+        println!(
+            "observe: every matching run (and resumed run) was recorded through hm-stream and gave the same hashes"
+        );
+    }
     for name in &r.regressions {
         println!("REGRESSION: {name} is in the D0 baseline ({}) and no longer matches", o.baseline.display());
     }
@@ -459,8 +635,9 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let rest = args.get(1..).unwrap_or(&[]);
     let res = match args.first().map(String::as_str) {
-        Some("dump") => cmd_dump(rest, false),
-        Some("resume") => cmd_dump(rest, true),
+        Some("dump") => cmd_dump(rest, false, false),
+        Some("resume") => cmd_dump(rest, true, false),
+        Some("replay") => cmd_dump(rest, false, true),
         Some("run") => cmd_run(rest),
         Some("bench") => cmd_bench(rest),
         Some("check") => cmd_check(rest),

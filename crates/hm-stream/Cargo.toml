@@ -1,0 +1,22 @@
+[package]
+name = "hm-stream"
+description = "Observers on top of hm-core: subscriptions, preallocated snapshot rings, Arrow encoding (record batches, IPC stream), command logs."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+hm-core.workspace = true
+hm-oracle-format.workspace = true
+arrow-array.workspace = true
+arrow-buffer.workspace = true
+arrow-ipc.workspace = true
+arrow-schema.workspace = true
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+hm-inp.workspace = true
+arrow-array.workspace = true

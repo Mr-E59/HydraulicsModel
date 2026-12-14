@@ -1,0 +1,24 @@
+# SI units, Darcy-Weisbach, every valve type, emitters, a volume-curve tank,
+# a custom pump curve, reservoir patterns (case coverage_dw_commands).
+* 3600 1 link_setting V1 220
+* 3600 1 link_setting V2 2.5
+* 7200 1 link_setting V3 6
+* 7200 1 link_setting V4 140
+* 10800 1 link_setting V6 25
+* 10800 1 link_setting V5 1
+* 14400 1 emitter J3 0.6
+* 14400 1 emitter J4 0.2
+* 18000 1 tank_level R2 32
+* 18000 1 tank_level T2 3.5
+* 21600 1 curve_value CMULTI 2 5 23.5
+* 21600 1 curve_value T2CURVE 2 2 160
+* 25200 1 link_setting P2 0.3
+* 25200 1 pattern_value RPAT 3 1.01
+* 28800 1 demand_pattern R1 *
+* 28800 1 base_demand J4 2 2.0
+* 32400 1 link_status PU1 0
+* 36000 1 link_status PU1 1
+* 39600 1 link_setting PU2 0.95
+* 43200 1 emitter J8 0
+* 46800 1 curve_value CMULTI 3 4 20
+* 46800 1 tank_level T2 9

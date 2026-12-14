@@ -25,6 +25,7 @@ use crate::prepare::coeffs::pcvlosscoeff;
 use crate::state::State;
 use hm_math::Libm;
 pub use log::{Event, NoLog, RunLog, Warning};
+pub(crate) use timestep::round as c_round;
 
 const SECPERDAY: i64 = 86400;
 const TINY: f64 = 1.0e-6;

@@ -29,6 +29,8 @@ struct Case {
     name: String,
     inp: String,
     set: Vec<String>,
+    /// The case's command log (M11), applied with `--commands`.
+    commands: Option<String>,
     manifest: Value,
 }
 
@@ -47,6 +49,7 @@ fn cases(filter: impl Fn(&Value) -> bool) -> Vec<Case> {
             Case {
                 inp: format!("corpus/{}", c["inp"].as_str().unwrap()),
                 set: c["set"].as_array().unwrap().iter().map(|s| s.as_str().unwrap().to_string()).collect(),
+                commands: c["commands"].as_str().map(|f| format!("corpus/{f}")),
                 manifest: m.unwrap_or_else(|| panic!("{name} is not in results/manifest.json")),
                 name,
             }
@@ -70,6 +73,9 @@ fn run_oracle(c: &Case, level: Level, to_step: i32) -> (PathBuf, Vec<u8>) {
     ]);
     for s in &c.set {
         cmd.args(["--set", s]);
+    }
+    if let Some(f) = &c.commands {
+        cmd.args(["--commands", f]);
     }
     if level != Level::Hashes {
         cmd.args(["--level", level.name(), "--to-step", &to_step.to_string()]);

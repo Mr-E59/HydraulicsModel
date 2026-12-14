@@ -13,6 +13,7 @@
 pub mod check;
 pub mod epanet_files;
 pub mod model_dump;
+pub mod observe;
 pub mod platform;
 
 pub use hm_run::{dump, engine};
