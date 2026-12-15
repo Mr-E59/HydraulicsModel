@@ -251,3 +251,81 @@ pub extern "C" fn hm_finish() -> i32 {
         Err(e) => fail(e),
     }
 }
+
+/// Subscribe with the JSON spec in the input buffer (`len` bytes;
+/// docs/BINDINGS.md). Returns the subscription's number.
+#[unsafe(no_mangle)]
+pub extern "C" fn hm_subscribe(len: u32) -> i32 {
+    let json = INPUT.with_borrow(|i| String::from_utf8_lossy(&i[..(len as usize).min(i.len())]).into_owned());
+    match with_session(|s| s.subscribe(&json)) {
+        Ok(k) => k as i32,
+        Err(e) => fail(e),
+    }
+}
+
+/// End subscription `k`.
+#[unsafe(no_mangle)]
+pub extern "C" fn hm_unsubscribe(k: u32) -> i32 {
+    match with_session(|s| s.unsubscribe(k)) {
+        Ok(()) => 0,
+        Err(e) => fail(e),
+    }
+}
+
+/// The field names of subscription `k`, one per line, into the output
+/// buffer; returns their number.
+#[unsafe(no_mangle)]
+pub extern "C" fn hm_sub_fields(k: u32) -> i32 {
+    match with_session(|s| s.sub_fields(k)) {
+        Ok(f) => {
+            put(f.join("\n").as_bytes());
+            f.len() as i32
+        }
+        Err(e) => fail(e),
+    }
+}
+
+/// 1 if the last step gave subscription `k` a frame, else 0. With a frame,
+/// the output buffer holds its step, t, tstep, code and seq as five f64.
+#[unsafe(no_mangle)]
+pub extern "C" fn hm_sub_frame(k: u32) -> i32 {
+    match with_session(|s| Ok(s.frame(k)?.map(|f| f.meta.clone()))) {
+        Ok(None) => 0,
+        Ok(Some(m)) => {
+            f64s(&[m.step as f64, m.t as f64, m.tstep as f64, m.code as f64, m.seq as f64]);
+            1
+        }
+        Err(e) => fail(e),
+    }
+}
+
+/// Address in WASM memory of field `i` of subscription `k`'s frame: f64
+/// values (codes and integers as f64 too), valid until the next step.
+#[unsafe(no_mangle)]
+pub extern "C" fn hm_sub_ptr(k: u32, i: u32) -> u32 {
+    with_session(|s| Ok(s.frame(k)?.map_or(0, |f| f.column_addr(i as usize).0 as u32))).unwrap_or(0)
+}
+
+/// Number of f64 values of field `i` of subscription `k`'s frame.
+#[unsafe(no_mangle)]
+pub extern "C" fn hm_sub_len(k: u32, i: u32) -> i32 {
+    match with_session(|s| Ok(s.frame(k)?.map_or(0, |f| f.column_addr(i as usize).1 as i32))) {
+        Ok(n) => n,
+        Err(e) => fail(e),
+    }
+}
+
+/// Table (name in the input buffer, `len` bytes) of subscription `k`'s
+/// frame as Arrow IPC stream bytes, into the output buffer; returns the
+/// length.
+#[unsafe(no_mangle)]
+pub extern "C" fn hm_sub_ipc(k: u32, len: u32) -> i32 {
+    let table = INPUT.with_borrow(|i| String::from_utf8_lossy(&i[..(len as usize).min(i.len())]).into_owned());
+    match with_session(|s| s.frame_ipc(k, &table)) {
+        Ok(b) => {
+            put(&b);
+            b.len() as i32
+        }
+        Err(e) => fail(e),
+    }
+}

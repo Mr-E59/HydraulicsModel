@@ -165,6 +165,17 @@ Status and gates: docs/STATUS.md. Details: docs/COMMANDS.md (commands, log, repl
 - **Commands:** link status and setting, base demand, demand pattern, tank level, emitter, pattern value, curve value (existing points). Authored scripts may write `*` for the step; hm resolves them.
 - **Clocks:** `Rate::MaxPerSecond` uses `std::time::Instant`, which `wasm32-unknown-unknown` lacks; the M12 WASM subscriptions need another clock or no wall-clock rate.
 
+### M12 as built (15 Dec 2026)
+
+Reference: docs/BINDINGS.md. Where the build refines the design above:
+
+- **One Rust layer under all three bindings:** `hm_capi::session` (run, step, pause, commands, state, the optional `.eor` hash chain), `hm_capi::export` (zero-copy Arrow arrays) and `hm_stream::spec` (the JSON subscription spec). hm-py builds on hm-capi's Rust layer rather than its C symbols.
+- **Zero copy:** a snapshot leaves the ring as a `HeldSnapshot` (its slot stays held), and every f64 column is an Arrow buffer over the slot whose owner is that snapshot, so the slot is released when the consumer releases the last array. Codes (`uint8`) and integer scalars are converted (small copies); the `index` column is shared. Exports are f64 only (f32 remains an encoder option, with a copy).
+- **Schemas:** the pump statistics are one `energy` fixed-size list column (contiguous in the slot, so exportable without a copy); the IPC encoder uses the same schemas. A table travels as one struct array; its top-level `ArrowSchema` carries the schema metadata, so the catalog's model hash and units survive a C Data export.
+- **C Stream Interface:** one table per stream (`hm_sub_stream(table)`); subscribe once per streamed table.
+- **Python threads:** `run()` releases the GIL, so callbacks (on a reader thread) run during it. `pause()` works from any thread. A failing callback pauses the run, and its exception is raised by `run()`; the reader keeps draining, so a record-mode engine never stalls on it. Minimum Python 3.11 (the buffer protocol joined the stable ABI there).
+- **WASM:** one thread, so the session takes each step's snapshot itself and holds it until the next step; delivery is always `record`; frames are `Float64Array` views over the slots, plus Arrow IPC bytes on request.
+
 ## 11. Out of scope for the core, and open points
 
 - **Not in M11–M12:** an IPC server, a plugin loader, a controller SDK, UIs. They can all be built on the C API. **Allowed later, if wanted: the IPC server only,** in `plugins/hm-serve` (same repo), using only the public C API. Nothing else is planned; in real-world use, others build such components as separate projects.

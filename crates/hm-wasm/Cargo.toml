@@ -13,6 +13,7 @@ crate-type = ["cdylib", "rlib"]
 hm-core.workspace = true
 hm-oracle-format.workspace = true
 hm-run.workspace = true
+hm-stream.workspace = true
 
 [lints]
 workspace = true

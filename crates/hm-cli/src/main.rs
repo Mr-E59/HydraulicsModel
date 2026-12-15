@@ -222,7 +222,9 @@ fn cmd_dump(args: &[String], resume: bool, replay: bool) -> Result<(), Fail> {
             let text: String = codes.iter().map(|c| format!("{c}\n")).collect();
             fs::write(p, text).map_err(|e| Fail::Runtime(format!("{}: {e}", p.display())))?;
         }
-        if let Some((log, resolved)) = src.command_texts() {
+        // a run that cannot open applies nothing: its logs are the header alone
+        let header = || hm_core::command::LOG_HEADER.to_string();
+        if let Some((log, resolved)) = src.command_texts().or_else(|| Some((header(), header()))) {
             for (p, t) in [(&log_out, log), (&resolved_out, resolved)] {
                 if let Some(p) = p {
                     fs::write(p, t).map_err(|e| Fail::Runtime(format!("{}: {e}", p.display())))?;

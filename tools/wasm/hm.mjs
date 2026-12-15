@@ -96,6 +96,38 @@ export class Engine {
     this.#check(this.x.hm_finish());
     return this.#output();
   }
+  // Subscribe (M12; spec as in docs/BINDINGS.md, an object or JSON text).
+  // Delivery is always 'record'; read the frame after each step().
+  subscribe(spec = {}) {
+    const text = new TextEncoder().encode(typeof spec === 'string' ? spec : JSON.stringify(spec));
+    this.#input(text);
+    const k = this.x.hm_subscribe(text.length);
+    this.#check(k);
+    const n = this.x.hm_sub_fields(k);
+    const names = n ? new TextDecoder().decode(this.#output()).split('\n') : [];
+    return new Subscription(this, k, names);
+  }
+  // used by Subscription
+  _sub(k) {
+    const x = this.x;
+    if (x.hm_sub_frame(k) === 0) return null;
+    const m = new Float64Array(x.memory.buffer, x.hm_out_ptr(), 5);
+    return { step: m[0], t: m[1], tstep: m[2], code: m[3], seq: m[4] };
+  }
+  _view(k, i) {
+    const n = this.x.hm_sub_len(k, i);
+    this.#check(n);
+    return new Float64Array(this.x.memory.buffer, this.x.hm_sub_ptr(k, i), n);
+  }
+  _ipc(k, table) {
+    const t = new TextEncoder().encode(table);
+    this.#input(t);
+    this.#check(this.x.hm_sub_ipc(k, t.length));
+    return this.#output();
+  }
+  _unsub(k) {
+    this.#check(this.x.hm_unsubscribe(k));
+  }
 }
 
 // The end record of an .eor dump: { steps, runHash (16 hex), lastCode }.
@@ -108,4 +140,35 @@ export function endRecord(eor) {
     runHash: v.getBigUint64(at + 5, true).toString(16).padStart(16, '0'),
     lastCode: v.getInt32(at + 13, true),
   };
+
+}
+
+// A subscription. frame() gives the last step's frame, or null: its fields
+// are Float64Array views straight over the ring slots in WASM memory (no
+// copy). A view is valid until the next step(), or until a call that grows
+// WASM memory (e.g. ipc()); read frame.fields.x again for a fresh one.
+export class Subscription {
+  constructor(engine, k, fields) {
+    this.engine = engine;
+    this.k = k;
+    this.fields = fields;
+  }
+  frame() {
+    const f = this.engine._sub(this.k);
+    if (!f) return null;
+    // getters: each access makes a fresh view, so a view is never one that
+    // memory growth (any call that allocates) has detached
+    f.fields = {};
+    this.fields.forEach((name, i) =>
+      Object.defineProperty(f.fields, name, { enumerable: true, get: () => this.engine._view(this.k, i) }),
+    );
+    return f;
+  }
+  // one table of the frame as Arrow IPC stream bytes (a copy), for apache-arrow JS
+  ipc(table) {
+    return this.engine._ipc(this.k, table);
+  }
+  close() {
+    this.engine._unsub(this.k);
+  }
 }

@@ -158,6 +158,8 @@ pub(crate) struct Ring {
     /// Record mode wakes a sleeping reader once this many snapshots are
     /// ready (half the ring): one wake-up per batch, not per step.
     wake_at: usize,
+    fields: Vec<Field>,
+    lens: Vec<usize>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -165,11 +167,14 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Ring {
-    pub(crate) fn new(n: usize, mode: Delivery, proto: impl Fn() -> Snapshot) -> Ring {
-        // display mode needs only two slots: one held by the reader, one
-        // being filled
-        let n = if mode == Delivery::Display { 2 } else { n.max(2) };
+    pub(crate) fn new(n: usize, mode: Delivery, fields: &[Field], lens: &[usize], max_events: usize) -> Ring {
+        // Display mode copies only on demand into the first free slot, so
+        // extra slots cost nothing per step; they let a reader hold on to
+        // frames (e.g. exported Arrow arrays) without starving the writer.
+        let n = n.max(2);
         Ring {
+            fields: fields.to_vec(),
+            lens: lens.to_vec(),
             ctrl: Mutex::new(Ctrl {
                 state: vec![SlotState::Free; n],
                 next_seq: 0,
@@ -183,7 +188,7 @@ impl Ring {
                 ready: 0,
             }),
             cv: Condvar::new(),
-            slots: (0..n).map(|_| Mutex::new(proto())).collect(),
+            slots: (0..n).map(|_| Mutex::new(Snapshot::new(fields, lens, max_events))).collect(),
             mode,
             wake_at: if mode == Delivery::Display { 1 } else { (n / 2).max(1) },
         }
@@ -323,6 +328,74 @@ pub struct Reader {
     pub(crate) ring: std::sync::Arc<Ring>,
 }
 
+/// A snapshot the reader owns, independent of any borrow: the ring slot
+/// stays held (the engine never writes it) until this is dropped. It can be
+/// sent to another thread, and its columns' memory can be lent out without
+/// a copy ([`HeldSnapshot::column_addr`]): bindings export ring slots this
+/// way as Arrow arrays (hm-capi, hm-py), keeping the `HeldSnapshot` alive
+/// until the last array is released.
+pub struct HeldSnapshot {
+    ring: std::sync::Arc<Ring>,
+    slot: usize,
+    /// Step metadata and events, copied out when taken.
+    pub meta: SnapshotMeta,
+    addrs: Vec<(usize, usize)>,
+}
+
+/// A snapshot's step metadata and events.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SnapshotMeta {
+    /// Step number.
+    pub step: u64,
+    /// Time (s).
+    pub t: i64,
+    /// Time step (after `next_h`).
+    pub tstep: i64,
+    /// EPANET's code of the call.
+    pub code: i32,
+    /// Where it was captured.
+    pub phase: StepPhase,
+    /// Sequence number within the subscription.
+    pub seq: u64,
+    /// Boundaries missed just before it (display mode).
+    pub skipped: u64,
+    /// Run events since the previous snapshot.
+    pub events: Vec<EventRow>,
+    /// Events that did not fit.
+    pub events_dropped: u32,
+}
+
+impl HeldSnapshot {
+    /// The subscribed fields, in column order.
+    pub fn fields(&self) -> &[Field] {
+        &self.ring.fields
+    }
+
+    /// Address and length (in `f64` values) of column `i` in the ring
+    /// slot: 64-byte aligned, valid and unchanged until `self` is dropped.
+    /// Reading it is the caller's (unsafe) business; everything here is
+    /// safe because the slot is marked held, so the engine skips it.
+    pub fn column_addr(&self, i: usize) -> (usize, usize) {
+        self.addrs[i]
+    }
+
+    /// Column `i`, copied (safe; for readers that do not need zero-copy).
+    pub fn column_copy(&self, i: usize) -> Vec<f64> {
+        self.ring.slot(self.slot).column(i).to_vec()
+    }
+
+    /// Run `f` on the snapshot (locks the slot briefly).
+    pub fn with<R>(&self, f: impl FnOnce(&Snapshot) -> R) -> R {
+        f(&self.ring.slot(self.slot))
+    }
+}
+
+impl Drop for HeldSnapshot {
+    fn drop(&mut self) {
+        self.ring.release(self.slot);
+    }
+}
+
 /// A snapshot held by the reader; released when dropped.
 pub struct SnapshotRef<'a> {
     guard: Option<MutexGuard<'a, Snapshot>>,
@@ -345,6 +418,57 @@ impl Drop for SnapshotRef<'_> {
 }
 
 impl Reader {
+    fn own(&self, x: Option<(usize, u64)>) -> Option<HeldSnapshot> {
+        let (i, skipped) = x?;
+        let mut g = self.ring.slot(i);
+        g.skipped = skipped;
+        let meta = SnapshotMeta {
+            step: g.step,
+            t: g.t,
+            tstep: g.tstep,
+            code: g.code,
+            phase: g.phase,
+            seq: g.seq,
+            skipped,
+            events: g.events.clone(),
+            events_dropped: g.events_dropped,
+        };
+        let addrs = (0..g.lens.len()).map(|c| (g.columns[c].as_ptr() as usize, g.lens[c])).collect();
+        drop(g);
+        Some(HeldSnapshot { ring: self.ring.clone(), slot: i, meta, addrs })
+    }
+
+    /// [`Reader::next`], as an owned [`HeldSnapshot`] (allocates its
+    /// metadata on the reader's side; the engine is not involved).
+    pub fn next_owned(&self) -> Option<HeldSnapshot> {
+        self.own(self.ring.take(None, true))
+    }
+
+    /// [`Reader::next_timeout`], owned.
+    pub fn next_owned_timeout(&self, timeout: Duration) -> Option<HeldSnapshot> {
+        self.own(self.ring.take(Some(timeout), true))
+    }
+
+    /// [`Reader::try_next`], owned.
+    pub fn try_next_owned(&self) -> Option<HeldSnapshot> {
+        self.own(self.ring.take(None, false))
+    }
+
+    /// The subscribed fields, in column order.
+    pub fn fields(&self) -> &[Field] {
+        &self.ring.fields
+    }
+
+    /// Values per column (`f64`).
+    pub fn column_lens(&self) -> &[usize] {
+        &self.ring.lens
+    }
+
+    /// The delivery mode.
+    pub fn delivery(&self) -> Delivery {
+        self.ring.mode
+    }
+
     fn hold(&self, x: Option<(usize, u64)>) -> Option<SnapshotRef<'_>> {
         let (i, skipped) = x?;
         let mut g = self.ring.slot(i);

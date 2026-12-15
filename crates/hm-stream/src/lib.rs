@@ -30,9 +30,10 @@ pub mod events;
 pub mod field;
 pub mod recorder;
 pub mod ring;
+pub mod spec;
 pub mod subscription;
 
 pub use field::{Domain, Field, Units};
 pub use hm_core::command as commands;
-pub use ring::{Delivery, Reader, Snapshot};
+pub use ring::{Delivery, HeldSnapshot, Reader, Snapshot, SnapshotMeta};
 pub use subscription::{Rate, Selection, Spec, Subscription, subscribe};

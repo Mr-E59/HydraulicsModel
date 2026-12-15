@@ -1,0 +1,28 @@
+[package]
+name = "hm-capi"
+description = "The public C API (M12): open, run, step, pause, commands and subscriptions, with snapshots exported zero-copy through the Arrow C Data and C Stream Interface. Its Rust layer (Session, export) is shared by hm-py."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lib]
+name = "hm_capi"
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[dependencies]
+hm-core.workspace = true
+hm-oracle-format.workspace = true
+hm-run.workspace = true
+hm-stream.workspace = true
+arrow-array = { workspace = true, features = ["ffi"] }
+arrow-buffer.workspace = true
+arrow-data = { workspace = true, features = ["ffi"] }
+arrow-schema = { workspace = true, features = ["ffi"] }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+hm-run.workspace = true
+serde_json.workspace = true
