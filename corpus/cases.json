@@ -65,6 +65,13 @@
     {"name": "feat_tank_levels", "inp": "networks/features/tank_levels.inp",            "set": [], "tier": "quick", "expect_error": true,
      "note": "EN_openH fails with 110 after validate.c reports error 225 for the tank (initial level above maximum)."},
     {"name": "feat_validate_errors", "inp": "networks/features/validate_errors.inp",    "set": [], "tier": "quick", "expect_error": true,
-     "note": "EN_openH fails with 110 after validate.c reports errors 228, 225 (twice), 227, 226, 230 (twice) and 231."}
+     "note": "EN_openH fails with 110 after validate.c reports errors 228, 225 (twice), 227, 226, 230 (twice) and 231."},
+    {"name": "net1_commands",           "inp": "networks/Net1.inp",                              "set": [], "tier": "quick", "commands": "commands/net1.cmd"},
+    {"name": "net1_1s_commands",        "inp": "networks/Net1.inp",                              "set": ["HYDSTEP=1", "RULESTEP=1"], "tier": "quick", "commands": "commands/net1_1s.cmd"},
+    {"name": "coverage_dw_commands",    "inp": "networks/coverage_dw_si.inp",                    "set": [], "tier": "quick", "commands": "commands/coverage_dw.cmd"},
+    {"name": "feat_valves_all_commands", "inp": "networks/features/valves_all.inp",              "set": [], "tier": "quick", "commands": "commands/valves_all.cmd"},
+    {"name": "feat_pumps_energy_commands", "inp": "networks/features/pumps_energy.inp",          "set": [], "tier": "quick", "commands": "commands/pumps_energy.cmd"},
+    {"name": "feat_report_average_commands", "inp": "networks/features/report_average.inp",      "set": [], "tier": "quick", "commands": "commands/report_reservoir.cmd"},
+    {"name": "feat_report_range_commands", "inp": "networks/features/report_range.inp",          "set": [], "tier": "quick", "commands": "commands/report_reservoir.cmd"}
   ]
 }

@@ -17,17 +17,21 @@
 #![forbid(unsafe_code)]
 
 pub mod cconv;
+pub mod command;
 pub mod mode;
 pub mod model;
+pub mod observe;
 pub mod prepare;
 pub mod simulation;
 pub mod solver;
 pub mod state;
 
+pub use command::{Command, CommandRecord};
 pub use mode::Mode;
 pub use model::{ImportError, Model, ModelSource, NetworkSizes, TimeParam};
+pub use observe::{EventView, ObserverId, StepObserver, StepPhase, StepView};
 pub use prepare::Prepared;
-pub use simulation::Simulation;
+pub use simulation::{ApplyError, Simulation};
 pub use state::State;
 pub use state::blob::BlobError;
 

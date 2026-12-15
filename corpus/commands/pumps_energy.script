@@ -1,0 +1,13 @@
+# Pump speeds and statuses, pump and efficiency curves, tank levels (case feat_pumps_energy_commands).
+* 3600 1 link_setting PU2 1.1
+* 7200 1 link_setting PU4 0.9
+* 10800 1 link_status PU3 1
+* 14400 1 curve_value CMULTI 3 200 230
+* 18000 1 curve_value EFFC 2 300 68
+* 21600 1 link_status PU1 0
+* 25200 1 pattern_value SPEEDPAT 8 1.3
+* 28800 1 tank_level T1 10
+* 32400 1 link_status PU1 1
+* 36000 1 link_setting PU4 0
+* 39600 1 link_setting PU4 1.0
+* 43200 1 curve_value CMULTI 2 250 240

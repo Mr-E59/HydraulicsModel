@@ -215,13 +215,84 @@ static void json_str(char *dst, size_t cap, const char *s)
 
 #include "model_dump.c"
 
+/* ------------------------------------------------------------ commands */
+/* --commands LOG (M11, docs/COMMANDS.md): an hm command log. Each line
+   "STEP TIME CLIENT KIND ID [INDEX] VALUE [VALUE]" is applied through the
+   EPANET toolkit after EN_nextH and before the EN_runH of step STEP (step 0:
+   after EN_initH), exactly where a toolkit user would call EN_set*. TIME
+   must equal the hydraulic time then. The code of every call is written to
+   --command-codes FILE, one line per command. */
+typedef struct { long step, t; char kind[32], id[64], a[64], b[64], c[64]; int nf; } Cmd;
+static Cmd *CMDS; static int NCMDS, NEXTCMD;
+static FILE *CODES;
+
+static void load_commands(const char *path)
+{
+    FILE *f = fopen(path, "r");
+    if (!f) { perror(path); exit(2); }
+    char line[1024]; int cap = 0;
+    while (fgets(line, sizeof line, f)) {
+        char *p = line; while (*p == ' ' || *p == '\t') p++;
+        if (*p == '#' || *p == '\n' || *p == '\r' || *p == 0) continue;
+        Cmd c; memset(&c, 0, sizeof c); long client;
+        int n = sscanf(p, "%ld %ld %ld %31s %63s %63s %63s %63s", &c.step, &c.t, &client, c.kind, c.id, c.a, c.b, c.c);
+        if (n < 6) { fprintf(stderr, "bad command line: %s", line); exit(1); }
+        c.nf = n - 5;
+        if (NCMDS == cap) { cap = cap ? 2 * cap : 64; CMDS = (Cmd *)realloc(CMDS, cap * sizeof(Cmd)); }
+        CMDS[NCMDS++] = c;
+    }
+    fclose(f);
+}
+
+static int find_pattern(EN_Project ph, const char *id, int *idx)
+{
+    if (!strcmp(id, "*")) { *idx = 0; return 0; }
+    return EN_getpatternindex(ph, id, idx);
+}
+
+/* Apply the commands of `step`; exits if a command's time is wrong. */
+static void apply_commands(EN_Project ph, int step)
+{
+    Project *pr = (Project *)ph;
+    while (NEXTCMD < NCMDS && CMDS[NEXTCMD].step == step) {
+        Cmd *c = &CMDS[NEXTCMD++];
+        if (c->t != pr->times.Htime) {
+            fprintf(stderr, "command for step %ld at t=%ld, but the time is %ld\n", c->step, c->t, pr->times.Htime);
+            exit(1);
+        }
+        int e = 0, i = 0, j = 0;
+        if (!strcmp(c->kind, "link_status") || !strcmp(c->kind, "link_setting")) {
+            e = EN_getlinkindex(ph, c->id, &i);
+            if (!e) e = EN_setlinkvalue(ph, i, !strcmp(c->kind, "link_status") ? EN_STATUS : EN_SETTING, strtod(c->a, NULL));
+        } else if (!strcmp(c->kind, "base_demand")) {
+            e = EN_getnodeindex(ph, c->id, &i);
+            if (!e) e = EN_setbasedemand(ph, i, atoi(c->a), strtod(c->b, NULL));
+        } else if (!strcmp(c->kind, "demand_pattern")) {
+            e = EN_getnodeindex(ph, c->id, &i);
+            if (!e) e = find_pattern(ph, c->a, &j);
+            if (!e) e = EN_setnodevalue(ph, i, EN_PATTERN, (double)j);
+        } else if (!strcmp(c->kind, "tank_level") || !strcmp(c->kind, "emitter")) {
+            e = EN_getnodeindex(ph, c->id, &i);
+            if (!e) e = EN_setnodevalue(ph, i, c->kind[0] == 't' ? EN_TANKLEVEL : EN_EMITTER, strtod(c->a, NULL));
+        } else if (!strcmp(c->kind, "pattern_value")) {
+            e = find_pattern(ph, c->id, &i);
+            if (!e) e = EN_setpatternvalue(ph, i, atoi(c->a), strtod(c->b, NULL));
+        } else if (!strcmp(c->kind, "curve_value")) {
+            e = EN_getcurveindex(ph, c->id, &i);
+            if (!e) e = EN_setcurvevalue(ph, i, atoi(c->a), strtod(c->b, NULL), strtod(c->c, NULL));
+        } else { fprintf(stderr, "unknown command %s\n", c->kind); exit(1); }
+        if (CODES) fprintf(CODES, "%d\n", e);
+    }
+}
+
 static void usage(void)
 {
     fprintf(stderr,
       "usage: epanet-oracle --inp FILE --out FILE [--case NAME] [--input-sha256 HEX]\n"
       "                     [--set KEY=VALUE]... [--keep-quality]\n"
       "                     [--level hashes|full|iter|model] [--from-step N] [--to-step N]\n"
-      "                     [--epanet-files PREFIX]\n"
+      "                     [--epanet-files PREFIX] [--commands LOG [--command-codes FILE]]\n"
+      "  --commands applies an hm command log through EN_set* between EN_nextH and EN_runH (M11)\n"
       "  --epanet-files also writes EPANET's own PREFIX.rpt and PREFIX.out (M10)\n"
       "  --level model writes JSON (docs/MODEL_DUMP.md) instead of a .eor dump\n");
     exit(1);
@@ -246,6 +317,10 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[a], "--from-step") && a + 1 < argc) FROM_STEP = atoi(argv[++a]);
         else if (!strcmp(argv[a], "--to-step") && a + 1 < argc) TO_STEP = atoi(argv[++a]);
         else if (!strcmp(argv[a], "--epanet-files") && a + 1 < argc) files = argv[++a];
+        else if (!strcmp(argv[a], "--commands") && a + 1 < argc) load_commands(argv[++a]);
+        else if (!strcmp(argv[a], "--command-codes") && a + 1 < argc) {
+            CODES = fopen(argv[++a], "w"); if (!CODES) { perror(argv[a]); return 2; }
+        }
         else usage();
     }
     if (!inp || !out) usage();
@@ -366,6 +441,7 @@ int main(int argc, char **argv)
     uint64_t *hs = (uint64_t *)malloc(sizeof(uint64_t) * NSTEP_ARR);
     do {
         CUR_STEP = step;
+        apply_commands(ph, step);
         int e = EN_runH(ph, &t);
         if (e) lasterr = e;
         /* capture hashes (and full arrays if in range) BEFORE nextH changes tanks */
@@ -401,6 +477,10 @@ int main(int argc, char **argv)
     }
     put_u8('E'); put_u32((uint32_t)step); put_u64(runhash); put_i32(lasterr);
     fclose(OUT);
+    if (CODES) fclose(CODES);
+    if (NEXTCMD < NCMDS) {
+        fprintf(stderr, "%d commands after the last step were not applied\n", NCMDS - NEXTCMD); return 1;
+    }
     printf("%s: %d steps, run hash %016llx, last code %d\n", casename[0] ? casename : inp, step, (unsigned long long)runhash, lasterr);
     EN_close(ph); EN_deleteproject(ph);
     return 0;

@@ -10,22 +10,22 @@ A run pauses at a step boundary: after `EN_nextH` has advanced the clock and bef
 - `Workspace` is scratch, and the next step writes it before reading it;
 - the libm is stateless.
 
-So `State` plus the model is the whole simulation. `hm check --resume` tests both claims: it restores every blob into an engine opened afresh from the input file, and it overwrites the new workspace with NaN and `u32::MAX` (`Workspace::scramble`) before continuing.
+So `State` plus the model is the whole simulation. Commands (M11, docs/COMMANDS.md) are the one way the model and `Prepared` change during a run, and only between steps: their log travels in the blob (below) and is replayed on restore. `hm check --resume` tests both claims: it restores every blob into an engine opened afresh from the input file, and it overwrites the new workspace with NaN and `u32::MAX` (`Workspace::scramble`) before continuing.
 
-## Layout (format version 3)
+## Layout (format version 4)
 
 Little-endian throughout; floats are raw IEEE-754 bits (NaN payloads and the sign of zero survive).
 
 | part | content |
 |---|---|
 | magic | `HMSTATE\0` (8 bytes) |
-| `u32` | format version: 3. Version 1 (M7) hashed the model's `Debug` text; version 3 (M10) added the report options to the model, which changes every model hash. |
+| `u32` | format version: 4. Version 1 (M7) hashed the model's `Debug` text; version 3 (M10) added the report options to the model, which changes every model hash; version 4 (M11) puts the command log at the start of the extension and hashes the model as imported (see "Commands"). |
 | `u8` | determinism mode: 0 = D0, 1 = portable |
 | `u32` + bytes | engine version, e.g. `hm-core 0.1.0 epanet 57d8bd8` |
-| `u64` | model hash (see below) |
+| `u64` | model hash of the model as imported, before any command (see below) |
 | `u32` × 4 | nodes, links, tanks, pumps |
 | `State` fields | in declaration order (below); each array as `u32` length + elements |
-| `u32` + bytes | extension: opaque bytes from the caller |
+| `u32` + bytes | extension: the command log (`HMCL`, below), then opaque bytes from the caller |
 | `u64` | checksum: FNV-1a 64 over every byte before it |
 
 `State` fields, in order:
@@ -68,7 +68,18 @@ The encoding depends only on the values, not on how rustc prints them or on fiel
 
 ### The extension
 
-The core stores the extension without reading it. `hm` puts the dump's hash chain there (`EORCHAIN`, the paused step, the run hash of the steps before it, and the last nonzero code). `hm resume` can then write a dump that starts at the paused step and still ends with the whole run's step count and run hash. The resumed `.eor` records that chain in an optional `resume` header field (docs/ORACLE_FORMAT.md), so it verifies on its own.
+`Simulation::save_state` writes the run's command log first (M11):
+
+| part | content |
+|---|---|
+| magic | `HMCL` |
+| `u64` | step: the number of `run_h` calls so far |
+| `u64` | number of commands |
+| per command | `step` `u64`, `t` `i64`, `client` `u32`, kind `u8`, two indices `i64`, two values `f64` (bits) |
+
+The rest is the caller's. `Simulation::restore_state` checks the blob against the hash of the model as imported, puts the model and `Prepared` back to the imported ones (a copy is kept once a command first changes them), replays the log's commands on them (their state effects land on a scratch copy and are discarded), and only then takes the state from the blob. So a commanded run pauses and resumes like any other: `hm check --resume` pauses the commanded corpus cases too.
+
+The core does not read the caller's part. `hm` puts the dump's hash chain there (`EORCHAIN`, the paused step, the run hash of the steps before it, and the last nonzero code). `hm resume` can then write a dump that starts at the paused step and still ends with the whole run's step count and run hash. The resumed `.eor` records that chain in an optional `resume` header field (docs/ORACLE_FORMAT.md), so it verifies on its own.
 
 ## Command line
 

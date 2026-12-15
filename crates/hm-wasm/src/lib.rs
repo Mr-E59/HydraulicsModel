@@ -79,10 +79,19 @@ impl Session {
     /// and its dump holds EPANET's error code, as the oracle's does. `Err`
     /// is only for a bad setting or a part of the engine not written yet.
     pub fn load_inp(text: &[u8], settings: &[&str], level: Level) -> Result<Session, String> {
+        Self::load_inp_with(text, settings, "", level)
+    }
+
+    /// [`Session::load_inp`] with a command log (docs/COMMANDS.md), applied
+    /// before each step as `hm replay` applies it; empty for none.
+    pub fn load_inp_with(text: &[u8], settings: &[&str], commands: &str, level: Level) -> Result<Session, String> {
         let settings = settings.iter().map(|s| engine::parse_setting(s)).collect::<Result<Vec<_>, _>>()?;
         let opened = engine::import(text, &settings, MODE).map_err(|u| u.to_string())?;
         let model_hash = opened.model.as_ref().map(model_hash);
-        let src = engine::source(opened, MODE);
+        let mut src = engine::source(opened, MODE);
+        if !commands.trim().is_empty() && src.codes().fatal().is_none() {
+            src.set_commands(commands)?;
+        }
         let opts = DumpOptions {
             settings,
             mode: MODE.name().into(),

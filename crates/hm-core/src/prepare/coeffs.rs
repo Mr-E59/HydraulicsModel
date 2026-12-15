@@ -61,29 +61,32 @@ pub(crate) fn pcvlosscoeff(m: &Model, link: usize, s: f64) -> f64 {
 
 /// `resistcoeff()` for every link.
 pub(crate) fn resistance(m: &Model, libm: &dyn Libm) -> Vec<f64> {
+    (0..m.links.len()).map(|k| resistcoeff(m, k, libm)).collect()
+}
+
+/// `resistcoeff(k)`: link `k`'s flow resistance.
+pub(crate) fn resistcoeff(m: &Model, k: usize, libm: &dyn Libm) -> f64 {
     let l = &m.links;
     let hexp = m.hyd.hexp;
-    (0..l.len())
-        .map(|k| match l.kind[k] {
-            LinkType::CvPipe | LinkType::Pipe => {
-                let (e, d, len) = (l.kc[k], l.diam[k], l.len[k]);
-                match m.hyd.formflag {
-                    HeadLoss::HazenWilliams => 4.727 * len / libm.pow(e, hexp) / libm.pow(d, 4.871),
-                    HeadLoss::DarcyWeisbach => {
-                        let a = PI * (d * d) / 4.0;
-                        len / 2.0 / 32.2 / d / (a * a)
-                    }
-                    HeadLoss::ChezyManning => {
-                        let t = 4.0 * e / (1.49 * PI * (d * d));
-                        (t * t) * libm.pow(d / 4.0, -1.333) * len
-                    }
+    match l.kind[k] {
+        LinkType::CvPipe | LinkType::Pipe => {
+            let (e, d, len) = (l.kc[k], l.diam[k], l.len[k]);
+            match m.hyd.formflag {
+                HeadLoss::HazenWilliams => 4.727 * len / libm.pow(e, hexp) / libm.pow(d, 4.871),
+                HeadLoss::DarcyWeisbach => {
+                    let a = PI * (d * d) / 4.0;
+                    len / 2.0 / 32.2 / d / (a * a)
+                }
+                HeadLoss::ChezyManning => {
+                    let t = 4.0 * e / (1.49 * PI * (d * d));
+                    (t * t) * libm.pow(d / 4.0, -1.333) * len
                 }
             }
-            LinkType::Pump => CBIG,
-            LinkType::Pcv => pcvlosscoeff(m, k, l.kc[k]),
-            _ => CSMALL,
-        })
-        .collect()
+        }
+        LinkType::Pump => CBIG,
+        LinkType::Pcv => pcvlosscoeff(m, k, l.kc[k]),
+        _ => CSMALL,
+    }
 }
 
 /// Node leakage coefficients (`openleakage`): `(cfa, cva)` per junction,

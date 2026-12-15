@@ -1,13 +1,19 @@
 #!/usr/bin/env bash
 # The merge gate for dev, in one command (docs/BRANCHING.md). Run tools/setup.sh first.
 #
-#   tools/check.sh          fmt, clippy, tests, wasm32 build of hm-core, hm check --tier quick --resume --epanet-files
+#   tools/check.sh          fmt, clippy, tests, wasm32 build of hm-core, hm check --tier quick --resume --epanet-files --observe
 #   tools/check.sh --full   same, with hm check --tier full
 #
 # --resume also pauses every case at several steps, restores the saved state
 # into a fresh engine and requires the manifest's run hash again (M7).
 # --epanet-files also writes EPANET's .out and .rpt for every case (and
 # every resumed run) and compares them with the oracle's (M10).
+# --observe records every run (and every resumed run) through an hm-stream
+# subscription to every field of every element, and requires the hashes
+# rebuilt from the stream to equal the manifest's (M11). Commanded cases
+# (corpus/cases.json "commands") must also give the oracle's command codes.
+# The observer overhead gate (tools/bench_observe.py) is timing, so it is
+# run by hand, like tools/bench.py (docs/BENCHMARKS.md).
 #
 # The portable gate (M8) runs every case of the tier in the portable mode,
 # natively and as WASM under node, and moves state blobs both ways between
@@ -43,7 +49,7 @@ epanet_refs() {
   fi
 }
 step "oracle .out/.rpt references" epanet_refs
-step "hm check --tier $TIER --resume --epanet-files" cargo run -q --release -p hm-cli -- check --tier "$TIER" --resume --epanet-files
+step "hm check --tier $TIER --resume --epanet-files --observe" cargo run -q --release -p hm-cli -- check --tier "$TIER" --resume --epanet-files --observe
 portable_gate() {
   command -v node >/dev/null || { echo "node not found: the portable gate runs the WASM build under node"; return 1; }
   cargo build -q --release --target wasm32-unknown-unknown -p hm-wasm && node tools/wasm/portable_check.mjs --tier "$TIER"

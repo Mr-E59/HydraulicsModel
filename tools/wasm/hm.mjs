@@ -39,11 +39,12 @@ export class Engine {
     this.x.hm_version();
     return new TextDecoder().decode(this.#output());
   }
-  // .inp text (string or bytes) and KEY=VALUE settings; level 'hashes' or 'full'
-  load(inp, settings = [], level = 'hashes') {
+  // .inp text (string or bytes) and KEY=VALUE settings; level 'hashes' or 'full';
+  // commands: an optional command log (docs/COMMANDS.md) as text
+  load(inp, settings = [], level = 'hashes', commands = '') {
     const enc = new TextEncoder();
     const text = typeof inp === 'string' ? enc.encode(inp) : inp;
-    const set = enc.encode(settings.map((s) => s + '\n').join(''));
+    const set = enc.encode(settings.map((s) => s + '\n').join('') + (commands ? '--commands\n' + commands : ''));
     const all = new Uint8Array(text.length + set.length);
     all.set(text);
     all.set(set, text.length);

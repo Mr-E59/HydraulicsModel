@@ -8,10 +8,17 @@
 //! end; a debug build (plain `cargo test`) stops each case after 500 steps
 //! and skips the grid.
 //!
+//! M11: every run has two hm-stream subscriptions attached, read on other
+//! threads: everything in record mode (an [`EorRecorder`] that must see
+//! every step) and heads and flows in display mode with a slow reader. The
+//! engine's thread still must not allocate (docs/INTEGRATION.md §1.5).
+//!
 //! Needs `tools/setup.sh` (corpus fetched).
 
 use hm_core::Simulation;
 use hm_run::engine;
+use hm_stream::recorder::EorRecorder;
+use hm_stream::{Delivery, Field, Spec, subscribe};
 use serde_json::Value;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::path::{Path, PathBuf};
@@ -80,6 +87,22 @@ fn no_allocation_inside_a_step() {
             c["set"].as_array().unwrap().iter().map(|s| engine::parse_setting(s.as_str().unwrap()).unwrap()).collect();
         let Some(model) = engine::import_model(&input, &settings, hm_core::Mode::D0).unwrap() else { continue };
         let Ok(mut sim) = Simulation::open(model, hm_core::Mode::D0) else { continue };
+        let (_, rec) = subscribe(&mut sim, Spec::everything()).unwrap();
+        let recorder = std::thread::spawn(move || {
+            let mut r = EorRecorder::new(None);
+            while let Some(s) = rec.next() {
+                r.push(&s).unwrap();
+            }
+            r.steps
+        });
+        let display = Spec { delivery: Delivery::Display, ..Spec::new(&[Field::Head, Field::Flow]) };
+        let (_, disp) = subscribe(&mut sim, display).unwrap();
+        let viewer = std::thread::spawn(move || {
+            while let Some(s) = disp.next() {
+                std::hint::black_box(s.column(0)[0]);
+                std::thread::sleep(std::time::Duration::from_micros(200));
+            }
+        });
         let mut steps = 0u64;
         let mut first = None;
         let mut grew_at = None;
@@ -98,6 +121,10 @@ fn no_allocation_inside_a_step() {
                 break;
             }
         }
+        drop(sim); // ends the streams
+        let recorded = recorder.join().unwrap();
+        viewer.join().unwrap();
+        assert_eq!(recorded as u64, steps, "{name}: the recorder missed steps");
         checked += 1;
         if first.unwrap_or(0) > 0 {
             eprintln!("{name}: {} allocation(s) in the first step", first.unwrap());

@@ -55,6 +55,20 @@ The phases and figures are:
 - **Memory:** about 1.4× EPANET's on the small and medium networks. That is the Rust binary plus the model, prepared data and state held separately. On the grid it is 21% less, where EPANET's linked adjacency lists dominate.
 - **Rules:** the 100 rules on BWSN2 cost almost nothing at a 1-s rule step.
 
+## Observer overhead (M11, 14 Dec 2026, same sandbox)
+
+`tools/bench_observe.py` (results in `results/bench-observe.json`): BWSN2 at 1-s steps for two hours (7,201 steps), with an `hm-stream` subscription to all heads and flows (12,527 + 14,831 values a step) read by a consumer thread in the same process.
+
+| subscription | overhead (median of 7 runs) | single runs | gate |
+|---|---|---|---|
+| record: every step, lossless, ring of 8 | +1.76% | +0.88% to +2.18% | ≤ 3% |
+| display: a reader that sleeps 5 ms per frame | +0.89% | +0.06% to +1.26% | ≤ 1% |
+
+- **How it is measured.** Separate runs in this shared sandbox differ by up to 20% (other tenants), far more than the gates. So `hm bench --observe record|display` attaches and detaches the same subscription in alternate blocks of 100 steps of one run and reports the median ratio of each observed block to its unobserved neighbour (71 pairs); the script takes the median over runs. On this measure the display gate passes with little room: individual runs range up to +1.26%.
+- **What it costs.** Copying 220 KB a step costs about 5 µs with warm caches and about 18 µs while the solver keeps them busy (a separate micro-benchmark), that is 1.2% of a 1.4 ms step. The first version also woke the reader thread on every step and copied every step in display mode too: +3.3% (record) and +1.0–1.5% (display).
+- **What changed.** Display mode is pull: the engine copies a frame only at a boundary where the reader has asked for one, so a slow display costs a flag test on the other steps. Record mode wakes a sleeping reader once half the ring is full rather than on every step, and the condition variable is signalled only when somebody waits (no system call per step otherwise).
+- No allocation per step with both subscriptions attached (`tests/alloc_per_step.rs`).
+
 ## Not covered yet
 
 - **The laptop:** benchmarks on the owner's Windows laptop (WSL2) are for the owner to run, with the same command.

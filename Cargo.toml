@@ -7,6 +7,7 @@ members = [
     "crates/hm-oracle-format",
     "crates/hm-output",
     "crates/hm-run",
+    "crates/hm-stream",
     "crates/hm-cli",
     "crates/hm-wasm",
     "tools/oracle-diff",
@@ -18,6 +19,7 @@ default-members = [
     "crates/hm-oracle-format",
     "crates/hm-output",
     "crates/hm-run",
+    "crates/hm-stream",
     "crates/hm-cli",
     "tools/oracle-diff",
 ]
@@ -36,6 +38,13 @@ hm-inp = { path = "crates/hm-inp" }
 hm-oracle-format = { path = "crates/hm-oracle-format" }
 hm-output = { path = "crates/hm-output" }
 hm-run = { path = "crates/hm-run" }
+hm-stream = { path = "crates/hm-stream" }
+# Arrow: pinned here only, minimal crates (no compute kernels, no default
+# features); an Arrow upgrade touches only hm-stream (docs/INTEGRATION.md §3).
+arrow-array = { version = "=60.2.0", default-features = false }
+arrow-buffer = { version = "=60.2.0", default-features = false }
+arrow-ipc = { version = "=60.2.0", default-features = false }
+arrow-schema = { version = "=60.2.0", default-features = false }
 libm = "0.2"
 serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision"] }
 sha2 = "0.10"

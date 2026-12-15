@@ -88,13 +88,15 @@ for (const c of cases) {
     fail(`${c.name}: ${c.inp} missing (run tools/setup.sh)`);
     continue;
   }
-  const sets = c.set.flatMap((s) => ['--set', s]);
+  // commanded cases (M11): the same command log natively and in WASM
+  const cmds = c.commands ? readFileSync(join(root, 'corpus', c.commands), 'utf8') : '';
+  const sets = [...c.set.flatMap((s) => ['--set', s]), ...(c.commands ? ['--commands', join(root, 'corpus', c.commands)] : [])];
   const t0 = Date.now();
   // 1. native and WASM, whole runs
   const nativeEor = join(tmp, `${c.name}.native.eor`);
   hm('dump', '--mode', 'portable', '--inp', inp, '--out', nativeEor, '--case', c.name, ...sets);
   const native = endRecord(new Uint8Array(readFileSync(nativeEor)));
-  engine.load(readFileSync(inp), c.set);
+  engine.load(readFileSync(inp), c.set, 'hashes', cmds);
   const times = [];
   while (engine.step()) times.push(engine.lastStep().t);
   const wasm = endRecord(engine.finish());
@@ -106,14 +108,14 @@ for (const c of cases) {
     const mid = Math.floor(times.length / 2);
     const blob = join(tmp, `${c.name}.native.hms`);
     hm('run', '--mode', 'portable', '--inp', inp, '--pause-at', String(times[mid]), '--save', blob, ...sets);
-    engine.load(readFileSync(inp), c.set);
+    engine.load(readFileSync(inp), c.set, 'hashes', cmds);
     const at = engine.restoreState(new Uint8Array(readFileSync(blob)));
     const r2 = endRecord(engine.finish());
     if (!same(native, r2)) fail(`${c.name}: native blob (step ${at}) resumed in WASM: ${show(r2)}`);
     else crossed++;
 
     const k = Math.max(1, Math.floor(times.length / 4));
-    engine.load(readFileSync(inp), c.set);
+    engine.load(readFileSync(inp), c.set, 'hashes', cmds);
     for (let i = 0; i < k; i++) engine.step();
     const wblob = join(tmp, `${c.name}.wasm.hms`);
     writeFileSync(wblob, engine.saveState());

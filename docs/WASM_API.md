@@ -49,7 +49,7 @@ Functions that return `i32` give -1 on failure, and `hm_error` then puts the mes
 
 | export | |
 |---|---|
-| `hm_load(text_len, level)` | The input buffer holds the `.inp` text, then settings one per line. `level`: 0 = hashes, 1 = full arrays. |
+| `hm_load(text_len, level)` | The input buffer holds the `.inp` text, then settings one per line, then optionally a line `--commands` and a command log (docs/COMMANDS.md; `hm.load(inp, settings, level, commandsText)` in `hm.mjs`). `level`: 0 = hashes, 1 = full arrays. |
 | `hm_open_error()`, `hm_model_hash()` | EPANET's open/set-up error (0 if none), and the model hash a blob must carry. |
 | `hm_step()` | 1 = a step ran, 0 = the run had ended. Then `hm_step_t()`, `hm_step_tstep()` (i64), `hm_step_run_code()`. |
 | `hm_heads()`, `hm_flows()` | f64 little-endian into the output buffer; returns the count. |

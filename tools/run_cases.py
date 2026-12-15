@@ -6,6 +6,9 @@
                        [--manifest results/manifest.json] [--compare OTHER_MANIFEST]
                        [--epanet-files]
 
+A case with "commands" (M11) applies that command log through the EPANET
+toolkit (epanet-oracle --commands); the manifest records each command's code.
+
 With --epanet-files, each case also writes EPANET's own report and binary
 output (<out>/<case>.rpt, <out>/<case>.out; M10). The run hashes must not
 change.
@@ -74,6 +77,11 @@ def main():
             cmd += ["--set", s]
         if a.epanet_files:
             cmd += ["--epanet-files", os.path.join(a.out, c["name"])]
+        codes_path = None
+        if c.get("commands"):
+            # M11: a command log applied through EN_set* between EN_nextH and EN_runH
+            codes_path = os.path.join(a.out, c["name"] + ".codes")
+            cmd += ["--commands", os.path.join("corpus", c["commands"]), "--command-codes", codes_path]
         t0 = time.perf_counter()
         p = subprocess.run(cmd, capture_output=True, text=True)
         dt = time.perf_counter() - t0
@@ -94,6 +102,10 @@ def main():
             "nodes": hdr["counts"]["nodes"], "links": hdr["counts"]["links"],
             "eor_sha256": sha256(out), "seconds": round(dt, 3),
         }
+        if codes_path:
+            r["commands"] = c["commands"]
+            r["commands_sha256"] = sha256(os.path.join("corpus", c["commands"]))
+            r["command_codes"] = [int(x) for x in open(codes_path).read().split()]
         results.append(r)
         flag = "ok " if ok else "BAD"
         print(f"{flag} {c['name']:<20} steps={nsteps:<7} hash={r['run_hash']} code={code:<4} err={err:<4} {dt:7.2f}s")

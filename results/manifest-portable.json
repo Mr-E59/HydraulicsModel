@@ -393,6 +393,55 @@
    "run_hash": "cbf29ce484222325",
    "last_code": 110,
    "same_as_d0": true
+  },
+  {
+   "case": "net1_commands",
+   "steps": 27,
+   "run_hash": "208197f2135445b2",
+   "last_code": 6,
+   "same_as_d0": false
+  },
+  {
+   "case": "net1_1s_commands",
+   "steps": 86401,
+   "run_hash": "46e9f2dc6a46eaa1",
+   "last_code": 0,
+   "same_as_d0": false
+  },
+  {
+   "case": "coverage_dw_commands",
+   "steps": 26,
+   "run_hash": "457f42fa2b27bc9c",
+   "last_code": 5,
+   "same_as_d0": false
+  },
+  {
+   "case": "feat_valves_all_commands",
+   "steps": 28,
+   "run_hash": "18892ac34f209b19",
+   "last_code": 5,
+   "same_as_d0": false
+  },
+  {
+   "case": "feat_pumps_energy_commands",
+   "steps": 59,
+   "run_hash": "41c719e05de8527b",
+   "last_code": 4,
+   "same_as_d0": false
+  },
+  {
+   "case": "feat_report_average_commands",
+   "steps": 20,
+   "run_hash": "e4b0f41ce682e137",
+   "last_code": 5,
+   "same_as_d0": false
+  },
+  {
+   "case": "feat_report_range_commands",
+   "steps": 20,
+   "run_hash": "e4b0f41ce682e137",
+   "last_code": 5,
+   "same_as_d0": false
   }
  ]
 }

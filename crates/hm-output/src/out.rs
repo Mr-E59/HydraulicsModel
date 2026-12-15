@@ -64,6 +64,20 @@ pub struct OutState {
     pub stat2: Vec<f32>,
     /// Bytes in the file so far.
     pub len: u64,
+    /// Elevation (ft) of each reservoir when the file was started.
+    pub res_el: Vec<f64>,
+    /// Whether a reservoir's elevation differed from `res_el` at a period.
+    pub res_moved: Vec<bool>,
+    /// The head (as the hydraulics file holds it) of every reservoir at
+    /// every period so far, period after period: EPANET computes the
+    /// periods' pressures after the run, from the final elevations, so a
+    /// command that moves a reservoir (M11) changes all of them.
+    pub res_heads: Vec<f64>,
+}
+
+/// Node indices of the reservoirs (tanks with no area), in tank order.
+fn reservoirs(m: &Model) -> impl Iterator<Item = usize> + '_ {
+    (0..m.tanks.len()).filter(|&t| m.tanks.a[t] == 0.0).map(|t| m.tanks.node[t] as usize)
 }
 
 impl OutState {
@@ -80,6 +94,14 @@ impl OutState {
                 v.extend_from_slice(&x.to_bits().to_le_bytes());
             }
         }
+        for s in [&self.res_el, &self.res_heads] {
+            v.extend_from_slice(&(s.len() as u64).to_le_bytes());
+            for x in s.iter() {
+                v.extend_from_slice(&x.to_bits().to_le_bytes());
+            }
+        }
+        v.extend_from_slice(&(self.res_moved.len() as u64).to_le_bytes());
+        v.extend(self.res_moved.iter().map(|&b| u8::from(b)));
         v
     }
 
@@ -103,7 +125,34 @@ impl OutState {
             }
         }
         let [stat1, stat2] = stats;
-        (at == b.len()).then_some(OutState { rtime, nperiods, warnflag, stat1, stat2, len })
+        let mut res = [vec![], vec![]];
+        for s in &mut res {
+            let n = u64::from_le_bytes(take(8)?.try_into().ok()?) as usize;
+            for _ in 0..n {
+                s.push(f64::from_bits(u64::from_le_bytes(take(8)?.try_into().ok()?)));
+            }
+        }
+        let [res_el, res_heads] = res;
+        let n = u64::from_le_bytes(take(8)?.try_into().ok()?) as usize;
+        let mut res_moved = Vec::with_capacity(n);
+        for _ in 0..n {
+            res_moved.push(match take(1)?[0] {
+                0 => false,
+                1 => true,
+                _ => return None,
+            });
+        }
+        (at == b.len()).then_some(OutState {
+            rtime,
+            nperiods,
+            warnflag,
+            stat1,
+            stat2,
+            len,
+            res_el,
+            res_moved,
+            res_heads,
+        })
     }
 }
 
@@ -147,6 +196,21 @@ fn put_str(buf: &mut Vec<u8>, s: &[u8], n: usize) {
     let k = s.len().min(n - 1);
     buf.extend_from_slice(&s[..k]);
     buf.extend(std::iter::repeat_n(0u8, n - k));
+}
+
+/// The prolog's last blocks (`savenetdata`): tank areas, node elevations,
+/// link lengths and diameters, as `f32` in the model's units.
+fn put_network_floats(b: &mut Vec<u8>, m: &Model) {
+    let (l, ucf) = (&m.links, &m.units.ucf);
+    let x: Vec<f32> = m.tanks.a.iter().map(|&a| a as f32).collect();
+    put_f32s(b, &x);
+    let x: Vec<f32> = m.nodes.el.iter().map(|&e| (e * ucf[ELEV]) as f32).collect();
+    put_f32s(b, &x);
+    let x: Vec<f32> = l.len.iter().map(|&e| (e * ucf[ELEV]) as f32).collect();
+    put_f32s(b, &x);
+    let x: Vec<f32> =
+        (0..l.len()).map(|i| if l.kind[i] != LinkType::Pump { (l.diam[i] * ucf[DIAM]) as f32 } else { 0.0 }).collect();
+    put_f32s(b, &x);
 }
 
 fn energy_len(m: &Model) -> usize {
@@ -200,16 +264,7 @@ impl<W: Write + Seek> OutFile<W> {
         put_i32s(&mut b, l.n2.iter().map(|&n| n as i32 + 1));
         put_i32s(&mut b, l.kind.iter().map(|k| k.code()));
         put_i32s(&mut b, m.tanks.node.iter().map(|&n| n as i32 + 1));
-        let ucf = &m.units.ucf;
-        let x: Vec<f32> = m.tanks.a.iter().map(|&a| a as f32).collect();
-        put_f32s(&mut b, &x);
-        let x: Vec<f32> = m.nodes.el.iter().map(|&e| (e * ucf[ELEV]) as f32).collect();
-        put_f32s(&mut b, &x);
-        let x: Vec<f32> = l.len.iter().map(|&e| (e * ucf[ELEV]) as f32).collect();
-        put_f32s(&mut b, &x);
-        let x: Vec<f32> =
-            (0..nl).map(|i| if l.kind[i] != LinkType::Pump { (l.diam[i] * ucf[DIAM]) as f32 } else { 0.0 }).collect();
-        put_f32s(&mut b, &x);
+        put_network_floats(&mut b, m);
         let energy_at = b.len() as u64;
         b.resize(b.len() + energy_len(m), 0);
         w.write_all(&b)?;
@@ -220,6 +275,10 @@ impl<W: Write + Seek> OutFile<W> {
             // stat1 = -MISSING, stat2 = MISSING
             _ => (-MISSING as f32, MISSING as f32),
         };
+        let res_el: Vec<f64> = reservoirs(m).map(|i| m.nodes.el[i]).collect();
+        // room for every period, so reporting never allocates
+        let t = &m.times;
+        let periods = if t.rstep > 0 && t.dur >= t.rstart { ((t.dur - t.rstart) / t.rstep + 2) as usize } else { 2 };
         let st = OutState {
             rtime: m.times.rstart,
             nperiods: 0,
@@ -227,6 +286,9 @@ impl<W: Write + Seek> OutFile<W> {
             stat1: vec![s1; nstat],
             stat2: vec![s2; nstat],
             len: b.len() as u64,
+            res_moved: vec![false; res_el.len()],
+            res_heads: Vec::with_capacity(res_el.len() * periods),
+            res_el,
         };
         Ok(Self::with_state(w, m, st, energy_at))
     }
@@ -323,6 +385,56 @@ impl<W: Write + Seek> OutFile<W> {
         for (k, j) in (FLOW..=FRICTION).enumerate() {
             self.linkoutput(m, j, libm);
             self.emit(NODE_VARS * nn + k * nl, nl, true, j)?;
+        }
+        for (k, i) in reservoirs(m).enumerate() {
+            self.st.res_heads.push(self.hyd.head[i]);
+            if m.nodes.el[i].to_bits() != self.st.res_el[k].to_bits() {
+                self.st.res_moved[k] = true;
+            }
+        }
+        Ok(())
+    }
+
+    /// The pressures of moved reservoirs as EPANET reports them: from each
+    /// period's head and the final elevation (`saveoutput` runs after the
+    /// run, in `EN_saveH`).
+    fn repressure(&mut self, m: &Model) -> io::Result<()> {
+        let (nn, nl) = (m.nodes.len(), m.links.len());
+        let nres = self.st.res_el.len();
+        let ucf = m.units.ucf[PRESSURE];
+        let per = (4 * (NODE_VARS * nn + LINK_VARS * nl)) as u64;
+        let start = periods_offset(m);
+        let np = self.st.nperiods as usize;
+        for (k, i) in reservoirs(m).enumerate() {
+            let el = m.nodes.el[i];
+            if !self.st.res_moved[k] && el.to_bits() == self.st.res_el[k].to_bits() {
+                continue;
+            }
+            let at = (PRESSURE - DEMAND) * nn + i;
+            if self.tstat == SERIES {
+                for p in 0..np {
+                    let x = ((self.st.res_heads[p * nres + k] - el) * ucf) as f32;
+                    self.w.seek(SeekFrom::Start(start + p as u64 * per + 4 * at as u64))?;
+                    self.w.write_all(&x.to_le_bytes())?;
+                }
+            } else {
+                // fold the statistic again, as emit() does
+                let (mut s1, mut s2) = match self.tstat {
+                    AVG => (0.0f32, 0.0f32),
+                    _ => (-MISSING as f32, MISSING as f32),
+                };
+                for p in 0..np {
+                    let xx = ((self.st.res_heads[p * nres + k] - el) * ucf) as f32;
+                    if self.tstat == AVG {
+                        s1 += xx;
+                    } else {
+                        s1 = if s1 < xx { s1 } else { xx };
+                        s2 = if s2 > xx { s2 } else { xx };
+                    }
+                }
+                self.st.stat1[at] = s1;
+                self.st.stat2[at] = s2;
+            }
         }
         Ok(())
     }
@@ -436,7 +548,19 @@ impl<W: Write + Seek> OutFile<W> {
     /// End of the run: the energy section (from the totals in `s`), the
     /// time statistics if any, the reaction rates and the epilog. Returns
     /// the underlying writer.
+    ///
+    /// EPANET writes the whole file at `EN_saveH`, after the run, so its
+    /// prolog shows the model as commands (M11) left it: the prolog's last
+    /// blocks (tank areas, elevations, lengths, diameters) are written again
+    /// here from `m`, and the pressures of a reservoir whose elevation a
+    /// command moved are recomputed from the final elevation for every
+    /// period. Without commands nothing changes.
     pub fn finish(mut self, m: &Model, s: &State) -> io::Result<W> {
+        self.repressure(m)?;
+        let mut nf = Vec::new();
+        put_network_floats(&mut nf, m);
+        self.w.seek(SeekFrom::Start(self.energy_at - nf.len() as u64))?;
+        self.w.write_all(&nf)?;
         let mut b = Vec::with_capacity(energy_len(m));
         for (i, &link) in m.pumps.link.iter().enumerate() {
             b.extend_from_slice(&(link as i32 + 1).to_le_bytes());
