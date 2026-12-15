@@ -88,8 +88,38 @@ Three streams per subscription, each an Arrow schema:
   - f64 by default, which is exact, so a recorded stream gives the engine's bits;
   - f32 on request for displays;
   - statuses and kinds as uint8 codes.
-- **Units:** values in the model's units, as `EN_getnodevalue` returns them (US or SI from the `.inp`), with a per-subscription option for EPANET's internal units (ft, cfs) for exact comparison with `.eor` dumps. The conversion is one multiply per value and deterministic.
+- **Units: metric by default (owner, 15 Dec 2026), see §5a.** Per subscription, `metric` (default), `model` (the `.inp`'s units, as `EN_getnodevalue` returns them) or `internal` (EPANET's ft and cfs, for exact comparison with `.eor` dumps). Every conversion is one multiply per value with EPANET's own constants, so it is deterministic.
 - **Buffers:** 64-byte aligned and padded, so the ring slots can be exported as Arrow buffers without copying.
+
+## 5a. Units (owner decision, 15 Dec 2026: metric by default)
+
+Units live in three places. Only the third changes:
+
+| Where | Units | Why |
+|---|---|---|
+| **Inside the engine** | EPANET's internal units (ft, cfs), always | D0: EPANET converts every input value to ft and cfs and computes in them; any other internal unit changes the floating-point operations and breaks bit-identity |
+| **EPANET files:** reading `.inp`, writing `.out` and `.rpt` | the `.inp`'s own units; an `.inp` with no `Units` line is GPM, as in EPANET | compatibility: the same file must give the same answer and the same files as EPANET. hm may warn when `Units` is missing, but does not change the default |
+| **hm's own interfaces:** C API, Python, WASM, Arrow streams and catalogs, command values, `hm` command-line summaries | **metric by default**, whatever the `.inp` uses | the owner's preference; these are new surfaces with no EPANET file to stay compatible with |
+
+**The metric set** (EPANET's SI conventions with flow in L/s):
+
+| Quantity | Unit |
+|---|---|
+| flow, demand, emitter flow, leakage | L/s |
+| head, elevation, length, tank level | m |
+| pressure | m (of water; the pinned EPANET has no kPa option) |
+| diameter | mm |
+| velocity | m/s |
+| head loss | m per 1000 m (pipes); m (pumps and valves) |
+| volume | m³ |
+| power, energy | kW, kWh (as EPANET in both systems) |
+| roughness | as given (unitless for H-W and C-M; mm for D-W) |
+
+- **Choosing:** a session (C, Python, WASM) and each subscription choose `metric` (default), `model` or `internal`. Python, for example, gets `units="metric"` by default. The catalog always states the units of every field.
+- **Another metric flow unit:** a session may name one of EPANET's SI flow units instead of L/s: `LPM`, `MLD`, `CMH`, `CMD` or `CMS`.
+- **Conversion constants:** EPANET's own (`MperFT`, `LPSperCFS` and so on in `types.h`). A value converted to metric is `internal × factor`, one multiply. Bit-exact checks keep using `internal`.
+- **Commands given in metric** (or any non-model unit) are converted to the model's units before `Simulation::apply`. The command log records the model-unit value actually applied. That keeps `hm replay` and the oracle's `EN_set*` replay bit-exact, whatever unit the caller used.
+- **Not planned:** converting an `.inp` file itself to metric (what `EN_setflowunits` does). It could be a small tool later. A converted file gives D0 against EPANET running *that* file, but not the original's numbers, because the conversion rounds.
 
 ## 6. Subscriptions and snapshots
 
@@ -152,6 +182,12 @@ Three streams per subscription, each an Arrow schema:
   - `pyarrow`, `polars` and `numpy.frombuffer` read the data without copying (checked by memory addresses);
   - commands from Python give the same run hash as the same command log through `hm replay`.
 - **WASM:** subscriptions as `Float64Array` views; native portable and WASM give the same values for a subscribed run.
+- **Units (§5a):**
+  - metric is the default in C, Python and WASM, and the catalog says so;
+  - metric values equal `internal × EPANET's constant` bit for bit, on a US-unit case and an SI-unit case;
+  - `model` equals `EN_getnodevalue`/`EN_getlinkvalue` from the oracle;
+  - commands given in metric are logged in model units, and the log replays bit-exactly through `hm replay` and the oracle;
+  - the conversion happens while the engine fills the slot (one multiply per value), so slots stay exportable without a copy, and the M11 overhead budget still holds (≤ 3% record, ≤ 1% display, BWSN2).
 
 ### M11 as built (14 Dec 2026)
 
@@ -160,7 +196,7 @@ Status and gates: docs/STATUS.md. Details: docs/COMMANDS.md (commands, log, repl
 - **Core hook:** `hm_core::StepObserver` (`on_step`, `on_event`), `StepView`/`EventView`, `Simulation::attach`/`detach`. `StepPhase::Solved` after `run_h`, `StepPhase::Advanced` after `next_h`. Events come from the same `RunLog` calls the report writer uses.
 - **Display delivery is pull:** the engine copies a frame only at a step boundary where the reader has asked for one (`Reader::next` waiting, or `try_next` since its last frame); the reader gets the first boundary after it asked and the number skipped. "Newest wins" holds, and a slow display costs the engine a flag test per step instead of a copy (measured: the copy alone is about 1.2% of a BWSN2 step). Record mode wakes the reader once half the ring is ready.
 - **Arrow tables:** `nodes`, `links`, `tanks`, `links_tanks` (`old_status`), `pumps` and `scalars`, plus `steps` (one row per snapshot: the step metadata, since Arrow IPC streams carry no per-batch metadata in arrow-rs), `events`, and `changes` (the change-only fields as rows: step, table, index, field, old, new). Rows carry EPANET's 1-based `index`. Tank volume is a `tanks` table, not a node column. f32 and the batched layout are done by the encoder, on the reader's side; the engine always copies f64.
-- **Units:** internal (bit-identical to `.eor`) or the model's, as `EN_getnodevalue`/`EN_getlinkvalue` give them (`flow` 0 for closed links, `velocity`, `headloss` and model-unit `setting` as EPANET computes them).
+- **Units:** internal (bit-identical to `.eor`) or the model's, as `EN_getnodevalue`/`EN_getlinkvalue` give them (`flow` 0 for closed links, `velocity`, `headloss` and model-unit `setting` as EPANET computes them). **M12 adds `metric` and makes it the default** (§5a).
 - **Slots** are 64-byte aligned `arrow_buffer::MutableBuffer`s. Exporting them through the Arrow C Data Interface without a copy is M12 (`hm-capi`); M11's encoder copies into record batches.
 - **Commands:** link status and setting, base demand, demand pattern, tank level, emitter, pattern value, curve value (existing points). Authored scripts may write `*` for the step; hm resolves them.
 - **Clocks:** `Rate::MaxPerSecond` uses `std::time::Instant`, which `wasm32-unknown-unknown` lacks; the M12 WASM subscriptions need another clock or no wall-clock rate.
