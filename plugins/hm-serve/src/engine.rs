@@ -72,6 +72,7 @@ struct SubEntry {
     sub: Sub,
     reader: Reader,
     client: u32,
+    record: bool,
 }
 
 struct Engine {
@@ -344,6 +345,12 @@ impl Engine {
     /// then free the subscriptions.
     fn finish_streams(&mut self) {
         for (_, e) in std::mem::take(&mut self.subs) {
+            // a record reader delivers everything; a display reader takes
+            // what is ready and ends, so a display client that has stopped
+            // reading cannot hold the end of the run
+            if !e.record {
+                e.reader.stop.store(true, Ordering::Release);
+            }
             let _ = e.reader.thread.join();
             self.s.unsubscribe(e.sub);
         }
@@ -553,7 +560,7 @@ impl Engine {
         );
         match reader::start(k, sub.reader(), c.clone(), record, events) {
             Ok(r) => {
-                self.subs.insert(k, SubEntry { sub, reader: r, client: c.id });
+                self.subs.insert(k, SubEntry { sub, reader: r, client: c.id, record });
             }
             Err(e) => {
                 self.s.unsubscribe(sub);
@@ -587,7 +594,9 @@ impl Engine {
             Some(At::Step(k)) => k <= step,
             Some(At::Time(x)) => x <= t,
         };
-        if now && self.goal.is_none() {
+        // requests are served between steps, also while running: a command
+        // due now applies now
+        if now {
             if let Some(At::Step(k)) = at
                 && k < step
             {
@@ -601,10 +610,7 @@ impl Engine {
             let code = self.s.command(line, c.id)?;
             return Ok(json!({"applied": true, "code": code, "step": step, "t": t}));
         }
-        if now && at.is_some() {
-            return Err("command: that time has passed (the session is running)".into());
-        }
-        // queued: applies at its boundary (or, while running, at the next one)
+        // queued: applies at its boundary
         let qid = self.next_qid;
         self.next_qid += 1;
         self.queue.push(Queued { qid, at: at.unwrap_or(At::Step(step)), line: line.to_owned(), client: c.clone() });

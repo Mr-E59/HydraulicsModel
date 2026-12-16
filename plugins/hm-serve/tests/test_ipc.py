@@ -13,7 +13,6 @@ Environment (tools/ipc_check.sh sets it):
   HM_ROOT        the repository
 """
 
-import base64
 import json
 import os
 import signal
@@ -469,6 +468,60 @@ def test_a_killed_client_does_not_stop_or_stall_the_run(server, transport, deliv
 
 
 @pytest.mark.parametrize("transport", TRANSPORTS)
+def test_a_display_client_that_stops_reading_costs_the_run_nothing(server, transport, tmp_path):
+    """A display client subscribed to every field stops reading and stays
+    connected: the run goes on to its end, the end is not held up, and the
+    other client's record stream is complete."""
+    c = case("net1_1s")
+    man = manifest()["net1_1s"]
+    a = server.connect(transport)
+    sid = a.request("open", inp_path=c["inp"], settings=c["set"], units="internal")["session"]
+    sa = a.subscribe(fields=["head"], delivery="record", rate={"every_steps": 600})
+    where = server.where["ws"] if transport == "ws" else "unix:" + server.where["unix"]
+    script = tmp_path / "stuck.py"
+    script.write_text(KILLED)
+    k = subprocess.Popen([sys.executable, str(script), CLIENTS, where, str(sid), "display", "-"], stdout=subprocess.PIPE,
+                         text=True)
+    try:
+        assert k.stdout.readline().strip() == "ready"
+        t0 = time.time()
+        r = a.request("run")
+        assert time.time() - t0 < 60 and r["stopped"] == "ended"
+        h = r["hash"]
+        assert (h["steps"], h["run_hash"], h["last_code"]) == (man["steps"], man["run_hash"], man["last_warning"])
+        a.wait_sub_end(sa)
+        assert sa.ended["snapshots"] == man["steps"] // 600 + 1
+        # commands while running apply at the boundary the engine is at
+        a.restore_state(blob_at(server, c, 3600))
+        a.request("set_pacing", mode="realtime", factor=20000)  # ~4 s for the rest
+        rid = a.send("run")
+        time.sleep(0.2)
+        r2 = a.request("command", line="link_status 10 0")
+        assert r2["applied"] and r2["code"] == 0
+        a.request("pause")
+        a.wait(rid)
+        assert any(line.split()[3:5] == ["link_status", "10"] for line in a.request("command_log")["log"].splitlines()
+                   if not line.startswith("#"))
+        assert a.request("status")["clients"] == 2
+        a.request("close")
+    finally:
+        k.kill()
+        k.wait()
+        a.close()
+
+
+def blob_at(server, c, t):
+    """A state blob of case `c` at time `t`, from a fresh session."""
+    o = server.connect("unix")
+    o.request("open", inp_path=c["inp"], settings=c["set"])
+    o.request("run_until", t=t)
+    b = o.save_state()
+    o.request("close")
+    o.close()
+    return b
+
+
+@pytest.mark.parametrize("transport", TRANSPORTS)
 def test_commanded_session_log_replays_through_hm_and_the_oracle(server, transport, tmp_path):
     """Commands sent over IPC in metric (immediate and queued ahead by step
     and by time): the session's log, rerun by `hm replay` and by the oracle
@@ -582,4 +635,3 @@ def test_server_survives_garbage_and_half_open_connections(server):
     c.request("close")
     c.close()
     silent.close()
-    assert base64  # (imported for symmetry with the client)

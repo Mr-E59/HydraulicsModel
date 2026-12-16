@@ -96,7 +96,7 @@ A connection works on one session at a time. `open` starts one; `attach` joins o
 | `command_log` | | `log`: the session's log, as `hm replay` and `epanet-oracle --commands` take it |
 
 - **When a command applies:**
-  - Without `step`/`t`, it applies at once if the session is idle, or at the next step boundary if it is running.
+  - Without `step`/`t`, it applies at once. Requests are served between steps, so this holds while the session runs too: the command applies at the boundary the engine is at.
   - With `step: k`, it applies just before step k runs (at the boundary where `status.step == k`).
   - With `t`, it applies at the first boundary whose time is at or after t.
 - **Queued commands** apply in the order they were sent, at their boundary, during any `step`, `run` or `run_until`. The sending client gets `command_applied` (`qid`, `line`, `code` or `error`, `step`, `t`).
@@ -115,7 +115,7 @@ A connection works on one session at a time. `open` starts one; `attach` joins o
   - `record`: every snapshot, lossless. The server keeps at most 16 snapshots queued per record subscription. Beyond that the engine waits for the client, as M11's record mode does. A record client may slow the run.
   - `display` (the default, as in hm-stream): the server asks the engine for a new frame only once the client has taken the last one. A slow display client therefore makes the engine copy almost nothing (gate: ≤ 1% on BWSN2, docs/BENCHMARKS.md). A frame's `steps.skipped` counts the boundaries it skipped.
 - **Units:** a spec without `units` uses the session's (metric by default).
-- **The end of a stream:** at `unsubscribe`, at the end of the run, and when the session closes. Each table's stream gets its end marker, then the client gets `sub_end` (`sub`, `snapshots`, and `error` if the reader failed). At the end of a run the subscriptions are freed. After a `restore_state`, subscribe again.
+- **The end of a stream:** at `unsubscribe`, at the end of the run, and when the session closes. At the end of the run a record stream delivers everything first; a display stream sends what is ready, so a display client that has stopped reading never holds up the end. Each table's stream gets its end marker, then the client gets `sub_end` (`sub`, `snapshots`, and `error` if the reader failed). At the end of a run the subscriptions are freed. After a `restore_state`, subscribe again.
 
 ## Save and restore
 
@@ -171,7 +171,7 @@ A blob restores in the same session or in a new one opened on the same input (th
 
 | gate | test |
 |---|---|
-| the protocol on every transport | `tests/test_ipc.py` on WebSocket and Unix socket: open, step, run_until, pause and resume, pacing, run, subscribe and unsubscribe mid-run, commands immediate and queued ahead (by step and by time), save and restore (same session, and a new session on the other transport), two clients (across transports), a client killed mid-stream (record and display, and the client that started the run) |
+| the protocol on every transport | `tests/test_ipc.py` on WebSocket and Unix socket: open, step, run_until, pause and resume, pacing, run, subscribe and unsubscribe mid-run, commands immediate and queued ahead (by step and by time), save and restore (same session, and a new session on the other transport), two clients (across transports), a client killed mid-stream (record and display, and the client that started the run), a display client that stops reading but stays connected |
 | values = in-process recording, run hash = manifest | every quick-tier case over each transport, internal units, every field, record delivery, commanded cases with their logs queued ahead: the run hash rebuilt from the IPC values equals the manifest's, and the 15 `.eor` arrays equal byte for byte those the C API example (`stream_eor`, in process) records |
 | commanded sessions replay | metric commands over IPC (immediate and queued); the session's log gives the session's run hash through `hm replay` and through `epanet-oracle --commands` |
 | a slow display client ≤ 1% | `tools/ipc_bench.py`: BWSN2 at 1-s steps, paired 100-step blocks with and without a slow display client subscribed to every field: +0.76% (median of 5 runs; docs/BENCHMARKS.md) |
