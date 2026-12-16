@@ -259,9 +259,10 @@ Reference: docs/IPC.md. Where the build refines the design above:
 - **Framing:** WebSocket text and binary messages. Unix sockets and named pipes use `[u32 length][u8 type]` frames. A data frame is `[u32 subscription][u8 table][one IPC message]`; each (subscription, table) is a complete IPC stream. The catalog follows the subscribe reply as three whole streams.
 - **Backpressure per subscription, not per connection:**
   - A display reader asks the engine for a frame only when the client has taken the last one, so a slow display client costs almost nothing.
-  - A record reader keeps at most 16 snapshots queued, then the engine waits.
+  - A record reader keeps at most 16 snapshots queued, then the engine waits. That wait lasts at most `--record-timeout` (30 s) without progress: then the subscription ends with an error and the reader drains the ring until the engine frees it (fix/m13-ipc-robustness, review of #27).
   - A dead client's queue drops everything at once.
   - The engine never waits on a socket.
+- **Orphaned sessions:** when the last client leaves, a running session pauses at the next boundary and stays attachable for `--orphan-grace` (10 min), then closes (review of #27).
 - **Commands ahead:** `command` with `step` or `t` queues the command. It applies at that boundary during whatever request is running, and is logged exactly as in M11.
 - **Pacing:**
   - `realtime` sleeps between steps while still serving requests;

@@ -16,7 +16,7 @@ use std::io::{self, Read, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Table ids in data frames. Element tables follow the C API's names; the
 /// catalog tables come once, right after the subscribe reply.
@@ -43,25 +43,36 @@ pub fn table_id(name: &str) -> Option<u8> {
 /// client).
 #[derive(Default)]
 pub struct InFlight {
-    n: Mutex<usize>,
+    /// (messages in flight, messages that have left so far)
+    n: Mutex<(usize, u64)>,
     cv: Condvar,
 }
 
 impl InFlight {
     pub fn add(&self, k: usize) {
-        *self.n.lock().unwrap_or_else(|e| e.into_inner()) += k;
+        self.n.lock().unwrap_or_else(|e| e.into_inner()).0 += k;
     }
     pub fn done(&self) {
         let mut n = self.n.lock().unwrap_or_else(|e| e.into_inner());
-        *n = n.saturating_sub(1);
+        n.0 = n.0.saturating_sub(1);
+        n.1 += 1;
         self.cv.notify_all();
     }
-    /// Wait until fewer than `limit` frames are in flight, or `stop`.
-    pub fn wait_below(&self, limit: usize, stop: &AtomicBool) {
+    /// Wait until fewer than `limit` messages are in flight, or `stop`.
+    /// With `patience`, give up (`false`) once no message has left for
+    /// that long: the client has stopped taking frames.
+    pub fn wait_below(&self, limit: usize, stop: &AtomicBool, patience: Option<Duration>) -> bool {
         let mut n = self.n.lock().unwrap_or_else(|e| e.into_inner());
-        while *n >= limit && !stop.load(Ordering::Acquire) {
+        let (mut seen, mut since) = (n.1, Instant::now());
+        while n.0 >= limit && !stop.load(Ordering::Acquire) {
+            if n.1 != seen {
+                (seen, since) = (n.1, Instant::now());
+            } else if patience.is_some_and(|p| since.elapsed() >= p) {
+                return false;
+            }
             n = self.cv.wait_timeout(n, Duration::from_millis(20)).unwrap_or_else(|e| e.into_inner()).0;
         }
+        true
     }
 }
 
@@ -176,7 +187,13 @@ pub fn whole_stream(b: &RecordBatch) -> Result<Vec<Vec<u8>>, String> {
 pub const T_JSON: u8 = 1;
 pub const T_DATA: u8 = 2;
 
-/// Read one framed message; `None` at a clean end of stream.
+/// The largest control message or WebSocket message accepted (and the
+/// largest frame a byte-stream transport reads).
+pub const MAX_MESSAGE: usize = 64 << 20;
+
+/// Read one framed message; `None` at a clean end of stream. A frame that
+/// claims more than [`MAX_MESSAGE`] bytes is refused before anything is
+/// allocated for it.
 pub fn read_frame(r: &mut impl Read) -> io::Result<Option<(u8, Vec<u8>)>> {
     let mut h = [0u8; 5];
     match r.read_exact(&mut h) {
@@ -185,7 +202,7 @@ pub fn read_frame(r: &mut impl Read) -> io::Result<Option<(u8, Vec<u8>)>> {
         Err(e) => return Err(e),
     }
     let len = u32::from_le_bytes(h[..4].try_into().unwrap()) as usize;
-    if len > 1 << 30 {
+    if len > MAX_MESSAGE {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "frame too large"));
     }
     let mut b = vec![0u8; len];

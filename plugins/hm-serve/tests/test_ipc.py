@@ -13,6 +13,7 @@ Environment (tools/ipc_check.sh sets it):
   HM_ROOT        the repository
 """
 
+import hashlib
 import json
 import os
 import signal
@@ -60,10 +61,10 @@ def case(name):
 # ---- the server ----
 
 class Server:
-    def __init__(self, tmp):
+    def __init__(self, tmp, *extra):
         self.sock = os.path.join(tmp, "hm.sock")
         self.p = subprocess.Popen(
-            [SERVE, "--ws", "127.0.0.1:0", "--unix", self.sock, "--inp-root", corpus()],
+            [SERVE, "--ws", "127.0.0.1:0", "--unix", self.sock, "--inp-root", corpus(), *extra],
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         self.where = {}
         for line in self.p.stdout:
@@ -134,50 +135,58 @@ def step_arrays(b):
     return out
 
 
-def eor_hash(sub):
-    """(steps, run hash, last code) rebuilt from a subscription's frames,
-    step by step as the oracle hashes them."""
-    tables = ["scalars", "nodes", "links", "links_tanks", "tanks", "pumps"]
-    per = {t: sub.batches(t) for t in tables}
-    n = len(per["scalars"])
-    assert all(len(v) == n for v in per.values()), {t: len(v) for t, v in per.items()}
-    run, last = FNV_INIT, 0
-    for i in range(n):
-        sh = FNV_INIT
-        for a in step_arrays({t: per[t][i] for t in tables}):
-            sh = hash_bytes(sh, struct.pack("<Q", hash_bytes(FNV_INIT, a)))
-        run = hash_bytes(run, struct.pack("<Q", sh))
-    for b in sub.batches("steps"):
-        if b.column("code")[0].as_py():
-            last = b.column("code")[0].as_py()
-    return n, f"{run:016x}", last
+class StepHasher:
+    """Takes a subscription's batches as they arrive (``on_batch``, nothing
+    kept) and rebuilds, step by step, the oracle's run hash and a sha256 of
+    each step's 15 .eor arrays concatenated (the layout `stream_eor --full`
+    writes), so memory stays flat however long the run."""
+
+    def __init__(self):
+        self.tables = None
+        self.cur = {}
+        self.steps, self.run, self.last = 0, FNV_INIT, 0
+        self.sha = hashlib.sha256()
+
+    def __call__(self, table, batch):
+        self.cur[table] = batch
+        if len(self.cur) == len(self.tables):  # every table of this snapshot
+            arrays = step_arrays(self.cur)
+            sh = FNV_INIT
+            for x in arrays:
+                sh = hash_bytes(sh, struct.pack("<Q", hash_bytes(FNV_INIT, x)))
+            self.run = hash_bytes(self.run, struct.pack("<Q", sh))
+            for x in arrays:
+                self.sha.update(x)
+            code = self.cur["steps"].column("code")[0].as_py()
+            if code:
+                self.last = code
+            self.steps += 1
+            self.cur = {}
+
+    def result(self):
+        return self.steps, f"{self.run:016x}", self.last
 
 
-def columns(sub):
-    """Each of the 15 .eor arrays over all steps, as bytes (IPC side)."""
-    out = []
-    sc = pa.Table.from_batches(sub.batches("scalars")).combine_chunks()
-    for names in (INTS, SOLVER, BALANCE):
-        # one row per step: interleave the step's scalars as the dump does
-        cols = [raw(sc.column(n).chunk(0)) for n in names]
-        out.append(b"".join(b"".join(c[8 * i:8 * i + 8] for c in cols) for i in range(sc.num_rows)))
-    for t, c in ARRAYS:
-        tab = pa.Table.from_batches(sub.batches(t), sub.streams[t].schema).combine_chunks()
-        out.append(raw(tab.column(c).chunk(0)) if tab.num_rows else b"")
-    return out
-
-
-def split_full(full, sizes, steps):
-    """The in-process recording (each step's 15 arrays, concatenated) as
-    the 15 arrays over all steps."""
-    per = sum(sizes)
-    assert len(full) == per * steps, (len(full), per, steps)
-    out = []
-    off = 0
-    for k in sizes:
-        out.append(b"".join(full[i * per + off:i * per + off + k] for i in range(steps)))
-        off += k
-    return out
+def stream_eor(c, tmp_path):
+    """Run the C API example on case `c` (the in-process recording): its
+    first output line and the sha256 of its --full output, read from a FIFO
+    as it is written (nothing on disk, nothing in memory)."""
+    fifo = tmp_path / f"{c['name']}.fifo"
+    os.mkfifo(fifo)
+    cmd = [STREAM_EOR, corpus(c["inp"]), "--full", str(fifo)]
+    for x in c["set"]:
+        cmd += ["--set", x]
+    if c.get("commands"):
+        cmd += ["--commands", corpus(c["commands"])]
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    sha = hashlib.sha256()
+    with open(fifo, "rb") as f:
+        while chunk := f.read(1 << 20):
+            sha.update(chunk)
+    out, err = p.communicate(timeout=600)
+    assert p.returncode == 0, err
+    fifo.unlink()
+    return out.splitlines()[0], sha.hexdigest()
 
 
 def read_commands(c):
@@ -199,8 +208,10 @@ def test_values_over_ipc_equal_in_process_and_manifest(server, transport, tmp_pa
     """Every quick-tier case over IPC (internal units, record delivery, every
     field): the run hash rebuilt from the Arrow IPC values equals the
     manifest's, and the arrays equal the in-process recording (the C API
-    example, itself equal to the full dump) byte for byte. Commanded cases
-    queue their whole command log ahead, each at its step."""
+    example, itself equal to the full dump) byte for byte (sha256 of all 15
+    .eor arrays of every step). Commanded cases queue their whole command
+    log ahead, each at its step. The client hashes batches as they arrive
+    and keeps nothing, so the test runs in little memory."""
     man = manifest()
     c0 = server.connect(transport)
     n = 0
@@ -215,7 +226,9 @@ def test_values_over_ipc_equal_in_process_and_manifest(server, transport, tmp_pa
             cl.close()
             continue
         assert r["open_error"] is None
-        sub = cl.subscribe(units="internal", delivery="record", events=False)
+        hasher = StepHasher()
+        sub = cl.subscribe(units="internal", delivery="record", events=False, keep=False, on_batch=hasher)
+        hasher.tables = sub.tables
         for step, t, _client, line in read_commands(c):
             q = cl.request("command", line=line, step=step)
             assert q["applied"] == (step == 0)
@@ -226,26 +239,12 @@ def test_values_over_ipc_equal_in_process_and_manifest(server, transport, tmp_pa
         assert r["stopped"] == "ended"
         want = (m["steps"], m["run_hash"], m["last_warning"])
         assert (r["hash"]["steps"], r["hash"]["run_hash"], r["hash"]["last_code"]) == want
-        if m["steps"] <= 5000:
-            assert eor_hash(sub) == want, c["name"]
+        assert hasher.result() == want, c["name"]
         # the in-process recording through the C API, byte for byte
         if STREAM_EOR:
-            f = tmp_path / f"{c['name']}.full"
-            cmd = [STREAM_EOR, corpus(c["inp"]), "--full", str(f)]
-            for s in c["set"]:
-                cmd += ["--set", s]
-            if c.get("commands"):
-                cmd += ["--commands", corpus(c["commands"])]
-            o = subprocess.run(cmd, check=True, capture_output=True, text=True).stdout
-            assert o.splitlines()[0] == f"{want[0]} {want[1]} {want[2]}", c["name"]
-            got = columns(sub)
-            exp = split_full(f.read_bytes(), [len(x) // m["steps"] for x in got], m["steps"])
-            for k, (g, e) in enumerate(zip(got, exp)):
-                assert g == e, f"{c['name']}: .eor array {k} over IPC differs from the in-process recording"
-            f.unlink()
-        # and the stream is a valid Arrow IPC stream as a whole
-        t = pa.ipc.open_stream(sub.streams["nodes"].ipc_bytes()).read_all()
-        assert t.num_rows == m["steps"] * sub.catalog("nodes").num_rows
+            first, sha = stream_eor(c, tmp_path)
+            assert first == f"{want[0]} {want[1]} {want[2]}", c["name"]
+            assert sha == hasher.sha.hexdigest(), f"{c['name']}: the .eor arrays over IPC differ from the in-process recording"
         cl.request("close")
         cl.close()
         n += 1
@@ -282,6 +281,9 @@ def test_protocol_operations(server, transport):
     assert sub.batches("steps")[0].column("t")[0].as_py() == t_until
     for name, s in sub.streams.items():
         assert s.ended, f"{name}: no end-of-stream marker"
+    # each table's frames, concatenated, are a valid Arrow IPC stream
+    t = pa.ipc.open_stream(sub.streams["nodes"].ipc_bytes()).read_all()
+    assert t.num_rows == 5 * 2
     # metric by default: head in m
     assert sub.catalog("nodes").schema.metadata[b"units"].startswith(b"metric")
     # pacing: step refuses run; realtime runs slowly enough to pause
@@ -521,6 +523,124 @@ def blob_at(server, c, t):
     return b
 
 
+@pytest.fixture(scope="module")
+def strict_server(tmp_path_factory):
+    """A server with a short record timeout and orphan grace, for the tests
+    of both."""
+    s = Server(str(tmp_path_factory.mktemp("strict")), "--record-timeout", "3", "--orphan-grace", "2")
+    yield s
+    assert s.p.poll() is None, "the server died"
+    s.stop()
+
+
+@pytest.mark.parametrize("transport", TRANSPORTS)
+def test_a_record_client_that_stops_reading_does_not_freeze_the_session(strict_server, transport):
+    """Client A records every field and starts the run, then stops reading
+    (and stays connected). Client B's attach, status, pause and close are
+    each answered within the record timeout (3 s here): A's subscription
+    ends with an error and the run goes on without it, to the manifest's
+    hash. A finds the error when it reads again."""
+    c = case("net1_1s")
+    man = manifest()["net1_1s"]
+    a = strict_server.connect(transport)
+    sid = a.request("open", inp_path=c["inp"], settings=c["set"], units="internal")["session"]
+    sa = a.subscribe(delivery="record")
+    a.send("run")  # and A reads nothing more for now
+    time.sleep(0.5)  # A's socket buffers fill; the record ring then holds the engine
+    b = strict_server.connect("unix" if transport == "ws" else "ws")
+    limit = 3 + 2  # the timeout, and a margin for this shared machine
+    t0 = time.time()
+    b.request("attach", session=sid)
+    st = b.request("status")
+    assert time.time() - t0 < limit, time.time() - t0
+    assert st["subscriptions"] == [] and st["running"], st  # A's subscription was ended
+    t0 = time.time()
+    r = b.request("pause")
+    assert time.time() - t0 < limit
+    assert 0 < r["step"] < man["steps"] and not r["done"]
+    # the abandoned subscription did not change the run
+    b.request("set_pacing", mode="free")
+    rid = b.send("resume")
+    r = b.wait(rid)
+    assert (r["hash"]["steps"], r["hash"]["run_hash"], r["hash"]["last_code"]) == (
+        man["steps"], man["run_hash"], man["last_warning"])
+    # A, reading again, gets what was queued, the end of each stream and the error
+    a.wait_sub_end(sa)
+    assert "--record-timeout" in sa.ended.get("error", ""), sa.ended
+    assert 0 < sa.ended["snapshots"] < man["steps"]
+    for name, s in sa.streams.items():
+        assert s.ended, name
+    t0 = time.time()
+    b.request("close")
+    assert time.time() - t0 < limit
+    a.close()
+    b.close()
+
+
+@pytest.mark.parametrize("transport", TRANSPORTS)
+def test_a_background_client_records_while_its_program_waits_elsewhere(strict_server, transport):
+    """The reviewer's deadlock: one program records on one connection and,
+    single-threaded, waits for a pause reply on another. With
+    ``background=True`` the recorder keeps reading, so the subscription
+    gets every snapshot, none lost to the record timeout."""
+    c = case("net1_1s")
+    man = manifest()["net1_1s"]
+    where = strict_server.where["ws"] if transport == "ws" else "unix:" + strict_server.where["unix"]
+    rec = Client.connect(where, background=True)
+    sid = rec.request("open", inp_path=c["inp"], settings=c["set"], units="internal")["session"]
+    sub = rec.subscribe(fields=["head", "flow"], delivery="record", keep=False)
+    ctl = strict_server.connect("unix" if transport == "ws" else "ws")
+    ctl.request("attach", session=sid)
+    ctl.request("set_pacing", mode="realtime", factor=20000)
+    rid = ctl.send("run")
+    time.sleep(4)  # this thread does nothing with `rec` meanwhile: its reader thread does
+    ctl.request("pause")
+    ctl.wait(rid)
+    ctl.request("set_pacing", mode="free")
+    r = ctl.request("resume")
+    assert r["stopped"] == "ended" and r["hash"]["run_hash"] == man["run_hash"]
+    rec.wait_sub_end(sub)
+    assert "error" not in sub.ended and sub.ended["snapshots"] == man["steps"], sub.ended
+    ctl.request("close")
+    ctl.close()
+    rec.close()
+
+
+@pytest.mark.parametrize("transport", TRANSPORTS)
+def test_an_orphaned_session_pauses_stays_attachable_then_closes(strict_server, transport):
+    """The last client leaves a session running at realtime pacing: it
+    pauses at the next boundary and stays attachable for the orphan grace
+    (2 s here). A new client attaches, finds it paused, resumes it to the
+    manifest's hash and leaves; after the grace the session is gone."""
+    c = case("net1_1s")
+    man = manifest()["net1_1s"]
+    a = strict_server.connect(transport)
+    sid = a.request("open", inp_path=c["inp"], settings=c["set"])["session"]
+    a.request("set_pacing", mode="realtime", factor=20000)
+    a.send("run")
+    time.sleep(0.5)
+    a.close()  # no `close`: the connection just ends
+    time.sleep(0.5)
+    b = strict_server.connect("unix" if transport == "ws" else "ws")
+    assert sid in b.request("sessions")["sessions"]
+    r = b.request("attach", session=sid)
+    assert not r["running"] and r["paused"] and 0 < r["step"] < man["steps"], r
+    st1 = b.request("status")
+    time.sleep(0.3)
+    assert b.request("status")["step"] == st1["step"], "an orphaned session must not run on"
+    b.request("set_pacing", mode="free")
+    r = b.request("resume")
+    assert (r["hash"]["steps"], r["hash"]["run_hash"]) == (man["steps"], man["run_hash"])
+    b.close()
+    # within the grace it is still there; after it, gone
+    o = strict_server.connect(transport)
+    time.sleep(1.0)
+    assert sid in o.request("sessions")["sessions"]
+    time.sleep(2.0)
+    assert sid not in o.request("sessions")["sessions"]
+    o.close()
+
+
 @pytest.mark.parametrize("transport", TRANSPORTS)
 def test_commanded_session_log_replays_through_hm_and_the_oracle(server, transport, tmp_path):
     """Commands sent over IPC in metric (immediate and queued ahead by step
@@ -572,6 +692,10 @@ def test_errors_are_replies_not_disconnects(server):
     c.request("open", inp_path="networks/Net1.inp")
     with pytest.raises(ServerError, match="unknown op"):
         c.request("frobnicate")
+    for bad in ["a", None, [1], 0, -1, "1e9999"]:
+        with pytest.raises(ServerError, match="pacing factor"):
+            c.request("set_pacing", mode="realtime", factor=bad)
+    assert c.request("set_pacing", mode="realtime", factor=2.5)["pacing"] == {"mode": "realtime", "factor": 2.5}
     with pytest.raises(ServerError, match="give step or t"):
         c.request("command", line="link_status 10 0", step=3, t=5)
     with pytest.raises(ServerError):
