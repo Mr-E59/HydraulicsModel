@@ -59,6 +59,7 @@ A Rust rewrite of EPANET hydraulics for year-long, 1-second-step runs on 10k+ no
 - Results travel as Apache Arrow columnar data (record batches, IPC stream, C Data/Stream Interface). Control messages are JSON. Never format result values as text on the data path, and never call across a language boundary once per element: hand over whole arrays.
 - Snapshot buffers are preallocated when a subscription is created: still no allocation per step. Readers only read finished snapshots. A display subscriber drops frames; only a `record` subscriber may make the engine wait.
 - Public order is EPANET's input order and IDs, whatever the internal storage order.
+- Units (docs/INTEGRATION.md §5a): the engine computes in EPANET's internal units (ft, cfs), always. `.inp`, `.out` and `.rpt` keep EPANET's behaviour (the file's own units; no `Units` line = GPM). hm's own interfaces (C API, Python, WASM, streams, command values, CLI summaries) default to **metric** (L/s, m, mm, m/s), with `model` and `internal` as options; command values are converted to model units before apply, and the log stores what was applied.
 - Live and streamed runs step serially; Parareal is for batch runs only.
 - Python package: no build-time NumPy dependency (Arrow PyCapsule interface or the buffer protocol only), Python stable ABI (`abi3`), tests against NumPy 1.26 and 2.x and with no NumPy installed.
 
