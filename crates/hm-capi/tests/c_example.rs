@@ -29,8 +29,19 @@ fn profile_dir() -> PathBuf {
 }
 
 fn build_example() -> PathBuf {
-    let lib = profile_dir().join("libhm_capi.a");
-    assert!(lib.exists(), "{} missing (cargo builds it with the crate)", lib.display());
+    // `cargo test` builds this crate as an rlib only, so build the static
+    // library here, for this test's own profile and target directory. Always
+    // building (a no-op when up to date) also avoids linking a stale library
+    // left over from an earlier build.
+    let pd = profile_dir();
+    let mut cargo = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()));
+    cargo.args(["build", "-q", "-p", "hm-capi", "--target-dir"]).arg(pd.parent().unwrap());
+    if pd.file_name().is_some_and(|n| n == "release") {
+        cargo.arg("--release");
+    }
+    assert!(cargo.status().expect("cargo").success(), "building libhm_capi.a failed");
+    let lib = pd.join("libhm_capi.a");
+    assert!(lib.exists(), "{} missing after cargo build", lib.display());
     let out = Path::new(env!("CARGO_TARGET_TMPDIR")).join("stream_eor");
     let dir = Path::new(env!("CARGO_MANIFEST_DIR"));
     let st = Command::new(std::env::var("CC").unwrap_or_else(|_| "cc".into()))

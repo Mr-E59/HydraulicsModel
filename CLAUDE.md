@@ -3,7 +3,7 @@
 A Rust rewrite of EPANET hydraulics for year-long, 1-second-step runs on 10k+ node networks with rules. Determinism comes first; speed second.
 
 ## Current work order
-**Phase 1 is complete** (`docs/PHASE1_PLAN.md`, M1–M10). **Integration layer, `docs/INTEGRATION.md`:** M11 (observers, commands, `hm-stream`) and M12 (bindings: `hm-capi`, `hm-py`, `hm-wasm`; docs/BINDINGS.md) are done. **Next: the owner decides** (the optional IPC server, the open points of INTEGRATION.md §11, or Phase 2). Progress is tracked in `docs/STATUS.md`. Plans and reviews are made in the claude.ai project; coding happens here.
+**Phase 1 is complete** (`docs/PHASE1_PLAN.md`, M1–M10). **Integration layer, `docs/INTEGRATION.md`:** M11 (observers, commands, `hm-stream`) and the M12 bindings (`hm-capi`, `hm-py`, `hm-wasm`; docs/BINDINGS.md) are done. **Next: finish M12 with metric units by default** (INTEGRATION.md §5a and its M12 unit gates; #24 was branched before that decision). After that the owner decides (the optional IPC server, the open points of INTEGRATION.md §11, or Phase 2). Progress is tracked in `docs/STATUS.md`. Plans and reviews are made in the claude.ai project; coding happens here.
 
 ## Start of every session (do this first)
 0. `git switch dev && git pull`, then create a work branch named per `docs/BRANCHING.md` (e.g. `feature/m1-workspace-scaffold`). **Never commit to `main` or `test`.**
