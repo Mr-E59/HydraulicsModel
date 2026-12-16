@@ -123,6 +123,8 @@ int hm_close_streams(hm_session* s);
  * by kept snapshots), or NULL. Valid until the next call. */
 const char* hm_warning(hm_session* s);
 int64_t hm_time(hm_session* s);
+int64_t hm_step_index(hm_session* s);           /* steps run so far (also across a restore) */
+int hm_is_done(hm_session* s);                  /* 1 once the run is over */
 int hm_run_hash(hm_session* s, uint32_t* steps, uint64_t* hash, int32_t* last_code);
 
 /* Units of the session's interfaces (docs/INTEGRATION.md §5a): units is
@@ -162,7 +164,9 @@ int hm_sub_set_callback(hm_subscription* sub, hm_snapshot_callback cb, void* use
 
 /* ---- snapshots ---- */
 int hm_snapshot_get_info(const hm_snapshot* snap, hm_snapshot_info* info);
-/* table: "nodes", "links", "tanks", "links_tanks", "pumps", "scalars", "steps", "events". */
+/* table: "nodes", "links", "tanks", "links_tanks", "pumps", "scalars", "steps", "events".
+ * schema may be NULL: only the array is exported (a table's schema is the
+ * same for every snapshot of a subscription, so keep it from the first call). */
 int hm_snapshot_table(const hm_snapshot* snap, const char* table, struct ArrowArray* array, struct ArrowSchema* schema);
 void hm_snapshot_release(hm_snapshot* snap); /* only snapshots from hm_sub_next */
 

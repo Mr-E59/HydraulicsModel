@@ -71,6 +71,24 @@ The phases and figures are:
 - **Metric units (16 Dec 2026, M12):** the subscription now fills the slots in metric units, the interfaces' default: one multiply per value. `tools/bench_observe.py` gives record +2.22% (runs +1.85% to +2.81%) and display +0.99% (+0.73% to +1.19%), in `results/bench-observe.json`. Within the budget, with the same thin display margin. A first version converted link flows through the generic per-element path and cost +9.1% and +2.3%. Flow, velocity and head loss now use one factor per column, and metric flow is a straight multiply like the node fields.
 - **Re-measured on 15 Dec 2026 (M12)**, alternating the M11 binary (`dev`) and the M12 branch's, four runs each, same machine. M11: record +1.75% to +2.63%, display +0.77% to +1.11%. M12: record +1.86% to +2.83%, display +1.00% to +1.19%. `tools/bench_observe.py` on the M12 binary: record +2.61%, display +1.04% (median of 7). The bindings did not change the engine's side (the two binaries overlap). The solver ran faster that day (1.25 ms a step instead of 1.4 ms), so the same copy is a larger share of a step. Under that load the display figure sits at its 1% limit for both builds; the owner should know that it is not a comfortable margin. The record figure stays within 3%.
 
+## A slow display client over IPC (M13, 16 Dec 2026, same sandbox)
+
+Gate (docs/INTEGRATION.md §10): a slow display client costs the engine at most 1% on BWSN2. `tools/ipc_bench.py` (in `tools/ipc_check.sh`, so in `tools/check.sh`) runs BWSN2 at 1-s steps (7,201 steps) in `hm-serve`.
+- **Client A** (Unix socket) drives it in blocks of 100 steps with `step {n: 100}`. Each reply carries `engine_s`, the time spent inside `hm_step`.
+- **Client B** (WebSocket, attached to the same session) subscribes before every other block and unsubscribes after it: display delivery, every field of every element, metric units. It reads slowly (50 ms per record batch), so its queue is nearly always full. The server then asks the engine for a frame only when B has taken the last one.
+- **The figure:** the median ratio of each block with B subscribed to the mean of its two neighbours without (35 pairs a run); the gate takes the median of 5 runs.
+
+| variant | median | runs |
+|---|---|---|
+| every field, display (the gate) | **+0.76%** | −0.88% to +0.99% (`results/bench-ipc.json`) |
+| every field, no events | +0.57% | −0.14% to +0.68% (3 runs) |
+| heads only | −0.47% | −0.93% to −0.34% (3 runs) |
+| control: the same requests, no subscription (`--control`) | −0.02% | −0.11% to +0.03% |
+
+- The control shows that the paired figure has almost no noise floor.
+- The cost grows with the size of the frames the slow client is sent: about one full snapshot of every field (several MB) per 100-step block, copied by the engine and encoded by the reader thread on another core while the solver runs.
+- Within the gate, but individual runs come close to 1%, as with M11's in-process display figure. A display client that subscribes to the fields it shows costs nothing measurable.
+
 ## Not covered yet
 
 - **The laptop:** benchmarks on the owner's Windows laptop (WSL2) are for the owner to run, with the same command.

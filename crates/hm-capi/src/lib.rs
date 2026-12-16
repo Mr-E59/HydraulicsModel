@@ -373,6 +373,32 @@ pub unsafe extern "C" fn hm_time(s: *mut HmSession) -> i64 {
     }
 }
 
+/// The number of steps run so far (also across a restore), or -1 on error.
+///
+/// # Safety
+/// `s` is an open session.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hm_step_index(s: *mut HmSession) -> i64 {
+    // SAFETY: the caller's contract.
+    match unsafe { s.as_ref() } {
+        Some(s) => s.s.step_index() as i64,
+        None => -1,
+    }
+}
+
+/// 1 once the run is over (or the model did not open), else 0; -1 on error.
+///
+/// # Safety
+/// `s` is an open session.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hm_is_done(s: *mut HmSession) -> c_int {
+    // SAFETY: the caller's contract.
+    match unsafe { s.as_ref() } {
+        Some(s) => c_int::from(s.s.is_done()),
+        None => -1,
+    }
+}
+
 /// The dump's hash chain so far (needs `track_hash`): steps, run hash and
 /// last code, as the `.eor` end record and the manifest give them.
 ///
@@ -644,8 +670,14 @@ fn table_cname(n: &str) -> *const c_char {
 }
 
 fn export_batch(b: RecordBatch, array: *mut FFI_ArrowArray, schema: *mut FFI_ArrowSchema) -> Result<c_int, String> {
-    if array.is_null() || schema.is_null() {
-        return Err("null ArrowArray or ArrowSchema".into());
+    if array.is_null() {
+        return Err("null ArrowArray".into());
+    }
+    if schema.is_null() {
+        // the array only: the caller has the table's schema from an earlier call
+        // SAFETY: writable; the caller owns the moved struct and releases it.
+        unsafe { std::ptr::write(array, export::ffi_array(b)) };
+        return Ok(0);
     }
     let (a, sc) = export::ffi_batch(b).map_err(|e| e.to_string())?;
     // SAFETY: both are writable; the caller owns the moved structs and
@@ -800,11 +832,13 @@ pub unsafe extern "C" fn hm_snapshot_get_info(snap: *const HmSnapshot, info: *mu
 /// A table of the snapshot (`nodes`, `links`, `tanks`, `links_tanks`,
 /// `pumps`, `scalars`, or `steps` and `events`) as one struct array. `f64`
 /// columns point into the ring slot: no copy; the slot stays held until
-/// `array->release`.
+/// `array->release`. `schema` may be null: a table's schema is the same for
+/// every snapshot of a subscription, so a reader that kept it from an
+/// earlier call can skip building it again.
 ///
 /// # Safety
-/// `snap` is a live snapshot; `table` a C string; `array` and `schema`
-/// writable (the caller releases them).
+/// `snap` is a live snapshot; `table` a C string; `array` writable,
+/// `schema` writable or null (the caller releases what it gets).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hm_snapshot_table(
     snap: *const HmSnapshot,

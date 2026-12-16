@@ -250,6 +250,26 @@ Reference: docs/BINDINGS.md "Units" and "Kept snapshots". Where the build refine
 - **Kept snapshots:** in record mode, when every slot is held and the reader is idle (waiting, or on the engine's own thread), the engine waits one second (`STALL_GRACE`), then marks the subscription stalled, loses that frame and finishes the step. The session turns the stall into an error from `step`/`run`. In display mode a one-time warning is recorded instead.
 - **Draining:** when a run ends, and in `close_streams`/`hm_close_streams`, every stream ends and the call returns only after every callback thread has delivered the snapshots left in its ring.
 
+### M13 as built (16 Dec 2026)
+
+Reference: docs/IPC.md. Where the build refines the design above:
+
+- **A binary, not a subcommand:** the server is `hm-serve` (`plugins/hm-serve`), so the core CLI does not depend on the plugin. Its only hm dependency is hm-capi, and it calls only the `hm_*` functions of `hm.h` (checked by `tests/c_api_only.rs`). Two small C API additions came with it: `hm_step_index` and `hm_is_done`, and `hm_snapshot_table` now accepts a NULL schema, so a reader that kept a table's schema imports only the array each step.
+- **One engine thread per session** owns the `hm_session` and serves requests between steps, so `pause`, commands and subscriptions take effect at the next step boundary even during `run`. One reader thread per subscription turns snapshots into Arrow IPC messages.
+- **Framing:** WebSocket text and binary messages. Unix sockets and named pipes use `[u32 length][u8 type]` frames. A data frame is `[u32 subscription][u8 table][one IPC message]`; each (subscription, table) is a complete IPC stream. The catalog follows the subscribe reply as three whole streams.
+- **Backpressure per subscription, not per connection:**
+  - A display reader asks the engine for a frame only when the client has taken the last one, so a slow display client costs almost nothing.
+  - A record reader keeps at most 16 snapshots queued, then the engine waits.
+  - A dead client's queue drops everything at once.
+  - The engine never waits on a socket.
+- **Commands ahead:** `command` with `step` or `t` queues the command. It applies at that boundary during whatever request is running, and is logged exactly as in M11.
+- **Pacing:**
+  - `realtime` sleeps between steps while still serving requests;
+  - `step` refuses `run`/`run_until`.
+- **WebSocket:** a small RFC 6455 codec of its own (tungstenite only derives the handshake key), so that one thread reads while another writes. The port also serves static files for the browser page. Loopback only; an `Origin` from another site is refused.
+- **Named pipe:** overlapped I/O, compile-checked and linted for Windows but not run (Linux sandbox); see docs/IPC.md.
+- **Throughput** (this sandbox): a Net1 1-s run streaming every field of every element, 86,401 snapshots of 8 tables, takes about 9 s over either transport (about 0.1 ms per snapshot, mostly per-table export and IPC encoding, against 0.1 s for the run alone). Large networks are bound by the copy instead.
+
 ## 11. Out of scope for the core, and open points
 
 - **Not in the core:** a plugin loader, a controller SDK, UIs. They can all be built on the C API, and in real-world use others build such components as separate projects. **The IPC server is scheduled as M13** (§10), in `plugins/hm-serve`, on the public C API only.

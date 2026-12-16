@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>hm-serve: live run</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { color-scheme: light dark; --fg: #1d2330; --muted: #5f6b7a; --line: #d5dae1; --bg: #fff; --accent: #2f6fdb; }
+  @media (prefers-color-scheme: dark) { :root { --fg: #e6e9ee; --muted: #9aa5b3; --line: #39404b; --bg: #15181d; --accent: #6b9cf0; } }
+  body { font: 14px/1.45 system-ui, sans-serif; margin: 0; color: var(--fg); background: var(--bg); }
+  header, main { max-width: 960px; margin: 0 auto; padding: 12px 20px; }
+  h1 { font-size: 18px; margin: 8px 0; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 8px 0; }
+  input, select, button { font: inherit; padding: 4px 8px; }
+  button { cursor: pointer; }
+  #status, #time { color: var(--muted); font-variant-numeric: tabular-nums; }
+  table { border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { border-bottom: 1px solid var(--line); padding: 3px 10px; text-align: right; }
+  th:first-child, td:first-child { text-align: left; }
+  canvas { width: 100%; height: 220px; border: 1px solid var(--line); }
+  #log { color: var(--muted); font-size: 12px; white-space: pre-wrap; max-height: 120px; overflow: auto; }
+</style>
+<script src="Arrow.es2015.min.js"></script>
+</head>
+<body>
+<header>
+  <h1>hm-serve: live run</h1>
+  <div class="row">
+    <label>Network (below the server's --inp-root) <input id="inp" value="networks/Net1.inp" size="30"></label>
+    <label>Units <select id="units"><option>metric</option><option>model</option><option>internal</option></select></label>
+    <button id="open">Open</button>
+  </div>
+  <div class="row">
+    <button id="run" disabled>Run</button>
+    <button id="pause" disabled>Pause</button>
+    <button id="step" disabled>Step</button>
+    <label>n <input id="n" type="number" value="1" min="1" style="width:6em"></label>
+    <label>Pacing <select id="pacing"><option value="36000">realtime: 1 h = 0.1 s</option><option value="3600">realtime: 1 h = 1 s</option><option value="free">free</option></select></label>
+    <span id="time"></span>
+    <span id="status">not connected</span>
+  </div>
+</header>
+<main>
+  <canvas id="plot" width="920" height="220" aria-label="Head of the first node over time"></canvas>
+  <table id="nodes"><thead><tr><th>Node</th><th>Head</th></tr></thead><tbody></tbody></table>
+  <div id="log"></div>
+</main>
+<script>
+"use strict";
+// Protocol: docs/IPC.md. Control messages are JSON text; data frames are
+// binary: [u32 LE subscription][u8 table][one Arrow IPC message].
+const TABLES = {0: "steps", 1: "nodes", 2: "links", 3: "tanks", 4: "links_tanks", 5: "pumps", 6: "scalars", 7: "events",
+                100: "cat_nodes", 101: "cat_links", 102: "cat_codes"};
+const EOS = new Uint8Array([255, 255, 255, 255, 0, 0, 0, 0]);
+const $ = (id) => document.getElementById(id);
+
+function concat(parts) {
+  const n = parts.reduce((a, p) => a + p.length, 0);
+  const out = new Uint8Array(n);
+  let o = 0;
+  for (const p of parts) { out.set(p, o); o += p.length; }
+  return out;
+}
+const isEos = (m) => m.length === 8 && m.every((b, i) => b === EOS[i]);
+
+const page = {
+  ws: null, nextId: 1, pending: new Map(), events: [], subs: {}, session: null, hash: null,
+  onBatch: null,
+  connect() {
+    return new Promise((resolve, reject) => {
+      const ws = new WebSocket(`ws://${location.host}/`);
+      ws.binaryType = "arraybuffer";
+      ws.onopen = () => { this.ws = ws; status("connected"); resolve(); };
+      ws.onerror = () => reject(new Error("WebSocket error"));
+      ws.onclose = () => status("disconnected");
+      ws.onmessage = (e) => this.message(e.data);
+    });
+  },
+  request(op, args = {}) {
+    const id = this.nextId++;
+    this.ws.send(JSON.stringify({...args, op, id}));
+    return new Promise((resolve, reject) => this.pending.set(id, {resolve, reject}));
+  },
+  message(data) {
+    if (typeof data === "string") {
+      const v = JSON.parse(data);
+      if (v.event) { this.events.push(v); event(v); return; }
+      const p = this.pending.get(v.id);
+      if (!p) return;
+      this.pending.delete(v.id);
+      v.ok ? p.resolve(v) : p.reject(new Error(v.error));
+      return;
+    }
+    const b = new Uint8Array(data);
+    const dv = new DataView(data);
+    const sub = dv.getUint32(0, true), table = TABLES[b[4]] ?? String(b[4]);
+    const msg = b.subarray(5);
+    const s = this.subs[sub] ??= {streams: {}};
+    const st = s.streams[table] ??= {schema: null, catalog: [], batches: [], ended: false};
+    if (isEos(msg)) {
+      st.ended = true;
+      if (table.startsWith("cat_")) st.table = Arrow.tableFromIPC(concat([...st.catalog, EOS]));
+      return;
+    }
+    if (table.startsWith("cat_")) { st.catalog.push(msg.slice()); return; }
+    if (!st.schema) { st.schema = msg.slice(); return; }
+    // one record batch: the schema message, the batch, the end marker
+    const batch = Arrow.tableFromIPC(concat([st.schema, msg, EOS])).batches[0];
+    st.batches.push(batch);
+    if (this.onBatch) this.onBatch(sub, table, batch);
+  },
+  // Test helpers: a column's raw bytes over every batch, as base64.
+  columnBase64(sub, table, column) {
+    const parts = this.subs[sub].streams[table].batches.map((b) => {
+      const v = b.getChild(column).data[0].values;
+      return new Uint8Array(v.buffer, v.byteOffset, v.byteLength);
+    });
+    let s = "";
+    for (const byte of concat(parts)) s += String.fromCharCode(byte);
+    return btoa(s);
+  },
+};
+window.hmPage = page;
+
+function status(s) { $("status").textContent = s; }
+function log(s) { const l = $("log"); l.textContent += s + "\n"; l.scrollTop = l.scrollHeight; }
+function event(v) {
+  if (v.event === "stopped") {
+    status(`${v.stopped} at step ${v.step}, t = ${hms(v.t)}${v.hash ? ", run hash " + v.hash.run_hash : ""}`);
+    if (v.hash) page.hash = v.hash;
+    setRunning(false);
+  } else if (v.event === "warning") log("warning: " + v.message);
+}
+const hms = (t) => `${Math.floor(t / 3600)}:${String(Math.floor(t / 60) % 60).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}`;
+function setRunning(r) {
+  $("run").disabled = r; $("step").disabled = r; $("pause").disabled = !r;
+}
+
+// live view: the first node's head over time, and the latest heads
+const series = [];
+let ids = [], headUnit = "";
+function draw() {
+  const c = $("plot"), g = c.getContext("2d");
+  g.clearRect(0, 0, c.width, c.height);
+  if (series.length < 2) return;
+  const ts = series.map((p) => p[0]), hs = series.map((p) => p[1]);
+  const t0 = Math.min(...ts), t1 = Math.max(...ts), h0 = Math.min(...hs), h1 = Math.max(...hs);
+  const x = (t) => 40 + (c.width - 50) * (t - t0) / Math.max(1, t1 - t0);
+  const y = (h) => c.height - 20 - (c.height - 40) * (h - h0) / Math.max(1e-9, h1 - h0);
+  g.strokeStyle = getComputedStyle(document.documentElement).getPropertyValue("--accent");
+  g.lineWidth = 2;
+  g.beginPath();
+  series.forEach(([t, h], i) => (i ? g.lineTo(x(t), y(h)) : g.moveTo(x(t), y(h))));
+  g.stroke();
+  g.fillStyle = getComputedStyle(document.documentElement).getPropertyValue("--muted");
+  g.fillText(`node ${ids[0]}: ${h0.toFixed(2)}–${h1.toFixed(2)} ${headUnit}`, 44, 14);
+}
+let lastT = 0;
+page.onBatch = (sub, table, batch) => {
+  if (sub !== page.viewSub) return;
+  if (table === "steps") lastT = Number(batch.getChild("t").get(0));
+  if (table !== "nodes") return;
+  const head = batch.getChild("head").toArray();
+  series.push([lastT, head[0]]);
+  page.lastHead = head;
+  if (page.drawing) return; // one redraw per animation frame at most
+  page.drawing = true;
+  requestAnimationFrame(() => {
+    page.drawing = false;
+    const head = page.lastHead;
+    const rows = ids.slice(0, 12).map((id, i) => `<tr><td>${id}</td><td>${head[i].toFixed(3)}</td></tr>`);
+    $("nodes").tBodies[0].innerHTML = rows.join("");
+    $("time").textContent = `t = ${hms(lastT)}`;
+    draw();
+  });
+};
+
+$("open").onclick = async () => {
+  try {
+    if (!page.ws) await page.connect();
+    if (page.session) await page.request("close");
+    series.length = 0;
+    const units = $("units").value;
+    const r = await page.request("open", {inp_path: $("inp").value, units});
+    page.session = r.session;
+    const s = await page.request("subscribe", {spec: {fields: ["head"], delivery: "display", rate: {per_second: 30}}});
+    page.viewSub = s.sub;
+    // the catalog arrives right after the reply
+    await new Promise((res) => { const w = () => (page.subs[s.sub]?.streams.cat_nodes?.table ? res() : setTimeout(w, 5)); w(); });
+    const cat = page.subs[s.sub].streams.cat_nodes.table;
+    ids = cat.getChild("id").toArray();
+    const fu = cat.schema.metadata.get("field_units") || "";
+    headUnit = (fu.split(";").find((x) => x.startsWith("head:")) || "head:").slice(5);
+    $("nodes").tHead.rows[0].cells[1].textContent = `Head (${headUnit})`;
+    status(`session ${r.session} open: ${ids.length} nodes`);
+    setRunning(false);
+  } catch (e) { log("error: " + e.message); }
+};
+$("run").onclick = async () => {
+  setRunning(true);
+  const p = $("pacing").value;
+  await page.request("set_pacing", p === "free" ? {mode: "free"} : {mode: "realtime", factor: Number(p)});
+  page.request("run").catch((e) => log("error: " + e.message));
+};
+$("pause").onclick = () => page.request("pause");
+$("step").onclick = async () => {
+  const r = await page.request("step", {n: Number($("n").value) || 1});
+  status(`step ${r.step}, t = ${hms(r.t)}`);
+};
+</script>
+</body>
+</html>

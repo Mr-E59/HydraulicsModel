@@ -102,14 +102,14 @@ cc -I crates/hm-capi/include prog.c target/release/libhm_capi.a -lpthread -ldl -
 
 `hm.h` copies the Arrow C Data and C Stream Interface structs from the Arrow specification (guarded, so Arrow's own header can come first). No Arrow library is needed. Functions return 0 (or a count or flag) on success and −1 on error; `hm_last_error()` gives the thread's last message.
 
-- **Sessions:** `hm_open`, `hm_open_file`, `hm_open_error`, `hm_set_units`, `hm_step`, `hm_run(until)` (0 ended, 1 paused, 2 reached), `hm_pause`, `hm_close_streams`, `hm_warning`, `hm_time`, `hm_run_hash`, `hm_command`, `hm_command_log`, `hm_save_state`, `hm_restore_state`, `hm_close`.
+- **Sessions:** `hm_open`, `hm_open_file`, `hm_open_error`, `hm_set_units`, `hm_step`, `hm_run(until)` (0 ended, 1 paused, 2 reached), `hm_pause`, `hm_close_streams`, `hm_warning`, `hm_time`, `hm_step_index` (steps run so far), `hm_is_done`, `hm_run_hash`, `hm_command`, `hm_command_log`, `hm_save_state`, `hm_restore_state`, `hm_close`.
 - **Subscriptions:**
   - `hm_subscribe(spec_json)` and `hm_unsubscribe`;
   - `hm_sub_next(timeout_ms)` returns a snapshot handle; `hm_sub_closed`;
   - `hm_sub_set_callback(cb, user)`: `cb` runs on a reader thread for every snapshot;
   - `hm_sub_stream(table)`: an `ArrowArrayStream`, one struct array per snapshot;
   - `hm_sub_catalog(name)`.
-- **Snapshots:** `hm_snapshot_get_info` and `hm_snapshot_table(name, ArrowArray*, ArrowSchema*)`; a snapshot from `hm_sub_next` is freed with `hm_snapshot_release`.
+- **Snapshots:** `hm_snapshot_get_info` and `hm_snapshot_table(name, ArrowArray*, ArrowSchema*)`; a snapshot from `hm_sub_next` is freed with `hm_snapshot_release`. The schema pointer may be NULL: a table's schema is the same for every snapshot, so a reader that kept it from the first call imports later arrays with it and skips rebuilding the schema each step (M13: the IPC server does this).
 - **Threads:** a session is used by one thread at a time. `hm_pause` and everything on subscriptions and snapshots may be called from any thread. Closing a session ends its streams; a subscription handle is then freed with `hm_unsubscribe(NULL, sub)`.
 
 `examples/stream_eor.c` runs a case (and, given one, its command log through `hm_command`). It receives every step on a callback thread (or with `--poll`, through `hm_sub_next`), rebuilds the oracle's run hash from the Arrow arrays, and can write the arrays.
