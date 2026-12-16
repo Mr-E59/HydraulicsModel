@@ -7,7 +7,7 @@
 //! dead: the writer keeps taking (and dropping) what is queued, so the
 //! subscription readers and the engine never wait for a dead client.
 
-use crate::proto::{Out, T_DATA, T_JSON, read_frame, write_frame};
+use crate::proto::{MAX_MESSAGE, Out, T_DATA, T_JSON, read_frame, write_frame};
 use crate::server::{Conn, Server};
 use std::io::{self, BufRead, BufReader, BufWriter, Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
@@ -15,9 +15,6 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError};
-
-/// Largest control message or WebSocket message accepted.
-const MAX_MESSAGE: usize = 64 << 20;
 
 fn spawn(name: String, f: impl FnOnce() + Send + 'static) {
     if let Err(e) = std::thread::Builder::new().name(name).spawn(f) {
@@ -49,7 +46,7 @@ where
     spawn(format!("hm-serve-in{}", conn.client.id), move || {
         loop {
             match read_frame(&mut r) {
-                Ok(Some((T_JSON, b))) if b.len() <= MAX_MESSAGE => conn.on_text(&String::from_utf8_lossy(&b)),
+                Ok(Some((T_JSON, b))) => conn.on_text(&String::from_utf8_lossy(&b)),
                 Ok(Some(_)) => {} // clients send only JSON; ignore anything else
                 Ok(None) | Err(_) => break,
             }

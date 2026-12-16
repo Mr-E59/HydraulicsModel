@@ -10,6 +10,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel, sync_channel};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 /// The protocol version in `hello` (docs/IPC.md).
 pub const PROTOCOL: u32 = 1;
@@ -26,10 +27,20 @@ pub struct Server {
     pub inp_root: Option<PathBuf>,
     /// Directories served over plain HTTP on the WebSocket port.
     pub static_dirs: Vec<PathBuf>,
+    /// How long a record subscription waits for a client that takes no
+    /// frame before it ends (`None`: as long as it takes).
+    pub record_timeout: Option<Duration>,
+    /// How long a session without clients stays attachable (paused).
+    pub orphan_grace: Duration,
 }
 
 impl Server {
-    pub fn new(inp_root: Option<PathBuf>, static_dirs: Vec<PathBuf>) -> Arc<Server> {
+    pub fn new(
+        inp_root: Option<PathBuf>,
+        static_dirs: Vec<PathBuf>,
+        record_timeout: Option<Duration>,
+        orphan_grace: Duration,
+    ) -> Arc<Server> {
         Arc::new(Server {
             sessions: Mutex::new(BTreeMap::new()),
             next_session: AtomicU32::new(1),
@@ -37,6 +48,8 @@ impl Server {
             next_sub: AtomicU32::new(1),
             inp_root: inp_root.map(|r| r.canonicalize().unwrap_or(r)),
             static_dirs,
+            record_timeout,
+            orphan_grace,
         })
     }
 

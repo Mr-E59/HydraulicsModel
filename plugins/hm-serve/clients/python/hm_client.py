@@ -15,6 +15,19 @@ named pipe (``\\\\.\\pipe\\NAME``, opened as a file).
 Replies are matched by id. While waiting for one, the client takes in
 everything that arrives before it: events go to ``client.events`` (and
 ``on_event``), data frames to their :class:`Subscription`.
+
+**Keep reading while you record.** The server sends data frames only as
+fast as the client takes them in. With ``delivery: "record"`` the engine
+waits for a client that falls behind, and a client that takes no frame
+for the server's ``--record-timeout`` (30 s by default) loses the
+subscription: it ends with ``sub_end`` and an error, and the run goes on
+without it. This client takes frames in only while it waits for something
+(``request``, ``wait``, ``wait_event``, ``wait_sub_end``, ``pump``). So a
+program that records and also blocks elsewhere (on another connection, a
+sleep, user input) should either call :meth:`Client.pump` regularly or
+connect with ``background=True``: a thread of the client then reads the
+connection all the time, and ``on_batch``/``on_event`` callbacks run on that
+thread. Display subscriptions never hold the engine.
 """
 
 import base64
@@ -23,6 +36,7 @@ import json
 import os
 import socket
 import struct
+import threading
 
 import pyarrow as pa
 
@@ -42,8 +56,8 @@ class ServerError(RuntimeError):
 class _Stream:
     """Length-prefixed frames over a byte stream (Unix socket, named pipe)."""
 
-    def __init__(self, rfile, wfile, closer):
-        self.r, self.w, self.closer = rfile, wfile, closer
+    def __init__(self, rfile, wfile, closer, sock=None):
+        self.r, self.w, self.closer, self.sock = rfile, wfile, closer, sock
 
     def send_text(self, s):
         b = s.encode()
@@ -252,11 +266,21 @@ class Client:
         self.pending_data = {}  # frames that came before their subscribe reply was read
         self.on_event = None
         self.closed = False
+        self._cv = threading.Condition()  # guards everything above in background mode
+        self._bg = None
 
     @classmethod
-    def connect(cls, where, timeout=None):
+    def connect(cls, where, timeout=None, background=False):
         """``ws://HOST:PORT/``, ``unix:PATH`` or a path to a Unix socket, or
-        ``\\\\.\\pipe\\NAME``."""
+        ``\\\\.\\pipe\\NAME``. With ``background=True`` a thread reads the
+        connection all the time (see the module's note on recording)."""
+        c = cls._open(where, timeout)
+        if background:
+            c.start_background()
+        return c
+
+    @classmethod
+    def _open(cls, where, timeout):
         if where.startswith("ws://"):
             return cls(_WebSocket.connect(where, timeout))
         if where.startswith("\\\\.\\pipe\\"):
@@ -274,7 +298,34 @@ class Client:
             except OSError:
                 pass
             s.close()
-        return cls(_Stream(r, w, close))
+        return cls(_Stream(r, w, close, s))
+
+    def start_background(self):
+        """Read the connection on a thread of its own from now on; waiting
+        calls then only wait. Callbacks run on that thread."""
+        if self._bg is not None:
+            return
+        sock = getattr(self.t, "sock", None)
+        if sock is not None:
+            sock.settimeout(None)  # the reader blocks; a timeout would cut a frame
+
+        def loop():
+            while True:
+                try:
+                    m = self.t.recv()
+                except (OSError, ValueError):
+                    m = None
+                with self._cv:
+                    if m is None:
+                        self.closed = True
+                    else:
+                        self._take(m)
+                    self._cv.notify_all()
+                if m is None:
+                    return
+
+        self._bg = threading.Thread(target=loop, name="hm_client-reader", daemon=True)
+        self._bg.start()
 
     # -- messages
     def send(self, op, **kw):
@@ -298,12 +349,23 @@ class Client:
     def request(self, op, **kw):
         return self.wait(self.send(op, **kw))
 
-    def pump(self):
-        """Take in one message; False once the connection has ended."""
+    def pump(self, timeout=0.05):
+        """Take in one message; False once the connection has ended. In
+        background mode, wait (up to ``timeout``) for the reader thread to
+        take in more instead."""
+        if self._bg is not None:
+            with self._cv:
+                if not self.closed:
+                    self._cv.wait(timeout)
+                return not self.closed
         m = self.t.recv()
         if m is None:
             self.closed = True
             return False
+        self._take(m)
+        return True
+
+    def _take(self, m):
         is_text, p = m
         if is_text:
             v = json.loads(p)
@@ -323,7 +385,6 @@ class Client:
                 self.pending_data.setdefault(sid, []).append((table, msg))
             else:
                 sub._feed(table, msg)
-        return True
 
     def wait_event(self, name, pred=lambda e: True):
         """The first event ``name`` (already received or next) matching ``pred``."""
@@ -339,13 +400,18 @@ class Client:
                 raise ConnectionError("the server closed the connection")
 
     # -- conveniences
-    def subscribe(self, keep=True, **spec):
-        """Subscribe (spec keys as in docs/BINDINGS.md); returns a :class:`Subscription`."""
+    def subscribe(self, keep=True, on_batch=None, **spec):
+        """Subscribe (spec keys as in docs/BINDINGS.md); returns a
+        :class:`Subscription`. ``on_batch(table, RecordBatch)`` is called for
+        each table of each snapshot as it arrives; with ``keep=False`` nothing
+        is kept, so memory stays flat however long the run."""
         r = self.request("subscribe", spec=spec)
         sub = Subscription(r["sub"], r["tables"], r["delivery"], keep)
-        self.subs[sub.id] = sub
-        for table, msg in self.pending_data.pop(sub.id, []):
-            sub._feed(table, msg)
+        sub.on_batch = on_batch
+        with self._cv:
+            self.subs[sub.id] = sub
+            for table, msg in self.pending_data.pop(sub.id, []):
+                sub._feed(table, msg)
         # the catalog streams come right after the reply
         while not (len(sub.catalog_streams) == len(CATALOG) and all(s.ended for s in sub.catalog_streams.values())):
             if not self.pump():

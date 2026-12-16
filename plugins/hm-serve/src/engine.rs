@@ -90,6 +90,8 @@ struct Engine {
     pacing: Pacing,
     /// Realtime pacing's origin: wall clock and simulation time.
     origin: Option<(Instant, i64)>,
+    /// Since when the session has had no client (see `serve`).
+    orphan_since: Option<Instant>,
     closing: bool,
 }
 
@@ -174,6 +176,7 @@ fn open(server: &Arc<Server>, id: u32, client: &Arc<Client>, req: &Value) -> Res
         paused: None,
         pacing: Pacing::Free,
         origin: None,
+        orphan_since: None,
         closing: false,
     };
     if let Some(p) = req.get("pacing") {
@@ -187,7 +190,10 @@ fn pacing(p: &Value) -> Result<Pacing, String> {
         Some("free") => Ok(Pacing::Free),
         Some("step") => Ok(Pacing::Step),
         Some("realtime") => {
-            let k = p.get("factor").and_then(Value::as_f64).unwrap_or(1.0);
+            let k = match p.get("factor") {
+                None => 1.0,
+                Some(f) => f.as_f64().ok_or("pacing factor: a number > 0")?,
+            };
             if k.is_finite() && k > 0.0 { Ok(Pacing::Realtime(k)) } else { Err("pacing factor: a number > 0".into()) }
         }
         _ => Err("pacing mode: free, realtime (with factor) or step".into()),
@@ -218,10 +224,26 @@ impl Engine {
             if self.closing {
                 return;
             }
-            if self.goal.is_none() {
-                if self.clients.is_empty() {
-                    return; // nobody left and nothing to finish
+            self.reap();
+            if self.clients.is_empty() {
+                // orphaned: pause at this boundary, stay attachable for the
+                // grace period (--orphan-grace), then close
+                if self.goal.is_some() {
+                    self.stop("paused", None);
                 }
+                let since = *self.orphan_since.get_or_insert_with(Instant::now);
+                let left = self.server.orphan_grace.saturating_sub(since.elapsed());
+                if left.is_zero() {
+                    return;
+                }
+                match rx.recv_timeout(left) {
+                    Ok(r) => self.handle(r),
+                    Err(_) => return,
+                }
+                continue;
+            }
+            self.orphan_since = None;
+            if self.goal.is_none() {
                 match rx.recv() {
                     Ok(r) => self.handle(r),
                     Err(_) => return,
@@ -335,8 +357,17 @@ impl Engine {
         }
         v["event"] = json!("stopped");
         self.broadcast(&v);
-        if self.clients.is_empty() {
-            self.closing = true;
+    }
+
+    /// Free the subscriptions whose reader gave up on its client (record
+    /// timeout): the reader has already sent `sub_end` with the error.
+    fn reap(&mut self) {
+        let gone: Vec<u32> =
+            self.subs.iter().filter(|(_, e)| e.reader.abandoned.load(Ordering::Acquire)).map(|(k, _)| *k).collect();
+        for k in gone {
+            if let Some(e) = self.subs.remove(&k) {
+                self.end_sub(e);
+            }
         }
     }
 
@@ -389,12 +420,15 @@ impl Engine {
     }
 
     fn handle(&mut self, r: Req) {
+        self.reap();
         match r {
             Req::Gone(cid) => self.client_gone(cid),
             Req::Attach(c, v) => {
                 let id = v.get("id").cloned().unwrap_or(Value::Null);
                 self.clients.push(c.clone());
-                let st = self.state(json!({"session": self.id, "running": self.goal.is_some()}));
+                let st = self.state(
+                    json!({"session": self.id, "running": self.goal.is_some(), "paused": self.paused.is_some()}),
+                );
                 c.reply(&id, Ok(st));
             }
             Req::Msg(c, v) => {
@@ -470,6 +504,7 @@ impl Engine {
             "status" => Ok(self.state(json!({
                 "session": self.id,
                 "running": self.goal.is_some(),
+                "paused": self.paused.is_some(),
                 "pacing": self.pacing.json(),
                 "clients": self.clients.len(),
                 "subscriptions": self.subs.iter().map(|(k, e)| json!({"sub": k, "client": e.client})).collect::<Vec<_>>(),
@@ -558,7 +593,7 @@ impl Engine {
             v.get("id").unwrap_or(&Value::Null),
             Ok(json!({"sub": k, "tables": tables, "delivery": if record {"record"} else {"display"}})),
         );
-        match reader::start(k, sub.reader(), c.clone(), record, events) {
+        match reader::start(k, sub.reader(), c.clone(), record.then_some(self.server.record_timeout), events) {
             Ok(r) => {
                 self.subs.insert(k, SubEntry { sub, reader: r, client: c.id, record });
             }
@@ -626,10 +661,8 @@ impl Engine {
                 self.end_sub(e);
             }
         }
-        // a run this client started goes on (its reply goes nowhere)
-        if self.clients.is_empty() && self.goal.is_none() {
-            self.closing = true;
-        }
+        // a run this client started goes on (its reply goes nowhere); if
+        // it was the last client, `serve` pauses the session
     }
 
     fn shutdown(&mut self) {
