@@ -78,7 +78,8 @@ The speed-up on the grid comes from one change that keeps the arrays identical: 
   - **Input checks:**
     - `set_pacing` refuses a `factor` that is not a number (it was taken as 1).
     - `read_frame` refuses a frame longer than 64 MiB before allocating (it allocated up to 1 GiB first).
-  - **Values gate in little memory:** `test_values_over_ipc_equal_in_process_and_manifest` hashes each step as its batches arrive (`on_batch`, `keep=False`). It compares a sha256 of the 15 `.eor` arrays of every step with `stream_eor --full`, read through a FIFO: nothing kept in memory, nothing on disk. Peak memory of any process of the test: 69 MB (was 5.4 GB); both transports take 4 min. `hm_client.subscribe` takes `on_batch`.
+  - **Values gate in little memory:** `test_values_over_ipc_equal_in_process_and_manifest` hashes each step as its batches arrive (`on_batch`, `keep=False`). It compares a sha256 of the 15 `.eor` arrays of every step with `stream_eor --full`, read through a FIFO: nothing kept in memory, nothing on disk. Peak memory of any process of the test: 69 MB (was 5.4 GB); both transports take 4 min.
+  - **`tools/check.sh`: all gates pass** (17 Dec 2026). The slow display client measured +0.98% (median of 5; runs −0.22% to +2.00%), against +0.76% on #27 and the reviewer's +0.61% (single runs up to +6.2%). The paired median stays within 1%, but with no margin to speak of: single runs pass 1% often. These changes do not touch the step path, apart from reading one flag per subscription at each boundary. `hm_client.subscribe` takes `on_batch`.
 
 - 2026-12-16: M13 on `feature/m13-ipc-server` (docs/IPC.md; INTEGRATION.md "M13 as built"):
   - **`hm-serve`** (`plugins/hm-serve`), built only on the public C API (`tests/c_api_only.rs`).
