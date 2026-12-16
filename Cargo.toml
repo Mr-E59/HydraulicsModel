@@ -12,6 +12,7 @@ members = [
     "crates/hm-py",
     "crates/hm-cli",
     "crates/hm-wasm",
+    "plugins/hm-serve",
     "tools/oracle-diff",
 ]
 default-members = [
@@ -24,6 +25,7 @@ default-members = [
     "crates/hm-stream",
     "crates/hm-capi",
     "crates/hm-cli",
+    "plugins/hm-serve",
     "tools/oracle-diff",
 ]
 

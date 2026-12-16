@@ -19,7 +19,7 @@ Update this file in every milestone PR or commit series. Newest first in the log
 | M10: EPANET output files | **done**, merged into `dev` (PR #17, 10 Dec 2026) | met: on all 54 cases `.out` is byte-identical to the oracle's (`--epanet-files`) and `.rpt` identical apart from the three date lines, also for all 251 paused-and-resumed runs; five report feature networks with non-default `[REPORT]` options added. Details: docs/EPANET_OUTPUT.md |
 | M11: observers and commands | **done** on `feature/m11-observers-commands` (14 Dec 2026), PR into `dev` | met: `hm check --tier full --resume --epanet-files --observe` 63/63 and 291 resumed runs, every run also recorded through hm-stream with the manifest's hashes; the stream equals the `--level full` dump byte for byte on 44 quick cases (`tests/stream_equals_dump.rs`); no allocation per step with a record and a display subscription attached; overhead on BWSN2 +1.76% (record) and +0.89% (display), paired measurement (docs/BENCHMARKS.md); 7 commanded cases bit-identical to `epanet-oracle --commands` (`EN_set*`), codes included, on every reference build variant, and native portable = WASM on them; 6,000 random networks × 3 random command scripts agree with the oracle (docs/COMMANDS.md) |
 | M12: bindings (C, Python, WASM) | **done**: bindings (PR #24, 16 Dec 2026); metric units by default, stall detection and callback draining on `feature/m12-metric-units` (16 Dec 2026), PR into `dev` | met (units, §10): metric is the default in C, Python, WASM and `hm summary`, and the catalog says so; metric = internal × EPANET's constant bit for bit (24,994 values, US and SI, L/s, m³/h, ML/d; every WASM frame of 44 cases); `model` = the oracle's `EN_get*` bit for bit (56,522 values, 7 cases); commands given in metric are logged in model units and replay bit for bit through `hm replay` and the oracle (4 commanded cases, also from Python); overhead in metric +2.22% record, +0.99% display (BWSN2). Bindings: the example C program receives every step of all 46 quick-tier cases (commanded ones through `hm_command`) and gives the manifest's run hashes, and its arrays equal the full dump byte for byte (`tests/c_example.rs`); one abi3 wheel passes with NumPy 1.26, NumPy 2.5 and without NumPy (`tools/py_matrix.sh`): callbacks receive every step, NumPy/PyArrow/Polars/pandas read columns without a copy (memory addresses checked), commands from Python give the manifest's hash and `hm replay` of the session's log the same; 44 WASM subscribed runs (`Float64Array` views; 59 in the full tier) give native portable's run hash (docs/BINDINGS.md); `tools/check.sh` passes, now with the Python matrix |
-| M13: IPC server (`plugins/hm-serve`) | — (scheduled 16 Dec 2026, owner) | protocol on WebSocket, Unix socket and named pipe; IPC values = in-process recording bit for bit; commanded sessions replay through `hm replay` and the oracle; slow display client ≤ 1% on BWSN2; pure-Python and browser example clients |
+| M13: IPC server (`plugins/hm-serve`) | **done** on `feature/m13-ipc-server` (16 Dec 2026), PR into `dev` | met (docs/IPC.md, `tools/ipc_check.sh` in `tools/check.sh`): the protocol on WebSocket and Unix socket (open, step, run_until, pause/resume, pacing, run, subscribe/unsubscribe mid-run, commands immediate and queued ahead by step and by time, save/restore in the same and a new session, two clients across transports, a record or display client SIGKILLed mid-stream while the run goes on to the manifest's hash); all 46 quick-tier cases over each transport (internal units, every field, commanded cases' logs queued ahead) give the manifest's run hash from the IPC values, and their 15 `.eor` arrays equal the in-process C API recording byte for byte; metric commands over IPC replay through `hm replay` and the oracle to the session's hash; a slow display client subscribed to every field costs the engine +0.76% on BWSN2 (median of 5 paired runs, −0.88% to +0.99%; limit 1%; the same alternation without a subscription gives −0.02%); the pure-Python client loads no compiled extension; the browser page runs in headless Chromium and its decoded bytes equal Node's client's. Named pipe: compiled and linted for Windows only, not run (Linux sandbox) |
 
 ## D0 per case
 
@@ -64,6 +64,28 @@ The speed-up on the grid comes from one change that keeps the arrays identical: 
 - M4 watch item (review of PR #2): LLVM may rewrite `pow` with a literal exponent (2.0 → `x*x`, maybe 0.5 → `sqrt`). Check every constant-exponent `pow` call site against the oracle with `--level iter`.
 
 ## Log
+
+- 2026-12-16: M13 on `feature/m13-ipc-server` (docs/IPC.md; INTEGRATION.md "M13 as built"):
+  - **`hm-serve`** (`plugins/hm-serve`), built only on the public C API (`tests/c_api_only.rs`).
+    - One engine thread per session serves requests between steps; one reader thread per subscription encodes Arrow IPC.
+    - Transports: WebSocket (own RFC 6455 codec; the port also serves the browser page), Unix socket and Windows named pipe (overlapped I/O).
+    - JSON control with request ids; data frames `[sub][table][IPC message]`, each (subscription, table) a valid IPC stream.
+    - Few round trips: `step {n}`, `run_until`, `run`, commands queued ahead by step or time, server-side subscriptions; pacing free, realtime ×k or step; metric by default.
+  - **Backpressure per subscription:**
+    - A display reader asks the engine for a frame only once the client has taken the last one.
+    - A record reader keeps 16 snapshots queued at most.
+    - A dead client's queue is dropped, so a killed client never stalls the run.
+    - A request racing a closing session always gets an answer (the session closes its queue under a lock, then answers what is left).
+  - **C API additions:** `hm_step_index`, `hm_is_done`; `hm_snapshot_table` accepts a NULL schema (export the array alone). Exporting the schema every step was most of a small network's per-snapshot cost. With these, and with one queued message per snapshot instead of one per table, a Net1 1-s run streaming every field went from 21 s to 9 s over IPC.
+  - **Clients:**
+    - `clients/python/hm_client.py`: the standard library plus PyArrow; WebSocket, Unix socket, named pipe.
+    - `clients/web/index.html`: apache-arrow JS, live heads and a plot.
+  - **Gates:**
+    - `tests/test_ipc.py`: 19 tests on both transports;
+    - `tests/browser_test.mjs` (Playwright);
+    - `tools/ipc_bench.py`;
+    - all in `tools/ipc_check.sh`, which `tools/check.sh` runs.
+  - **Not done:** the named pipe has not run (no Windows here); a shared-memory transport; authentication (loopback, Unix sockets and local pipes only); other-language examples.
 
 - 2026-12-16: M12 completed on `feature/m12-metric-units` (review of #24; INTEGRATION.md §5a, docs/BINDINGS.md):
   - **Metric units by default** on hm's interfaces: `hm_stream::units` (EPANET's constants, the SI flow units, factors, catalog symbols, command conversion).

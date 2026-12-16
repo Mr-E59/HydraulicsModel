@@ -1,0 +1,28 @@
+[package]
+name = "hm-serve"
+description = "The IPC server (M13): sessions over WebSocket, Unix sockets and Windows named pipes; JSON control, Arrow IPC data. Built only on the public C API (hm-capi's hm_* functions and the Arrow C Data Interface)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "hm-serve"
+path = "src/main.rs"
+
+[dependencies]
+# The public C API only: the hm_* functions and the Arrow C Data structs
+# (tests/c_api_only.rs checks that nothing else of hm is used).
+hm-capi.workspace = true
+arrow-array = { workspace = true, features = ["ffi"] }
+arrow-ipc.workspace = true
+arrow-schema = { workspace = true, features = ["ffi"] }
+serde_json.workspace = true
+tungstenite = { version = "=0.30.0", default-features = false, features = ["handshake"] }
+base64 = "=0.23.1"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "=0.101.0", features = ["Win32_Foundation", "Win32_System_Pipes", "Win32_Storage_FileSystem", "Win32_Security", "Win32_System_IO", "Win32_System_Threading"] }
+
+[lints]
+workspace = true

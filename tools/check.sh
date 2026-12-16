@@ -21,6 +21,9 @@
 # Since M12 it also reads every case through a WASM subscription
 # (Float64Array views) and requires native portable's run hash.
 #
+# The IPC server's gates (M13) are tools/ipc_check.sh (needs uv, node and
+# npm, and Playwright's Chromium).
+#
 # The C API's example program (M12) runs in `cargo test`
 # (crates/hm-capi/tests/c_example.rs; needs a C compiler).
 #
@@ -63,6 +66,12 @@ step "portable: native = WASM ($TIER), subscriptions included" portable_gate
 # M12: one abi3 wheel tested with NumPy 1.26, NumPy 2.x and no NumPy
 # (needs uv and PyPI; docs/BINDINGS.md)
 step "Python package matrix (NumPy 1.26, 2.x, none)" tools/py_matrix.sh
+# M13: the IPC server over WebSocket and Unix socket (protocol, values =
+# in-process recording, commanded sessions through hm replay and the
+# oracle, killed clients, pure-Python client), the browser page in headless
+# Chromium, the named pipe compile-checked for Windows, and the slow display
+# client's cost on BWSN2 (docs/IPC.md)
+step "IPC server (M13)" tools/ipc_check.sh
 
 printf '\n== Summary\n'
 printf '%s\n' "${results[@]}"

@@ -222,6 +222,13 @@ impl RecordBatchReader for TableStream {
     }
 }
 
+/// A record batch as a C Data Interface struct array, without its schema
+/// (a table's schema is the same for every snapshot).
+pub fn ffi_array(b: RecordBatch) -> arrow_array::ffi::FFI_ArrowArray {
+    let data: arrow_data::ArrayData = arrow_array::StructArray::from(b).into();
+    arrow_array::ffi::FFI_ArrowArray::new(&data)
+}
+
 /// A record batch as C Data Interface structs: one struct array whose
 /// top-level `ArrowSchema` carries the batch schema's metadata (so a
 /// consumer that builds a record batch from it, as PyArrow does, keeps the
@@ -230,8 +237,7 @@ pub fn ffi_batch(
     b: RecordBatch,
 ) -> Result<(arrow_array::ffi::FFI_ArrowArray, arrow_array::ffi::FFI_ArrowSchema), ArrowError> {
     let schema = b.schema();
-    let data: arrow_data::ArrayData = arrow_array::StructArray::from(b).into();
-    let (array, _) = arrow_array::ffi::to_ffi(&data)?;
+    let array = ffi_array(b);
     let field =
         AField::new("", DataType::Struct(schema.fields().clone()), false).with_metadata(schema.metadata().clone());
     let sc = arrow_array::ffi::FFI_ArrowSchema::try_from(&field)?;

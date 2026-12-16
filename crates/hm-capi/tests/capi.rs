@@ -65,6 +65,18 @@ fn f64_columns_are_the_ring_slots_memory() {
     assert_eq!(head.values().inner().as_ptr(), head2);
     assert_eq!(head.values().inner().as_ptr() as usize % 64, 0, "64-byte aligned");
     assert_ne!(flow_ptr, head2);
+    // a null schema exports the array alone; with the first call's data
+    // type it is the same table, on the same memory
+    let n = CString::new("nodes").unwrap();
+    let mut a = FFI_ArrowArray::empty();
+    // SAFETY: valid pointers; a null schema is allowed.
+    assert_eq!(unsafe { hm_snapshot_table(snap, n.as_ptr(), &mut a, null_mut()) }, 0, "{}", err());
+    // SAFETY: exported by hm with this data type.
+    let alone =
+        StructArray::from(unsafe { arrow_array::ffi::from_ffi_and_data_type(a, nodes.data_type().clone()) }.unwrap());
+    assert_eq!(alone, nodes);
+    assert_eq!(alone.column_by_name("head").unwrap().to_data().buffers()[0].as_ptr(), head2);
+    drop(alone);
     // the values are the engine's
     // SAFETY: snapshot from hm_sub_next.
     unsafe { hm_snapshot_release(snap) };

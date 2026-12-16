@@ -1,0 +1,45 @@
+{
+ "network": "networks/ext/BWSN2.inp",
+ "settings": [
+  "DURATION=7200",
+  "HYDSTEP=1",
+  "RULESTEP=1"
+ ],
+ "block_steps": 100,
+ "repeat": 5,
+ "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+ "slow_display_overhead": 0.007552542716350308,
+ "limit": 0.01,
+ "runs": [
+  {
+   "pairs": 35,
+   "paired_overhead": 0.008961053862323043,
+   "frames_to_b": 211,
+   "block_ms": 134.60970350000002
+  },
+  {
+   "pairs": 35,
+   "paired_overhead": -0.008793165719561902,
+   "frames_to_b": 214,
+   "block_ms": 135.208358
+  },
+  {
+   "pairs": 35,
+   "paired_overhead": 0.007552542716350308,
+   "frames_to_b": 213,
+   "block_ms": 137.40075000000002
+  },
+  {
+   "pairs": 35,
+   "paired_overhead": 0.009850939400800174,
+   "frames_to_b": 214,
+   "block_ms": 135.53530899999998
+  },
+  {
+   "pairs": 35,
+   "paired_overhead": 0.004979895568412829,
+   "frames_to_b": 214,
+   "block_ms": 134.393358
+  }
+ ]
+}
