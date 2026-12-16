@@ -215,6 +215,29 @@ static void json_str(char *dst, size_t cap, const char *s)
 
 #include "model_dump.c"
 
+/* -------------------------------------------------------------- values */
+/* --values FILE (M12): after every EN_runH, the toolkit's own getters, as
+   f64 little-endian, in this order: for every node EN_HEAD, EN_PRESSURE,
+   EN_DEMAND, EN_FULLDEMAND, EN_DEMANDFLOW, EN_EMITTERFLOW, EN_LEAKAGEFLOW
+   (7 arrays of Nnodes); EN_TANKVOLUME of every tank and reservoir
+   (Ntanks); for every link EN_FLOW, EN_VELOCITY, EN_HEADLOSS, EN_SETTING
+   (4 arrays of Nlinks). The getters only read; hm's "model" units must
+   give the same values bit for bit. */
+static FILE *VALUES;
+static void write_values(EN_Project ph)
+{
+    Project *pr = (Project *)ph;
+    int nn = pr->network.Nnodes, nl = pr->network.Nlinks, nj = pr->network.Njuncs;
+    static const int NODEP[] = {EN_HEAD, EN_PRESSURE, EN_DEMAND, EN_FULLDEMAND, EN_DEMANDFLOW, EN_EMITTERFLOW, EN_LEAKAGEFLOW};
+    static const int LINKP[] = {EN_FLOW, EN_VELOCITY, EN_HEADLOSS, EN_SETTING};
+    double v;
+    for (int k = 0; k < 7; k++)
+        for (int i = 1; i <= nn; i++) { v = 0; EN_getnodevalue(ph, i, NODEP[k], &v); fwrite(&v, 8, 1, VALUES); }
+    for (int i = nj + 1; i <= nn; i++) { v = 0; EN_getnodevalue(ph, i, EN_TANKVOLUME, &v); fwrite(&v, 8, 1, VALUES); }
+    for (int k = 0; k < 4; k++)
+        for (int i = 1; i <= nl; i++) { v = 0; EN_getlinkvalue(ph, i, LINKP[k], &v); fwrite(&v, 8, 1, VALUES); }
+}
+
 /* ------------------------------------------------------------ commands */
 /* --commands LOG (M11, docs/COMMANDS.md): an hm command log. Each line
    "STEP TIME CLIENT KIND ID [INDEX] VALUE [VALUE]" is applied through the
@@ -291,8 +314,9 @@ static void usage(void)
       "usage: epanet-oracle --inp FILE --out FILE [--case NAME] [--input-sha256 HEX]\n"
       "                     [--set KEY=VALUE]... [--keep-quality]\n"
       "                     [--level hashes|full|iter|model] [--from-step N] [--to-step N]\n"
-      "                     [--epanet-files PREFIX] [--commands LOG [--command-codes FILE]]\n"
+      "                     [--epanet-files PREFIX] [--commands LOG [--command-codes FILE]] [--values FILE]\n"
       "  --commands applies an hm command log through EN_set* between EN_nextH and EN_runH (M11)\n"
+      "  --values FILE writes the toolkit's EN_get* values after every EN_runH (M12)\n"
       "  --epanet-files also writes EPANET's own PREFIX.rpt and PREFIX.out (M10)\n"
       "  --level model writes JSON (docs/MODEL_DUMP.md) instead of a .eor dump\n");
     exit(1);
@@ -318,6 +342,9 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[a], "--to-step") && a + 1 < argc) TO_STEP = atoi(argv[++a]);
         else if (!strcmp(argv[a], "--epanet-files") && a + 1 < argc) files = argv[++a];
         else if (!strcmp(argv[a], "--commands") && a + 1 < argc) load_commands(argv[++a]);
+        else if (!strcmp(argv[a], "--values") && a + 1 < argc) {
+            VALUES = fopen(argv[++a], "wb"); if (!VALUES) { perror(argv[a]); return 2; }
+        }
         else if (!strcmp(argv[a], "--command-codes") && a + 1 < argc) {
             CODES = fopen(argv[++a], "w"); if (!CODES) { perror(argv[a]); return 2; }
         }
@@ -444,6 +471,7 @@ int main(int argc, char **argv)
         apply_commands(ph, step);
         int e = EN_runH(ph, &t);
         if (e) lasterr = e;
+        if (VALUES) write_values(ph);
         /* capture hashes (and full arrays if in range) BEFORE nextH changes tanks */
         uint64_t stephash = hash_init();
         int full = (level >= 1 && in_range(step));
@@ -478,6 +506,7 @@ int main(int argc, char **argv)
     put_u8('E'); put_u32((uint32_t)step); put_u64(runhash); put_i32(lasterr);
     fclose(OUT);
     if (CODES) fclose(CODES);
+    if (VALUES) fclose(VALUES);
     if (NEXTCMD < NCMDS) {
         fprintf(stderr, "%d commands after the last step were not applied\n", NCMDS - NEXTCMD); return 1;
     }

@@ -4,7 +4,9 @@
     tools/bench_observe.py [--repeat 5] [--out results/bench-observe.json]
 
 Runs `target/release/hm bench` on BWSN2 at 1-s steps for two hours (7,201
-steps) with a subscription to all heads and flows (27,358 values a step):
+steps) with a subscription to all heads and flows (27,358 values a step), in
+metric units (the interfaces' default since M12: one multiply per value
+while the slot is filled):
 
 - record: every step, record mode (lossless), read by an in-process
   consumer thread;

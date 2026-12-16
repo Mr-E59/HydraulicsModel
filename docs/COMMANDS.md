@@ -25,6 +25,16 @@ Not ported: `EN_setcurvevalue` past the end of a curve, which adds a point in EP
 
 Commands that change the model or `Prepared` (all but `link_status`) make the simulation keep a copy of the model as imported, so a restore can start from it.
 
+## Units of command values (M12)
+
+The `EN_set*` semantics above take values in the model's units, and so do command logs and `hm replay`. The bindings' `command` calls (C `hm_command`, Python `sim.command`, WASM `hm.command`) take values in the session's units: **metric by default** (docs/INTEGRATION.md §5a, docs/BINDINGS.md). Before applying, they convert the values to the model's units (`hm_stream::units::command_convert`):
+- link settings by link type (PRV/PSV/PBV pressure, FCV flow, D-W pipe roughness);
+- base demands and tank levels;
+- emitter coefficients, through EPANET's internal coefficient;
+- curve points, by curve type.
+
+The log records the model-unit value actually applied, so a session driven in metric replays bit for bit through `hm replay` and the oracle.
+
 ## The command log (text)
 
 One command per line, `#` starts a comment:

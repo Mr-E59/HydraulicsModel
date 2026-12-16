@@ -83,6 +83,7 @@ pub struct Session {
     heads: Vec<f64>,
     flows: Vec<f64>,
     subs: Vec<Option<WasmSub>>,
+    units: hm_stream::Units,
 }
 
 fn copy(a: ArrayData<'_>, to: &mut Vec<f64>) {
@@ -121,7 +122,16 @@ impl Session {
             ..Default::default()
         };
         let dumper = Dumper::new(src.as_ref(), &opts, Vec::new()).map_err(|e| e.to_string())?;
-        Ok(Session { src, opts, dumper, model_hash, heads: vec![], flows: vec![], subs: vec![] })
+        Ok(Session {
+            src,
+            opts,
+            dumper,
+            model_hash,
+            heads: vec![],
+            flows: vec![],
+            subs: vec![],
+            units: hm_stream::Units::default(),
+        })
     }
 
     /// The model hash a state blob must carry (None if the input failed).
@@ -158,13 +168,44 @@ impl Session {
     /// `record`. Returns the subscription's number.
     pub fn subscribe(&mut self, json: &str) -> Result<u32, String> {
         let sim = self.src.simulation_mut().ok_or("the model did not open: no run")?;
-        let mut spec = hm_stream::spec::spec_from_json(sim.model(), json)?;
+        let mut spec = hm_stream::spec::spec_from_json(sim.model(), json, self.units)?;
         spec.delivery = Delivery::Record;
         spec.slots = spec.slots.max(3);
         let encoder = Encoder::new(sim.model(), &spec, Precision::F64, Layout::PerStep);
         let (id, reader) = hm_stream::subscribe(sim, spec)?;
         self.subs.push(Some(WasmSub { id, reader, encoder, current: None }));
         Ok((self.subs.len() - 1) as u32)
+    }
+
+    /// Choose the units of later subscriptions (without `units`) and of
+    /// command values: "metric" (the default), "model" or "internal", with
+    /// an optional metric flow unit (docs/INTEGRATION.md §5a).
+    pub fn set_units(&mut self, units: &str, flow: Option<&str>) -> Result<(), String> {
+        self.units = hm_stream::Units::parse(units, flow)?;
+        Ok(())
+    }
+
+    /// Apply a command between steps (`KIND ID [INDEX] VALUE [VALUE]`, in
+    /// the session's units; logged in the model's units). Returns EPANET's
+    /// code.
+    pub fn command(&mut self, line: &str, client: u32) -> Result<i32, String> {
+        let sim = self.src.simulation_mut().ok_or("the model did not open: no run")?;
+        let parsed =
+            hm_core::command::parse_log(sim.model(), &format!("{} {} {client} {line}", sim.step(), sim.time()))?;
+        let [r] = parsed.as_slice() else { return Err("one command expected".into()) };
+        let libm = hm_core::simulation::libm_for(sim.mode());
+        let cmd = hm_stream::units::command_to_model(r.cmd, self.units, sim.model(), &sim.prepared().curve_kind, libm);
+        match sim.apply(cmd, client) {
+            Ok(()) => Ok(0),
+            Err(hm_core::ApplyError::Epanet(c)) => Ok(c),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+
+    /// The command log as text (docs/COMMANDS.md).
+    pub fn command_log(&self) -> Result<String, String> {
+        let sim = self.src.simulation().ok_or("the model did not open: no run")?;
+        Ok(hm_core::command::format_log(sim.model(), sim.command_log()))
     }
 
     /// End a subscription.

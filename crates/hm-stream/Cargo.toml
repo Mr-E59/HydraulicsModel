@@ -8,6 +8,7 @@ license.workspace = true
 
 [dependencies]
 hm-core.workspace = true
+hm-math.workspace = true
 hm-oracle-format.workspace = true
 arrow-array.workspace = true
 arrow-buffer.workspace = true

@@ -32,8 +32,10 @@ pub mod recorder;
 pub mod ring;
 pub mod spec;
 pub mod subscription;
+pub mod units;
 
-pub use field::{Domain, Field, Units};
+pub use field::{Domain, Field};
 pub use hm_core::command as commands;
-pub use ring::{Delivery, HeldSnapshot, Reader, Snapshot, SnapshotMeta};
+pub use ring::{Delivery, HeldSnapshot, Reader, RingProbe, Snapshot, SnapshotMeta};
 pub use subscription::{Rate, Selection, Spec, Subscription, subscribe};
+pub use units::{MetricFlow, Units};

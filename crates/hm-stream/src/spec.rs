@@ -5,7 +5,8 @@
 //! {"fields": ["head", "flow"],       // or "all"; names: crate::Field
 //!  "nodes": "all",                    // or ["J1", 3, ...]: IDs or 0-based indices
 //!  "links": ["P1"],
-//!  "units": "internal",               // or "model"
+//!  "units": "metric",                 // or "model", "internal"; default: the session's
+//!  "flow_units": "LPS",               // metric only: LPS, LPM, MLD, CMH, CMD or CMS
 //!  "delivery": "record",              // or "display"
 //!  "slots": 8,
 //!  "rate": {"every_steps": 1},        // or {"every_seconds": 3600}, {"per_second": 30}
@@ -47,8 +48,9 @@ fn selection(v: &Value, ids: &[String], what: &str) -> Result<Selection, String>
     }
 }
 
-/// Parse a JSON spec for a run of `m`.
-pub fn spec_from_json(m: &Model, json: &str) -> Result<Spec, String> {
+/// Parse a JSON spec for a run of `m`. Without `units`, the spec takes
+/// `default_units` (a session's: metric unless the session chose others).
+pub fn spec_from_json(m: &Model, json: &str, default_units: Units) -> Result<Spec, String> {
     let v: Value = if json.trim().is_empty() {
         Value::Object(Default::default())
     } else {
@@ -56,8 +58,20 @@ pub fn spec_from_json(m: &Model, json: &str) -> Result<Spec, String> {
     };
     let o = v.as_object().ok_or("subscription spec: a JSON object expected")?;
     for k in o.keys() {
-        if !["fields", "nodes", "links", "units", "delivery", "slots", "rate", "phase", "events", "max_events"]
-            .contains(&k.as_str())
+        if ![
+            "fields",
+            "nodes",
+            "links",
+            "units",
+            "flow_units",
+            "delivery",
+            "slots",
+            "rate",
+            "phase",
+            "events",
+            "max_events",
+        ]
+        .contains(&k.as_str())
         {
             return Err(format!("subscription spec: unknown key {k:?}"));
         }
@@ -74,13 +88,18 @@ pub fn spec_from_json(m: &Model, json: &str) -> Result<Spec, String> {
     let mut spec = Spec::new(&fields);
     spec.nodes = selection(o.get("nodes").unwrap_or(&Value::Null), &m.meta.node_ids, "node")?;
     spec.links = selection(o.get("links").unwrap_or(&Value::Null), &m.meta.link_ids, "link")?;
-    if let Some(u) = o.get("units") {
-        spec.units = match u.as_str() {
-            Some("internal") => Units::Internal,
-            Some("model") => Units::Model,
-            _ => return Err(format!("units: {u}")),
-        };
-    }
+    let flow = match o.get("flow_units") {
+        None | Some(Value::Null) => None,
+        Some(f) => Some(f.as_str().ok_or("flow_units: a string expected")?),
+    };
+    spec.units = match o.get("units") {
+        None | Some(Value::Null) => match (default_units, flow) {
+            (Units::Metric(_), Some(f)) => Units::parse("metric", Some(f))?,
+            (u, None) => u,
+            (_, Some(_)) => return Err("flow_units apply to the metric system only".into()),
+        },
+        Some(u) => Units::parse(u.as_str().ok_or("units: a string expected")?, flow)?,
+    };
     if let Some(d) = o.get("delivery") {
         spec.delivery = match d.as_str() {
             Some("record") => Delivery::Record,

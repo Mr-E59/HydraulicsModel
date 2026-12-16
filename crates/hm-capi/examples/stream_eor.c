@@ -213,7 +213,11 @@ int main(int argc, char** argv) {
   state st = {0, FNV_INIT, 0, NULL, NULL, 0, 0, PTHREAD_MUTEX_INITIALIZER};
   if (full && !(st.full = fopen(full, "wb"))) return 2;
   hm_subscription* sub;
-  if (hm_subscribe(s, "{\"delivery\": \"record\", \"slots\": 16, \"events\": false}", &sub) != 0) die("hm_subscribe");
+  /* the dump's values are the engine's: internal units; a command log
+   * holds model-unit values */
+  if (hm_set_units(s, "model", NULL) != 0) die("hm_set_units");
+  if (hm_subscribe(s, "{\"units\": \"internal\", \"delivery\": \"record\", \"slots\": 16, \"events\": false}", &sub) != 0)
+    die("hm_subscribe");
   pthread_t th;
   poller q = {sub, &st};
   if (poll) pthread_create(&th, NULL, poll_thread, &q);

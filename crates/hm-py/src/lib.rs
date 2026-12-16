@@ -55,9 +55,45 @@ struct Simulation {
     s: Mutex<SendSession>,
     pause: Arc<AtomicBool>,
     callback_error: Arc<Mutex<Option<PyErr>>>,
+    /// The callback threads of its subscriptions (shared with them).
+    callbacks: Mutex<Vec<CallbackSlot>>,
+}
+
+/// A subscription's callback thread, if it has one.
+type CallbackSlot = Arc<Mutex<Option<std::thread::JoinHandle<()>>>>;
+
+/// Wait (GIL released) until a callback thread has delivered everything;
+/// its stream must have ended.
+fn join(py: Python<'_>, slot: &CallbackSlot) -> PyResult<()> {
+    let t = slot.lock().unwrap_or_else(|e| e.into_inner()).take();
+    match t {
+        Some(t) => py.detach(|| t.join()).map_err(|_| err("a callback thread panicked")),
+        None => Ok(()),
+    }
 }
 
 impl Simulation {
+    /// End every stream and wait until every callback has delivered the
+    /// snapshots left in its ring.
+    fn drain(&self, py: Python<'_>) -> PyResult<()> {
+        self.lock()?.0.close_streams();
+        let slots: Vec<CallbackSlot> = self.callbacks.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        for c in &slots {
+            join(py, c)?;
+        }
+        Ok(())
+    }
+
+    /// Issue the subscriptions' warnings as Python RuntimeWarnings.
+    fn warn(&self, py: Python<'_>) -> PyResult<()> {
+        let w = self.lock()?.0.take_warnings();
+        for msg in w {
+            let cat = py.get_type::<pyo3::exceptions::PyRuntimeWarning>();
+            py.import("warnings")?.call_method1("warn", (msg, cat, 2))?;
+        }
+        Ok(())
+    }
+
     fn lock(&self) -> PyResult<std::sync::MutexGuard<'_, SendSession>> {
         match self.s.try_lock() {
             Ok(g) => Ok(g),
@@ -72,8 +108,15 @@ impl Simulation {
 #[pymethods]
 impl Simulation {
     #[new]
-    #[pyo3(signature = (inp, settings=None, mode="D0", track_hash=false))]
-    fn new(inp: &Bound<'_, PyAny>, settings: Option<Vec<String>>, mode: &str, track_hash: bool) -> PyResult<Self> {
+    #[pyo3(signature = (inp, settings=None, mode="D0", track_hash=false, units="metric", flow_units=None))]
+    fn new(
+        inp: &Bound<'_, PyAny>,
+        settings: Option<Vec<String>>,
+        mode: &str,
+        track_hash: bool,
+        units: &str,
+        flow_units: Option<&str>,
+    ) -> PyResult<Self> {
         let bytes: Vec<u8> = if let Ok(b) = inp.cast::<PyBytes>() {
             b.as_bytes().to_vec()
         } else {
@@ -83,9 +126,15 @@ impl Simulation {
         let mode = Mode::parse(mode).ok_or_else(|| PyValueError::new_err(format!("unknown mode {mode}")))?;
         let settings = settings.unwrap_or_default();
         let sets: Vec<&str> = settings.iter().map(String::as_str).collect();
-        let s = Session::open(&bytes, &sets, mode, track_hash).map_err(PyValueError::new_err)?;
+        let mut s = Session::open(&bytes, &sets, mode, track_hash).map_err(PyValueError::new_err)?;
+        s.set_units(hm_stream::Units::parse(units, flow_units).map_err(PyValueError::new_err)?);
         let pause = s.pause_handle();
-        Ok(Simulation { s: Mutex::new(SendSession(s)), pause, callback_error: Arc::new(Mutex::new(None)) })
+        Ok(Simulation {
+            s: Mutex::new(SendSession(s)),
+            pause,
+            callback_error: Arc::new(Mutex::new(None)),
+            callbacks: Mutex::new(vec![]),
+        })
     }
 
     /// EPANET's error code if the input or set-up failed, else None.
@@ -140,7 +189,13 @@ impl Simulation {
             let sess = sess; // capture the whole SendSession, not the field
             sess.0.step()
         });
+        let done = g.0.is_done();
         drop(g);
+        self.warn(py)?;
+        if done {
+            // the run is over: every callback delivers what is left first
+            self.drain(py)?;
+        }
         self.check_callbacks()?;
         let Some(r) = r.map_err(err)? else { return Ok(None) };
         let d = PyDict::new(py);
@@ -165,6 +220,11 @@ impl Simulation {
             sess.0.run(until)
         });
         drop(g);
+        self.warn(py)?;
+        if matches!(r, Ok(Stop::Ended)) {
+            // "ended" means every callback has delivered everything
+            self.drain(py)?;
+        }
         self.check_callbacks()?;
         Ok(match r.map_err(err)? {
             Stop::Ended => "ended",
@@ -180,7 +240,9 @@ impl Simulation {
     }
 
     /// Apply a command between steps: `"KIND ID [INDEX] VALUE [VALUE]"`
-    /// (docs/COMMANDS.md), e.g. `"link_status P1 0"`. Returns EPANET's code
+    /// (docs/COMMANDS.md), e.g. `"link_status P1 0"`, values in the
+    /// simulation's units (metric by default), logged in the model's units
+    /// as applied. Returns EPANET's code
     /// (0 = applied and logged).
     #[pyo3(signature = (line, client=0))]
     fn command(&self, line: &str, client: u32) -> PyResult<i32> {
@@ -205,19 +267,42 @@ impl Simulation {
         Ok(PyBytes::new(py, &b))
     }
 
+    /// The units of this simulation's interfaces: "metric" (the default),
+    /// "model" or "internal" (docs/INTEGRATION.md §5a), with the metric
+    /// flow unit (e.g. "metric LPS").
+    #[getter]
+    fn units(&self) -> PyResult<String> {
+        Ok(match self.lock()?.0.units() {
+            hm_stream::Units::Metric(f) => format!("metric {}", f.keyword()),
+            u => u.name().to_string(),
+        })
+    }
+
+    /// Choose the units of later subscriptions (without `units`) and of
+    /// command values.
+    #[pyo3(signature = (units, flow_units=None))]
+    fn set_units(&self, units: &str, flow_units: Option<&str>) -> PyResult<()> {
+        let u = hm_stream::Units::parse(units, flow_units).map_err(PyValueError::new_err)?;
+        self.lock()?.0.set_units(u);
+        Ok(())
+    }
+
     /// Continue from a state blob of the same input and settings.
     fn restore_state(&self, blob: &[u8]) -> PyResult<()> {
         self.lock()?.0.restore_state(blob).map_err(err)
     }
 
     /// Subscribe: `fields` (names, default all), `nodes`/`links` (IDs or
-    /// 0-based indices, default all), `units` ("internal" or "model"),
+    /// 0-based indices, default all), `units` ("metric", "model" or
+    /// "internal"; default: the simulation's, metric unless chosen
+    /// otherwise) and `flow_units` (metric: "LPS", "LPM", "MLD", "CMH",
+    /// "CMD", "CMS"),
     /// `delivery` ("record": every step, lossless, the engine waits for a
     /// slow reader; "display": frames on demand, the engine never waits),
     /// `slots`, `rate` ({"every_steps": n} | {"every_seconds": s} |
     /// {"per_second": f}), `phase`, `events`. With `callback`, a reader
     /// thread calls `callback(snapshot)` for every snapshot.
-    #[pyo3(signature = (fields=None, nodes=None, links=None, units="internal", delivery="record", slots=8, rate=None, phase="solved", events=true, callback=None))]
+    #[pyo3(signature = (fields=None, nodes=None, links=None, units=None, flow_units=None, delivery="record", slots=8, rate=None, phase="solved", events=true, callback=None))]
     #[allow(clippy::too_many_arguments)]
     fn subscribe(
         &self,
@@ -225,7 +310,8 @@ impl Simulation {
         fields: Option<Bound<'_, PyAny>>,
         nodes: Option<Bound<'_, PyAny>>,
         links: Option<Bound<'_, PyAny>>,
-        units: &str,
+        units: Option<&str>,
+        flow_units: Option<&str>,
         delivery: &str,
         slots: usize,
         rate: Option<Bound<'_, PyAny>>,
@@ -243,7 +329,12 @@ impl Simulation {
         if let Some(l) = links {
             d.set_item("links", l)?;
         }
-        d.set_item("units", units)?;
+        if let Some(u) = units {
+            d.set_item("units", u)?;
+        }
+        if let Some(f) = flow_units {
+            d.set_item("flow_units", f)?;
+        }
         d.set_item("delivery", delivery)?;
         d.set_item("slots", slots)?;
         if let Some(r) = rate {
@@ -254,17 +345,18 @@ impl Simulation {
         let json: String = py.import("json")?.call_method1("dumps", (d,))?.extract()?;
         let mut g = self.lock()?;
         let m = g.0.model().map_err(err)?;
-        let spec = hm_capi::spec::spec_from_json(m, &json).map_err(PyValueError::new_err)?;
+        let spec = hm_capi::spec::spec_from_json(m, &json, g.0.units()).map_err(PyValueError::new_err)?;
         let exporter = Arc::new(Exporter::new(m, &spec));
         let catalog = hm_stream::encode::catalog(m, &spec).map_err(err)?;
         let (id, reader) = g.0.subscribe(spec).map_err(err)?;
         drop(g);
         let reader = Arc::new(reader);
-        let mut thread = None;
+        let thread: CallbackSlot = Arc::default();
+        self.callbacks.lock().unwrap_or_else(|e| e.into_inner()).push(thread.clone());
         if let Some(cb) = callback {
             let (r, e, errs, pause) =
                 (reader.clone(), exporter.clone(), self.callback_error.clone(), self.pause.clone());
-            thread = Some(std::thread::spawn(move || {
+            *thread.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::thread::spawn(move || {
                 // This loop must not die: in record mode the engine waits
                 // for it. A failing callback (an exception, or a panic that
                 // PyO3 re-raises) stops the run through the pause flag, and
@@ -290,25 +382,28 @@ impl Simulation {
                 }
             }));
         }
-        let has_callback = thread.is_some();
+        let has_callback = thread.lock().unwrap_or_else(|e| e.into_inner()).is_some();
         Ok(Subscription { id: Some(id), reader, exporter, catalog, thread, has_callback })
     }
 
     /// End a subscription (its stream ends; a callback thread finishes).
     fn unsubscribe(&self, py: Python<'_>, sub: &mut Subscription) -> PyResult<()> {
         if let Some(id) = sub.id.take() {
-            self.lock()?.0.unsubscribe(id).map_err(err)?;
+            // already ended (e.g. with the run, or by close_streams): fine
+            let _ = self.lock()?.0.unsubscribe(id);
         }
-        if let Some(t) = sub.thread.take() {
-            py.detach(|| t.join()).map_err(|_| err("the callback thread panicked"))?;
-        }
+        join(py, &sub.thread)?;
+        self.callbacks.lock().unwrap_or_else(|e| e.into_inner()).retain(|c| !Arc::ptr_eq(c, &sub.thread));
         self.check_callbacks()
     }
 
-    /// End every subscription's stream (the run itself stays usable).
-    fn close_streams(&self) -> PyResult<()> {
-        self.lock()?.0.close_streams();
-        Ok(())
+    /// End every subscription's stream and wait until each callback has
+    /// delivered the snapshots left in its ring (a recorder is then
+    /// complete). The run itself stays usable. `run()` and `step()` do the
+    /// same when the run ends.
+    fn close_streams(&self, py: Python<'_>) -> PyResult<()> {
+        self.drain(py)?;
+        self.check_callbacks()
     }
 }
 
@@ -320,7 +415,7 @@ struct Subscription {
     reader: Arc<Reader>,
     exporter: Arc<Exporter>,
     catalog: Vec<(&'static str, RecordBatch)>,
-    thread: Option<std::thread::JoinHandle<()>>,
+    thread: CallbackSlot,
     has_callback: bool,
 }
 

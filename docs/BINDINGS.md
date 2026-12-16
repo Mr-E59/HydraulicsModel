@@ -16,6 +16,32 @@ One run of one model, driven from one thread:
 - **pause**: a flag that `run` checks at every step boundary. It can be set from any thread, for example a subscription callback.
 - **commands**: a command-log line without step and time, `KIND ID [INDEX] VALUE [VALUE]` (docs/COMMANDS.md), applied between steps. The result is EPANET's code; applied commands are logged (`command_log`, which `hm replay` reruns).
 - **save / restore**: the state blob (docs/STATE_FORMAT.md), with the command log and the hash chain.
+- **units**: the session's unit system (below), **metric by default**. Subscriptions that name no units use it, and command values are given in it.
+- **the end of a run**: when `run` or `step` ends the run, every subscription's stream ends and the call returns only after every callback has delivered everything. `close_streams` does the same mid-run.
+
+## Units (docs/INTEGRATION.md §5a)
+
+The engine computes in EPANET's internal units (ft, cfs) always: that is D0. Every interface here offers three unit systems:
+
+| system | values | use |
+|---|---|---|
+| `metric` (**default**) | flow in L/s (or `LPM`, `MLD`, `CMH`, `CMD`, `CMS`), head and lengths m, pressure m of water, velocity m/s, volume m³, diameter and D-W roughness mm | people and new tools |
+| `model` | the `.inp`'s own units, exactly as `EN_getnodevalue` / `EN_getlinkvalue` return them | toolkit-compatible values |
+| `internal` | the engine's values (ft, cfs, ft³), as the `.eor` dump holds them | bit-exact checks |
+
+- **metric** = `internal × EPANET's constant` (`MperFT`, `LPSperCFS`, ..., `M3perFT3` from `types.h`). That is one multiply per value while the engine fills the slot, so slots stay exportable without a copy. A valve setting that is `MISSING` stays `MISSING`.
+- **model** mirrors the toolkit getters, quirks included: `flow` is 0 for a closed link, and `tank_volume` is recomputed from the head (`EN_TANKVOLUME`), where internal and metric give the engine's stored volume.
+- **head loss:** `headloss` is the head loss across the link (`EN_HEADLOSS`). `unit_headloss` is EPANET's report quantity: per 1000 of length for pipes (the same number in every system), the head loss for pumps and valves.
+- **Not converted:** pump energy statistics, solver scalars and the flow balance stay as EPANET stores them. The catalog's `field_units` metadata states the unit of every subscribed field, and `units` the system (e.g. `metric (L/s)`).
+- **Command values** are given in the session's units. They are converted to the model's units before they are applied (`hm_stream::units::command_convert`): emitter coefficients go through EPANET's internal coefficient with `pow` from the run's libm, curve points by curve type. The command log records the model-unit value actually applied, so `hm replay` and the oracle's `EN_set*` replay reproduce the run bit for bit whatever units the caller used.
+- **Choosing:** C `hm_set_units(s, "metric", "CMH")`; Python `Simulation(..., units="metric", flow_units=None)` or `sim.set_units(...)`; WASM `hm.setUnits('model')`. Per subscription: `"units"` and `"flow_units"` in the spec, or the `units=`/`flow_units=` keywords.
+- **`hm summary --inp NET.inp [--units model|internal] [--flow-units CMH]`** prints a run's extremes (pressure, head, demand, flow, velocity, tank volumes), metric by default.
+
+**Gates** (`crates/hm-capi/tests/units.rs`, `crates/hm-cli/tests/summary.rs`, the Python and WASM tests):
+- `model` equals the oracle's `EN_get*` values (`epanet-oracle --values`) bit for bit at every step, on 56,522 values of 7 cases: Net1 (US), `coverage_dw` (SI, kPa, D-W), `coverage`, all valve types, pumps, and two commanded runs.
+- `metric` equals internal × constant bit for bit on 24,994 values: US and SI cases, in L/s, m³/h and ML/d.
+- Commands given in metric on four commanded cases (US and SI; valves, pumps, emitters, curves, tank levels) are logged in model units. The log replays to the same run hash through `hm replay`'s engine and through the oracle's `EN_set*`. The same holds in Python against `hm replay`.
+- Metric is the default in C, Python and WASM: the WASM gate compares every frame's metric head, demand and flow with internal × constant on 44 cases.
 
 ## Subscriptions
 
@@ -23,12 +49,12 @@ A JSON spec, the same for C, Python (as keyword arguments) and WASM:
 
 ```json
 {"fields": ["head", "flow"], "nodes": ["J1", 3], "links": "all",
- "units": "internal", "delivery": "record", "slots": 8,
+ "units": "metric", "flow_units": "LPS", "delivery": "record", "slots": 8,
  "rate": {"every_steps": 1}, "phase": "solved", "events": true, "max_events": 256}
 ```
 
 - **fields:** default all (`hm_stream::Field`). Nodes and links are IDs or 0-based indices.
-- **units:** `internal` (ft, cfs, as the `.eor` dump) or `model` (as `EN_getnodevalue` returns them).
+- **units:** `metric` (with `flow_units`), `model` or `internal`; without it, the session's (metric unless chosen otherwise).
 - **delivery:**
   - `record`: every snapshot, lossless; the engine waits for a slow reader.
   - `display`: frames on demand; the engine never waits (docs/INTEGRATION.md "M11 as built").
@@ -56,6 +82,14 @@ A snapshot taken from the ring keeps its slot held until it, and everything expo
 - **Codes** (`uint8`) and **integer scalars** (`int64`) are converted: small copies. The `index` column is built once per subscription and shared.
 - So keep a snapshot only as long as you need it, and copy what you keep, or you hold ring slots.
 
+### Kept snapshots: stalls and warnings
+
+In record mode the engine waits for a free slot. If every slot is held by snapshots the reader kept, and the reader itself is idle, nothing can free a slot. The reader is idle when it is waiting for the next snapshot, or when it runs on the engine's own thread (a `step()` then `next()` loop). After a one-second grace (another thread could still drop a snapshot), the subscription is marked stalled and loses that step's snapshot, the engine finishes the step, and `step`/`run`/`hm_step`/`hm_run` fail with a clear message instead of hanging:
+
+> record subscription stalled: all 3 ring slots are held by snapshots you kept, and the reader is waiting for the next one, so the engine cannot deliver it; copy what you keep (e.g. numpy.array(s['head'])) instead of keeping snapshots, or use more slots
+
+Releasing the snapshots lets the run continue. In display mode the same situation only drops frames, and a one-time warning reports it: a Python `RuntimeWarning`, or C `hm_warning(s)`.
+
 ## C (`hm.h`)
 
 ```bash
@@ -68,7 +102,7 @@ cc -I crates/hm-capi/include prog.c target/release/libhm_capi.a -lpthread -ldl -
 
 `hm.h` copies the Arrow C Data and C Stream Interface structs from the Arrow specification (guarded, so Arrow's own header can come first). No Arrow library is needed. Functions return 0 (or a count or flag) on success and −1 on error; `hm_last_error()` gives the thread's last message.
 
-- **Sessions:** `hm_open`, `hm_open_file`, `hm_open_error`, `hm_step`, `hm_run(until)` (0 ended, 1 paused, 2 reached), `hm_pause`, `hm_time`, `hm_run_hash`, `hm_command`, `hm_command_log`, `hm_save_state`, `hm_restore_state`, `hm_close`.
+- **Sessions:** `hm_open`, `hm_open_file`, `hm_open_error`, `hm_set_units`, `hm_step`, `hm_run(until)` (0 ended, 1 paused, 2 reached), `hm_pause`, `hm_close_streams`, `hm_warning`, `hm_time`, `hm_run_hash`, `hm_command`, `hm_command_log`, `hm_save_state`, `hm_restore_state`, `hm_close`.
 - **Subscriptions:**
   - `hm_subscribe(spec_json)` and `hm_unsubscribe`;
   - `hm_sub_next(timeout_ms)` returns a snapshot handle; `hm_sub_closed`;
@@ -107,20 +141,20 @@ batch = pa.record_batch(snap.table("nodes"))   # no copy of head
 sim.command("link_status 12 0")                 # EPANET's code: 0
 ```
 
-- `Simulation`: `step()`, `run(until=None)`, `pause()` (any thread, also during `run`), `command(line)`, `command_log()`, `run_hash()`, `save_state()`, `restore_state(blob)`, `subscribe(...)`, `unsubscribe(sub)`, `close_streams()`; `time`, `step_index`, `done`, `open_error`, `node_ids`, `link_ids`. Other methods raise RuntimeError while another thread is running the simulation.
+- `Simulation(inp, settings=None, mode="D0", track_hash=False, units="metric", flow_units=None)`: `step()`, `run(until=None)`, `pause()` (any thread, also during `run`), `command(line)` (values in the simulation's units), `command_log()`, `run_hash()`, `save_state()`, `restore_state(blob)`, `subscribe(...)`, `unsubscribe(sub)`, `close_streams()` (waits until callbacks have delivered everything), `set_units(units, flow_units=None)`; `units`, `time`, `step_index`, `done`, `open_error`, `node_ids`, `link_ids`. Other methods raise RuntimeError while another thread is running the simulation.
 - `Subscription`: `next(timeout)`, `try_next()`, iteration, `stream(table)` (`__arrow_c_stream__`), `catalog(name)`, `tables`, `closed`, `lost`.
   - With `callback=`, a reader thread calls it for every snapshot.
   - An exception in a callback pauses the run and is raised by `run()` or `step()`. The reader keeps draining, so a record-mode engine never stalls on it.
 - `Snapshot`: `table(name)` and `column(field)` (also `snap[field]`); `step`, `t`, `tstep`, `code`, `seq`, `skipped`, `fields`.
 - Tables and columns implement the Arrow PyCapsule Interface (`__arrow_c_array__`, `__arrow_c_schema__`). Columns also implement the buffer protocol: format `d` for f64 (no copy), `B` codes, `q` integers, read-only. Each column also has `address`, the memory address of its values, and `to_list()`.
 
-**Test matrix** (`tools/py_matrix.sh`, 15 Dec 2026). One wheel, three fresh uv environments:
+**Test matrix** (`tools/py_matrix.sh`, 16 Dec 2026). One wheel, three fresh uv environments:
 
 | environment | versions | result |
 |---|---|---|
-| np126 | Python 3.12.3, NumPy 1.26.4, PyArrow 21.0.0, Polars 2.2.0, pandas 2.2.3 | 17 passed |
-| np2 | Python 3.13.18, NumPy 2.5.5, PyArrow 26.0.1, Polars 2.2.0, pandas 3.1.2 | 17 passed |
-| nonumpy | Python 3.11.18, no NumPy, PyArrow, Polars or pandas | 12 passed, 5 skipped (the library tests) |
+| np126 | Python 3.12.3, NumPy 1.26.4, PyArrow 21.0.0, Polars 2.2.0, pandas 2.2.3 | 22 passed |
+| np2 | Python 3.13.18, NumPy 2.5.5, PyArrow 26.0.1, Polars 2.2.0, pandas 3.1.2 | 22 passed |
+| nonumpy | Python 3.11.18, no NumPy, PyArrow, Polars or pandas | 17 passed, 5 skipped (the library tests) |
 
 PyArrow 22 and later refuse to load next to NumPy 1.x, so the NumPy 1.26 environment uses PyArrow 21.
 
@@ -135,6 +169,8 @@ What the tests check:
 
   Each points at the column's own memory, and a held slot stays unchanged while the run goes on.
 - **No NumPy:** the buffer protocol and the capsules work without NumPy or Arrow installed.
+- **Units:** metric by default (values = internal × constant, in L/s and m³/h), the catalog's units, and metric commands logged in model units that `hm replay` reproduces.
+- **Kept snapshots:** a record callback keeping every snapshot raises (no hang), as does a one-thread loop that keeps them; kept display frames warn; `run()` and `close_streams()` return after a slow callback has delivered everything.
 - Also pause from a callback, save and restore, display delivery with selections, the C Stream Interface read by PyArrow in another thread, the catalog's metadata, and errors.
 
 ## WebAssembly
@@ -142,13 +178,15 @@ What the tests check:
 `tools/wasm/hm.mjs`:
 
 ```js
-const sub = hm.subscribe({ fields: ['head', 'flow'] });
+const sub = hm.subscribe({ fields: ['head', 'flow'] });   // metric: m, L/s
 while (hm.step()) {
   const f = sub.frame();                 // { step, t, tstep, code, seq, fields }
   draw(f.fields.head);                   // Float64Array over WASM memory: no copy
 }
 const bytes = sub.ipc('nodes');          // Arrow IPC stream bytes for apache-arrow JS (a copy)
 ```
+
+`hm.setUnits(units, flowUnits)`, `hm.command(line)` (values in the session's units, metric by default) and `hm.commandLog()` work as in C and Python.
 
 WASM has one thread, so the session takes each step's snapshot itself, right after the step. It keeps the snapshot until the next step, so delivery is always `record` and the ring never fills. Every field is a `Float64Array`; codes and integers appear as f64 values. A view is valid until the next step or until WASM memory grows. `frame.fields.x` is a getter that makes a fresh view on each read. `per_second` rates are refused: there is no clock.
 

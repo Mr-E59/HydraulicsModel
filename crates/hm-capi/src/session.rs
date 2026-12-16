@@ -16,7 +16,8 @@ use hm_core::{ApplyError, Mode, Model, ObserverId, Simulation};
 use hm_oracle_format::{Level, Resume};
 use hm_run::dump::{DumpOptions, DumpSource, Dumper, chain_ext, parse_chain_ext};
 use hm_run::engine;
-use hm_stream::{Reader, Spec};
+use hm_stream::units::{Units, command_to_model};
+use hm_stream::{Reader, RingProbe, Spec};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -53,6 +54,9 @@ pub struct Session {
     done: bool,
     steps: u64,
     last_code: i32,
+    units: Units,
+    probes: Vec<RingProbe>,
+    warnings: Vec<String>,
 }
 
 impl Session {
@@ -71,7 +75,18 @@ impl Session {
             None
         };
         let done = src.codes().fatal().is_some();
-        Ok(Session { src, dumper, opts, pause: Arc::new(AtomicBool::new(false)), done, steps: 0, last_code: 0 })
+        Ok(Session {
+            src,
+            dumper,
+            opts,
+            pause: Arc::new(AtomicBool::new(false)),
+            done,
+            steps: 0,
+            last_code: 0,
+            units: Units::default(),
+            probes: vec![],
+            warnings: vec![],
+        })
     }
 
     /// EPANET's code if the model failed to open or set up.
@@ -145,7 +160,37 @@ impl Session {
             self.last_code = r.code;
         }
         self.steps += 1;
+        self.check_streams()?;
         Ok(Some(r))
+    }
+
+    /// Report a stalled subscription as an error (the step itself ran; the
+    /// stalled subscription lost that step's snapshot) and keep warnings.
+    fn check_streams(&mut self) -> Result<(), String> {
+        let mut stall = None;
+        for p in &self.probes {
+            if let Some(w) = p.take_warning() {
+                self.warnings.push(w);
+            }
+            if let Some(e) = p.take_stall() {
+                stall.get_or_insert(e);
+            }
+        }
+        match stall {
+            Some(e) => Err(e),
+            None => Ok(()),
+        }
+    }
+
+    /// Keep a warning for a later [`Session::take_warnings`].
+    pub fn push_warning(&mut self, w: String) {
+        self.warnings.push(w);
+    }
+
+    /// Warnings from subscriptions since the last call (e.g. a display
+    /// subscription whose slots are all held by kept snapshots).
+    pub fn take_warnings(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.warnings)
     }
 
     /// Step until the run ends, the pause flag is set (it is cleared
@@ -173,16 +218,36 @@ impl Session {
     /// Apply a command (a log line without step and time: `KIND ID
     /// [INDEX] VALUE [VALUE]`, docs/COMMANDS.md) between steps. Returns
     /// EPANET's code: 0 if applied (and logged).
+    ///
+    /// Values are in the session's units ([`Session::units`]: metric by
+    /// default) and are converted to the model's units before they are
+    /// applied; the log records the model-unit value applied.
     pub fn apply_text(&mut self, line: &str, client: u32) -> Result<i32, String> {
         let (step, t) = (self.step_index(), self.time());
         let parsed = command::parse_log(self.model()?, &format!("{step} {t} {client} {line}"))?;
         let [r] = parsed.as_slice() else {
             return Err("one command expected".into());
         };
-        self.apply(r.cmd, client)
+        let sim = self.sim()?;
+        let libm = hm_core::simulation::libm_for(sim.mode());
+        let cmd = command_to_model(r.cmd, self.units, sim.model(), &sim.prepared().curve_kind, libm);
+        self.apply(cmd, client)
     }
 
-    /// Apply a command (indices: docs/COMMANDS.md). Returns EPANET's code.
+    /// The units of the session's interfaces: subscriptions without
+    /// `units`, and command values (docs/INTEGRATION.md §5a). Metric (L/s)
+    /// unless set otherwise.
+    pub fn units(&self) -> Units {
+        self.units
+    }
+
+    /// Choose the session's units.
+    pub fn set_units(&mut self, units: Units) {
+        self.units = units;
+    }
+
+    /// Apply a command whose values are in the model's units (indices:
+    /// docs/COMMANDS.md). Returns EPANET's code.
     pub fn apply(&mut self, cmd: Command, client: u32) -> Result<i32, String> {
         match self.sim_mut()?.apply(cmd, client) {
             Ok(()) => Ok(0),
@@ -234,7 +299,9 @@ impl Session {
 
     /// Subscribe (hm-stream). The reader may go to another thread.
     pub fn subscribe(&mut self, spec: Spec) -> Result<(ObserverId, Reader), String> {
-        hm_stream::subscribe(self.sim_mut()?, spec)
+        let (id, reader) = hm_stream::subscribe(self.sim_mut()?, spec)?;
+        self.probes.push(reader.probe());
+        Ok((id, reader))
     }
 
     /// End every subscription: their readers see the end of the stream.

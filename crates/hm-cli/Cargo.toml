@@ -22,6 +22,7 @@ hm-oracle-format.workspace = true
 hm-run.workspace = true
 hm-output.workspace = true
 hm-stream.workspace = true
+hm-capi.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 

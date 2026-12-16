@@ -79,11 +79,12 @@ def step_hash(snap):
 
 def run_case(c, callback=None, record=True):
     """Run a corpus case with its commands; return (sim, hashes from the stream)."""
-    sim = hm.Simulation(corpus(c["inp"]), settings=c["set"], track_hash=True)
+    # command logs hold model-unit values; the dump's values are internal
+    sim = hm.Simulation(corpus(c["inp"]), settings=c["set"], track_hash=True, units="model")
     hashes = []
     sub = None
     if record and sim.open_error is None:
-        sub = sim.subscribe(callback=lambda s: hashes.append(step_hash(s)), events=False)
+        sub = sim.subscribe(units="internal", callback=lambda s: hashes.append(step_hash(s)), events=False)
     cmds = []
     if c.get("commands"):
         with open(corpus(c["commands"])) as f:
@@ -149,6 +150,49 @@ def test_commands_from_python_equal_hm_replay(tmp_path):
         assert f"{steps} steps, run hash {run_hash}, last code {last}" in out, out
 
 
+def test_metric_by_default_and_metric_commands(tmp_path):
+    """Metric is the default (§5a); commands given in metric are logged in
+    model units and replay through `hm replay` to the same run hash."""
+    sim = hm.Simulation(corpus("networks/Net1.inp"), track_hash=True)
+    assert sim.units == "metric LPS"
+    inner = sim.subscribe(fields=["head", "flow"], units="internal", events=False)
+    met = sim.subscribe(fields=["head", "flow"], events=False)
+    cmh = sim.subscribe(fields=["flow"], flow_units="CMH", events=False)
+    md = None
+    try:
+        pa = __import__("pyarrow")
+        md = pa.record_batch(met.catalog("nodes")).schema.metadata
+    except ImportError:
+        pass
+    if md is not None:
+        assert md[b"units"] == b"metric (L/s)" and b"head:m" in md[b"field_units"]
+    sim.step()
+    a, b, c = inner.next(timeout=5), met.next(timeout=5), cmh.next(timeout=5)
+    # metric = internal x EPANET's constant, bit for bit
+    assert [x * 0.3048 for x in a["head"].to_list()] == b["head"].to_list()
+    assert [x * 28.317 for x in a["flow"].to_list()] == b["flow"].to_list()
+    assert [x * 101.94 for x in a["flow"].to_list()] == c["flow"].to_list()
+    del a, b, c
+    sim.close_streams()
+    # a tank level in m and a demand in L/s on a US (ft, gpm) network
+    assert sim.command("tank_level 2 35.5") == 0
+    assert sim.command("base_demand 13 1 6.3") == 0
+    assert sim.command("link_setting 9 0.9") == 0
+    sim.run()
+    log = sim.command_log()
+    lines = [l.split() for l in log.splitlines() if not l.startswith("#")]
+    assert float(lines[0][-1]) == pytest.approx(35.5 / 0.3048)  # ft, as the model has it
+    assert float(lines[1][-1]) == pytest.approx(6.3 / 28.317 * 448.831)  # gpm
+    steps, run_hash, last = sim.run_hash()
+    f = tmp_path / "metric.cmd"
+    f.write_text(log)
+    out = subprocess.run([HM_BIN, "replay", "--inp", corpus("networks/Net1.inp"), "--commands", str(f)],
+                         capture_output=True, text=True, check=True).stdout
+    assert f"{steps} steps, run hash {run_hash}, last code {last}" in out, out
+    with pytest.raises(ValueError):
+        hm.Simulation(corpus("networks/Net1.inp"), units="model", flow_units="CMH")
+
+
 def test_pause_save_restore():
     sim = hm.Simulation(corpus("networks/Net1.inp"), track_hash=True)
     seen = []
@@ -186,18 +230,85 @@ def test_callback_exceptions_stop_the_run():
         sim.run()
 
 
+def test_keeping_snapshots_in_record_mode_raises_instead_of_hanging():
+    """The reviewer's case: a callback that keeps every snapshot. Once all
+    ring slots are held and the reader waits, run() raises a clear error
+    (after a one-second grace) instead of hanging."""
+    import time
+
+    sim = hm.Simulation(corpus("networks/Net1.inp"))
+    kept = []
+    sim.subscribe(fields=["head"], delivery="record", slots=3, callback=kept.append)
+    t0 = time.monotonic()
+    with pytest.raises(RuntimeError, match="all 3 ring slots are held by snapshots you kept"):
+        sim.run()
+    assert time.monotonic() - t0 < 10
+    # copying instead of keeping works
+    kept.clear()
+    sim2 = hm.Simulation(corpus("networks/Net1.inp"))
+    copies = []
+    sim2.subscribe(fields=["head"], delivery="record", slots=3, callback=lambda s: copies.append(s["head"].to_list()))
+    assert sim2.run() == "ended" and len(copies) == sim2.step_index
+
+
+def test_keeping_snapshots_in_one_thread_raises_too():
+    sim = hm.Simulation(corpus("networks/Net1.inp"))
+    sub = sim.subscribe(fields=["head"], delivery="record", slots=2)
+    kept = []
+    with pytest.raises(RuntimeError, match="stalled"):
+        while not sim.done:
+            sim.step()
+            s = sub.try_next()
+            if s is not None:
+                kept.append(s)
+
+
+def test_keeping_display_frames_warns():
+    sim = hm.Simulation(corpus("networks/Net1.inp"))
+    sub = sim.subscribe(fields=["head"], delivery="display", slots=2)
+    kept = []
+    with pytest.warns(RuntimeWarning, match="all 2 ring slots are held"):
+        while not sim.done:
+            sim.step()
+            s = sub.try_next()
+            if s is not None:
+                kept.append(s)
+    assert len(kept) == 2
+
+
+def test_callbacks_have_delivered_everything_when_run_or_close_streams_returns():
+    import time
+
+    sim = hm.Simulation(corpus("networks/Net1.inp"))
+    got = []
+
+    def slow(s):
+        time.sleep(0.02)
+        got.append(s.step)
+
+    sim.subscribe(fields=["head"], slots=16, callback=slow)
+    for _ in range(10):
+        sim.step()
+    sim.close_streams()
+    assert got == list(range(10)), "close_streams() waits for the callback"
+    got.clear()
+    sim.subscribe(fields=["head"], slots=16, callback=slow)
+    assert sim.run() == "ended"
+    assert got == list(range(10, sim.step_index)), "run() returns after the last delivery"
+
+
 def test_display_mode_and_selections():
     sim = hm.Simulation(corpus("networks/Net3.inp"))
     sub = sim.subscribe(fields=["head", "pressure", "flow"], nodes=["10", "15"], links=[0], units="model",
                         delivery="display")
-    got = []
+    frames, last = 0, None
     while not sim.done:
         sim.step()
         s = sub.try_next()
         if s is not None:
-            got.append(s)
-    assert got, "display frames on demand"
-    s = got[-1]
+            frames, last = frames + 1, s  # keep only the newest frame
+    assert frames, "display frames on demand"
+    s = last
     assert len(s["head"]) == 2 and len(s["flow"]) == 1
     assert s.table("nodes").names == ["index", "head", "pressure"]
     assert memoryview(s.table("nodes")["index"]).tolist() == [1 + sim.node_ids.index("10"), 1 + sim.node_ids.index("15")]
