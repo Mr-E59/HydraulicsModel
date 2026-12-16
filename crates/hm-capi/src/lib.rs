@@ -71,6 +71,39 @@ unsafe fn cstr<'a>(p: *const c_char) -> Result<Option<&'a str>, String> {
 pub struct HmSession {
     s: Session,
     pause: Arc<AtomicBool>,
+    /// The callback threads of its subscriptions (shared with them).
+    callbacks: Vec<CallbackSlot>,
+    /// The last warning handed out by [`hm_warning`].
+    warning: CString,
+}
+
+/// A subscription's callback thread, if it has one.
+type CallbackSlot = Arc<std::sync::Mutex<Option<JoinHandle<()>>>>;
+
+/// Wait for a callback thread to deliver everything (its stream must have
+/// ended).
+fn join(slot: &CallbackSlot) -> Result<(), String> {
+    let t = slot.lock().map_err(|_| "a callback thread panicked")?.take();
+    match t {
+        Some(t) => t.join().map_err(|_| "a callback thread panicked".to_string()),
+        None => Ok(()),
+    }
+}
+
+impl HmSession {
+    fn pending_warning(&mut self, w: String) {
+        self.s.push_warning(w);
+    }
+
+    /// End every stream and wait until every callback thread has delivered
+    /// the snapshots left in its ring.
+    fn close_streams(&mut self) -> Result<(), String> {
+        self.s.close_streams();
+        for c in &self.callbacks {
+            join(c)?;
+        }
+        Ok(())
+    }
 }
 
 /// A subscription: its reader, exporter and (optionally) callback thread.
@@ -79,7 +112,7 @@ pub struct HmSubscription {
     reader: Arc<Reader>,
     exporter: Arc<Exporter>,
     catalog: Vec<(&'static str, RecordBatch)>,
-    thread: Option<JoinHandle<()>>,
+    thread: CallbackSlot,
 }
 
 /// A snapshot handed to C: it keeps its ring slot until released (and
@@ -136,7 +169,7 @@ fn open_impl(inp: &[u8], settings: *const c_char, mode: c_int, track_hash: c_int
     };
     let s = Session::open(inp, &sets, mode, track_hash != 0)?;
     let pause = s.pause_handle();
-    Ok(Box::into_raw(Box::new(HmSession { s, pause })))
+    Ok(Box::into_raw(Box::new(HmSession { s, pause, callbacks: vec![], warning: CString::default() })))
 }
 
 /// Open `.inp` text (`len` bytes) with settings (`KEY=VALUE` lines, or
@@ -235,7 +268,12 @@ pub unsafe extern "C" fn hm_step(s: *mut HmSession, info: *mut HmStepInfo) -> c_
     guard(|| {
         // SAFETY: the caller's contract.
         let s = unsafe { sess(s) }?;
-        match s.s.step()? {
+        let r = s.s.step()?;
+        if s.s.is_done() {
+            // the run is over: every callback delivers what is left first
+            s.close_streams()?;
+        }
+        match r {
             None => Ok(0),
             Some(r) => {
                 if !info.is_null() {
@@ -259,11 +297,54 @@ pub unsafe extern "C" fn hm_run(s: *mut HmSession, until: i64) -> c_int {
         // SAFETY: the caller's contract.
         let s = unsafe { sess(s) }?;
         Ok(match s.s.run((until >= 0).then_some(until))? {
-            Stop::Ended => 0,
+            Stop::Ended => {
+                // every callback has delivered everything when hm_run returns
+                s.close_streams()?;
+                0
+            }
             Stop::Paused => 1,
             Stop::Reached => 2,
         })
     })
+}
+
+/// End every subscription's stream and wait until each callback has
+/// delivered the snapshots left in its ring (a recorder is then complete).
+/// The run itself stays usable. [`hm_run`] and [`hm_step`] do this
+/// themselves when the run ends. Do not call it from a callback.
+///
+/// # Safety
+/// `s` is an open session.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hm_close_streams(s: *mut HmSession) -> c_int {
+    guard(|| {
+        // SAFETY: the caller's contract.
+        unsafe { sess(s) }?.close_streams()?;
+        Ok(0)
+    })
+}
+
+/// The next warning from the session's subscriptions (e.g. a display
+/// subscription whose ring slots are all held by kept snapshots), or null
+/// if there is none. Valid until the next call.
+///
+/// # Safety
+/// `s` is an open session.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hm_warning(s: *mut HmSession) -> *const c_char {
+    // SAFETY: the caller's contract.
+    let Some(s) = (unsafe { s.as_mut() }) else { return std::ptr::null() };
+    let mut w = s.s.take_warnings();
+    if w.is_empty() {
+        return std::ptr::null();
+    }
+    let first = w.remove(0);
+    for rest in w {
+        // keep the others for later calls
+        s.pending_warning(rest);
+    }
+    s.warning = CString::new(first.replace('\0', " ")).unwrap_or_default();
+    s.warning.as_ptr()
 }
 
 /// Ask [`hm_run`] to stop at the next step boundary. Safe from any thread
@@ -315,8 +396,32 @@ pub unsafe extern "C" fn hm_run_hash(s: *mut HmSession, steps: *mut u32, hash: *
     })
 }
 
+/// Choose the session's units (docs/INTEGRATION.md §5a): `units` is
+/// `"metric"` (the default), `"model"` or `"internal"`; `flow_units`
+/// (metric only, or null for L/s) one of `"LPS"`, `"LPM"`, `"MLD"`,
+/// `"CMH"`, `"CMD"`, `"CMS"`. They apply to later subscriptions without
+/// `units` and to the values of later commands.
+///
+/// # Safety
+/// `s` is an open session; `units` a C string; `flow_units` null or a C
+/// string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hm_set_units(s: *mut HmSession, units: *const c_char, flow_units: *const c_char) -> c_int {
+    guard(|| {
+        // SAFETY: the caller's contract.
+        let s = unsafe { sess(s) }?;
+        // SAFETY: the caller's contract.
+        let u = unsafe { cstr(units) }?.ok_or("null units")?;
+        // SAFETY: the caller's contract.
+        let f = unsafe { cstr(flow_units) }?;
+        s.s.set_units(hm_stream::Units::parse(u, f)?);
+        Ok(0)
+    })
+}
+
 /// Apply a command between steps: a command-log line without step and
-/// time, `KIND ID [INDEX] VALUE [VALUE]` (docs/COMMANDS.md). Returns
+/// time, `KIND ID [INDEX] VALUE [VALUE]` (docs/COMMANDS.md), values in
+/// the session's units (metric by default; see [`hm_set_units`]). Returns
 /// EPANET's code (0 = applied and logged), or -1 (not between steps, a
 /// malformed line).
 ///
@@ -414,11 +519,13 @@ pub unsafe extern "C" fn hm_subscribe(s: *mut HmSession, spec: *const c_char, ou
             return Err("null argument".into());
         }
         let m = s.s.model()?;
-        let spec = spec::spec_from_json(m, json)?;
+        let spec = spec::spec_from_json(m, json, s.s.units())?;
         let exporter = Arc::new(Exporter::new(m, &spec));
         let catalog = hm_stream::encode::catalog(m, &spec).map_err(|e| e.to_string())?;
         let (id, reader) = s.s.subscribe(spec)?;
-        let h = HmSubscription { id, reader: Arc::new(reader), exporter, catalog, thread: None };
+        let thread: CallbackSlot = Arc::default();
+        s.callbacks.push(thread.clone());
+        let h = HmSubscription { id, reader: Arc::new(reader), exporter, catalog, thread };
         // SAFETY: writable.
         unsafe { *out = Box::into_raw(Box::new(h)) };
         Ok(0)
@@ -438,14 +545,13 @@ pub unsafe extern "C" fn hm_unsubscribe(s: *mut HmSession, sub: *mut HmSubscript
             return Err("null subscription".into());
         }
         // SAFETY: the caller's contract; the box came from hm_subscribe.
-        let mut sub = unsafe { Box::from_raw(sub) };
+        let sub = unsafe { Box::from_raw(sub) };
         // SAFETY: the caller's contract.
         if let Some(s) = unsafe { s.as_mut() } {
             let _ = s.s.unsubscribe(sub.id);
+            s.callbacks.retain(|c| !Arc::ptr_eq(c, &sub.thread));
         }
-        if let Some(t) = sub.thread.take() {
-            t.join().map_err(|_| "the callback thread panicked")?;
-        }
+        join(&sub.thread)?;
         Ok(0)
     })
 }
@@ -636,12 +742,13 @@ pub unsafe extern "C" fn hm_sub_set_callback(
         // SAFETY: the caller's contract.
         let sub = unsafe { subr(sub) }?;
         let cb = cb.ok_or("null callback")?;
-        if sub.thread.is_some() {
+        let mut slot = sub.thread.lock().map_err(|_| "a callback thread panicked")?;
+        if slot.is_some() {
             return Err("the subscription already has a callback".into());
         }
         let (reader, exporter) = (sub.reader.clone(), sub.exporter.clone());
         let user = SendPtr(user);
-        sub.thread = Some(std::thread::spawn(move || {
+        *slot = Some(std::thread::spawn(move || {
             let user = user;
             while let Some(s) = reader.next_owned() {
                 let h = HmSnapshot { snap: Arc::new(s), exporter: exporter.clone() };

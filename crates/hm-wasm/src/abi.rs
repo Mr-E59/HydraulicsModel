@@ -329,3 +329,40 @@ pub extern "C" fn hm_sub_ipc(k: u32, len: u32) -> i32 {
         Err(e) => fail(e),
     }
 }
+
+/// Choose the session's units: the input buffer (`len` bytes) holds
+/// `metric`, `model` or `internal`, optionally followed by a space and a
+/// metric flow unit (`metric CMH`).
+#[unsafe(no_mangle)]
+pub extern "C" fn hm_set_units(len: u32) -> i32 {
+    let t = INPUT.with_borrow(|i| String::from_utf8_lossy(&i[..(len as usize).min(i.len())]).into_owned());
+    let mut w = t.split_whitespace();
+    let (u, f) = (w.next().unwrap_or(""), w.next());
+    match with_session(|s| s.set_units(u, f)) {
+        Ok(()) => 0,
+        Err(e) => fail(e),
+    }
+}
+
+/// Apply the command in the input buffer (`len` bytes; `KIND ID [INDEX]
+/// VALUE [VALUE]`, session units). Returns EPANET's code (0 = applied).
+#[unsafe(no_mangle)]
+pub extern "C" fn hm_command(len: u32, client: u32) -> i32 {
+    let t = INPUT.with_borrow(|i| String::from_utf8_lossy(&i[..(len as usize).min(i.len())]).into_owned());
+    match with_session(|s| s.command(&t, client)) {
+        Ok(c) => c,
+        Err(e) => fail(e),
+    }
+}
+
+/// The command log as text, into the output buffer; returns its length.
+#[unsafe(no_mangle)]
+pub extern "C" fn hm_command_log() -> i32 {
+    match with_session(|s| s.command_log()) {
+        Ok(t) => {
+            put(t.as_bytes());
+            t.len() as i32
+        }
+        Err(e) => fail(e),
+    }
+}

@@ -137,7 +137,22 @@ struct Ctrl {
     writer_waiting: bool,
     /// Published, unread snapshots.
     ready: usize,
+    /// The thread that last took a snapshot.
+    reader_thread: Option<std::thread::ThreadId>,
+    /// Record mode: since when every slot has been held by an idle reader.
+    stall_since: Option<std::time::Instant>,
+    /// Record mode: the subscription stalled (see [`Ring::acquire`]); the
+    /// message, until the session reports it.
+    stalled: Option<String>,
+    /// Display mode: a warning not yet reported, and whether one was given.
+    warning: Option<String>,
+    warned: bool,
 }
+
+/// How long a record-mode engine waits, with every ring slot held by an
+/// idle reader, before it reports a stall: only another thread could still
+/// release a slot.
+pub const STALL_GRACE: Duration = Duration::from_secs(1);
 
 /// What the writer is to do at a boundary.
 pub(crate) enum Acquire {
@@ -186,6 +201,11 @@ impl Ring {
                 reader_waiting: false,
                 writer_waiting: false,
                 ready: 0,
+                reader_thread: None,
+                stall_since: None,
+                stalled: None,
+                warning: None,
+                warned: false,
             }),
             cv: Condvar::new(),
             slots: (0..n).map(|_| Mutex::new(Snapshot::new(fields, lens, max_events))).collect(),
@@ -202,6 +222,15 @@ impl Ring {
     /// the engine one flag test per step; the reader gets the first
     /// boundary after it asked, never an older one. Record mode copies
     /// every boundary, waiting for a free slot if the ring is full.
+    ///
+    /// Snapshots the reader keeps hold their slots. In record mode, when
+    /// every slot is held and the reader is idle (waiting for the next
+    /// snapshot, or blocked in this very step on its own thread), nothing
+    /// can free a slot but another thread dropping a snapshot. After
+    /// [`STALL_GRACE`] the subscription is marked stalled, the frame is
+    /// lost, and the engine goes on; the session reports the stall as an
+    /// error from its step. In display mode the same situation only drops
+    /// frames, and a one-time warning is recorded.
     pub(crate) fn acquire(&self) -> Acquire {
         let mut c = lock(&self.ctrl);
         loop {
@@ -213,22 +242,74 @@ impl Ring {
                 c.lost += 1;
                 return Acquire::Skip;
             }
-            if let Some(i) = c.state.iter().position(|&s| s == SlotState::Free) {
-                c.state[i] = SlotState::Writing;
-                return Acquire::Slot(i);
-            }
-            if self.mode == Delivery::Display {
-                // cannot happen: the reader holds at most one of two slots
+            if c.stalled.is_some() {
+                // stalled: frames are lost until the session has reported it
+                c.missed += 1;
+                c.lost += 1;
                 return Acquire::Skip;
             }
+            if let Some(i) = c.state.iter().position(|&s| s == SlotState::Free) {
+                c.state[i] = SlotState::Writing;
+                c.stall_since = None;
+                return Acquire::Slot(i);
+            }
+            let n = c.state.len();
+            if self.mode == Delivery::Display {
+                // every slot is held by frames the reader kept
+                if !c.warned {
+                    c.warned = true;
+                    c.warning = Some(format!(
+                        "display subscription: all {n} ring slots are held by snapshots you kept, so frames are \
+                         dropped until you release them; copy what you keep instead of keeping snapshots"
+                    ));
+                }
+                c.missed += 1;
+                c.lost += 1;
+                return Acquire::Skip;
+            }
+            let all_held = c.state.iter().all(|&s| s == SlotState::Held);
+            let idle = c.reader_waiting || c.reader_thread == Some(std::thread::current().id());
             c.writer_waiting = true;
             if c.reader_waiting {
                 // the reader may be sleeping until a batch is complete
                 self.cv.notify_all();
             }
-            c = self.cv.wait(c).unwrap_or_else(|e| e.into_inner());
+            if all_held && idle {
+                let now = std::time::Instant::now();
+                let since = *c.stall_since.get_or_insert(now);
+                if now.duration_since(since) >= STALL_GRACE {
+                    c.writer_waiting = false;
+                    c.stall_since = None;
+                    c.stalled = Some(format!(
+                        "record subscription stalled: all {n} ring slots are held by snapshots you kept, \
+                         and the reader is waiting for the next one, so the engine cannot deliver it; copy \
+                         what you keep (e.g. numpy.array(s['head'])) instead of keeping snapshots, or use \
+                         more slots"
+                    ));
+                    c.missed += 1;
+                    c.lost += 1;
+                    return Acquire::Skip;
+                }
+                let left = STALL_GRACE - now.duration_since(since);
+                c = self.cv.wait_timeout(c, left).unwrap_or_else(|e| e.into_inner()).0;
+            } else {
+                c.stall_since = None;
+                // wake up now and then to look at the reader again
+                c = self.cv.wait_timeout(c, STALL_GRACE).unwrap_or_else(|e| e.into_inner()).0;
+            }
             c.writer_waiting = false;
         }
+    }
+
+    /// The stall message, once (cleared: the ring works again as soon as
+    /// slots are released).
+    pub(crate) fn take_stall(&self) -> Option<String> {
+        lock(&self.ctrl).stalled.take()
+    }
+
+    /// The display warning, once.
+    pub(crate) fn take_warning(&self) -> Option<String> {
+        lock(&self.ctrl).warning.take()
     }
 
     pub(crate) fn slot(&self, i: usize) -> MutexGuard<'_, Snapshot> {
@@ -257,6 +338,7 @@ impl Ring {
 
     fn take(&self, timeout: Option<Duration>, wait: bool) -> Option<(usize, u64)> {
         let mut c = lock(&self.ctrl);
+        c.reader_thread = Some(std::thread::current().id());
         let deadline = timeout.map(|d| std::time::Instant::now() + d);
         loop {
             let ready = (0..c.state.len()).filter_map(|i| match c.state[i] {
@@ -280,6 +362,10 @@ impl Ring {
                 return None;
             }
             c.reader_waiting = true;
+            if c.writer_waiting {
+                // the writer re-checks for a stall now that the reader idles
+                self.cv.notify_all();
+            }
             c = match deadline {
                 None => self.cv.wait(c).unwrap_or_else(|e| e.into_inner()),
                 Some(d) => {
@@ -326,6 +412,23 @@ impl Ring {
 /// [`Delivery::Record`] mode.
 pub struct Reader {
     pub(crate) ring: std::sync::Arc<Ring>,
+}
+
+/// A handle on a subscription's ring for the session that drives the run:
+/// it reports stalls and warnings ([`Ring::acquire`]).
+#[derive(Clone)]
+pub struct RingProbe(std::sync::Arc<Ring>);
+
+impl RingProbe {
+    /// A record-mode stall since the last call, if any.
+    pub fn take_stall(&self) -> Option<String> {
+        self.0.take_stall()
+    }
+
+    /// A display-mode warning not yet reported, if any.
+    pub fn take_warning(&self) -> Option<String> {
+        self.0.take_warning()
+    }
 }
 
 /// A snapshot the reader owns, independent of any borrow: the ring slot
@@ -462,6 +565,11 @@ impl Reader {
     /// Values per column (`f64`).
     pub fn column_lens(&self) -> &[usize] {
         &self.ring.lens
+    }
+
+    /// A probe for the session driving the run (stalls, warnings).
+    pub fn probe(&self) -> RingProbe {
+        RingProbe(self.ring.clone())
     }
 
     /// The delivery mode.

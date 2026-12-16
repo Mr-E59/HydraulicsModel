@@ -356,6 +356,7 @@ dependencies = [
 name = "hm-cli"
 version = "0.1.0"
 dependencies = [
+ "hm-capi",
  "hm-core",
  "hm-inp",
  "hm-math",
@@ -436,6 +437,7 @@ dependencies = [
  "arrow-schema",
  "hm-core",
  "hm-inp",
+ "hm-math",
  "hm-oracle-format",
  "serde_json",
 ]

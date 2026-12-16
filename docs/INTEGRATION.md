@@ -212,6 +212,19 @@ Reference: docs/BINDINGS.md. Where the build refines the design above:
 - **Python threads:** `run()` releases the GIL, so callbacks (on a reader thread) run during it. `pause()` works from any thread. A failing callback pauses the run, and its exception is raised by `run()`; the reader keeps draining, so a record-mode engine never stalls on it. Minimum Python 3.11 (the buffer protocol joined the stable ABI there).
 - **WASM:** one thread, so the session takes each step's snapshot itself and holds it until the next step; delivery is always `record`; frames are `Float64Array` views over the slots, plus Arrow IPC bytes on request.
 
+### M12 units and kept snapshots, as built (16 Dec 2026)
+
+Reference: docs/BINDINGS.md "Units" and "Kept snapshots". Where the build refines §5a and the review of #24:
+
+- **One module, `hm_stream::units`:** the metric set with EPANET's constants, the SI flow alternatives, per-quantity factors for metric and for the model's `Ucf`, catalog symbols, and the command-value conversion (`command_convert`). Sessions (C, Python, WASM) hold a `Units`, default `Metric(Lps)`; `Spec::new` in Rust stays internal, and the JSON spec takes the session's units when it names none.
+- **`model` follows the toolkit getters exactly**, quirks included: `EN_TANKVOLUME` recomputes the volume from the head, and `EN_FLOW` is 0 for closed links. `internal` and `metric` carry the engine's values. The oracle gained `--values FILE` (the `EN_get*` values after every `EN_runH`) for this gate.
+- **Head loss:** §5a's "m per 1000 m (pipes); m (pumps and valves)" is EPANET's report quantity. It is the new field `unit_headloss`; `headloss` stays `EN_HEADLOSS`, the head loss across the link.
+- **Not converted:** pump energy statistics, solver scalars and the flow balance stay as EPANET stores them; the catalog says so.
+- **Command values** are converted in the session before `Simulation::apply`, so the log holds model units. Emitter coefficients go through EPANET's internal coefficient (`pow` from the run's libm), curve points by curve type.
+- **CLI summaries:** `hm summary`, metric by default (no earlier `hm` output carried physical values).
+- **Kept snapshots:** in record mode, when every slot is held and the reader is idle (waiting, or on the engine's own thread), the engine waits one second (`STALL_GRACE`), then marks the subscription stalled, loses that frame and finishes the step. The session turns the stall into an error from `step`/`run`. In display mode a one-time warning is recorded instead.
+- **Draining:** when a run ends, and in `close_streams`/`hm_close_streams`, every stream ends and the call returns only after every callback thread has delivered the snapshots left in its ring.
+
 ## 11. Out of scope for the core, and open points
 
 - **Not in M11–M12:** an IPC server, a plugin loader, a controller SDK, UIs. They can all be built on the C API. **Allowed later, if wanted: the IPC server only,** in `plugins/hm-serve` (same repo), using only the public C API. Nothing else is planned; in real-world use, others build such components as separate projects.

@@ -213,3 +213,166 @@ fn errors_are_reported() {
     assert_eq!(unsafe { hm_open_file(path.as_ptr(), set.as_ptr(), 0, 0, &mut s) }, -1);
     assert!(err().contains("unknown key FOO"), "{}", err());
 }
+
+#[test]
+fn kept_snapshots_stall_record_mode_with_a_clear_error() {
+    // the reader keeps every snapshot on the engine's own thread
+    let s = open("Net1.inp", "");
+    let sub = subscribe(s, r#"{"fields": ["head"], "delivery": "record", "slots": 3}"#);
+    let mut kept = vec![];
+    let t0 = std::time::Instant::now();
+    let mut r;
+    loop {
+        // SAFETY: open session.
+        r = unsafe { hm_step(s, null_mut()) };
+        if r != 1 {
+            break;
+        }
+        let mut snap = null_mut();
+        // SAFETY: valid pointers.
+        if unsafe { hm_sub_next(sub, 0, &mut snap) } == 1 {
+            kept.push(snap);
+        }
+    }
+    assert_eq!(r, -1, "a stall is an error, not a hang");
+    let e = err();
+    assert!(e.contains("stalled") && e.contains("all 3 ring slots"), "{e}");
+    assert!(t0.elapsed() < std::time::Duration::from_secs(10));
+    // releasing them lets the run go on
+    for k in kept {
+        // SAFETY: snapshots from hm_sub_next.
+        unsafe { hm_snapshot_release(k) };
+    }
+    let mut steps = 0;
+    // SAFETY: open session.
+    while unsafe { hm_step(s, null_mut()) } == 1 {
+        let mut snap = null_mut();
+        // SAFETY: valid pointers.
+        if unsafe { hm_sub_next(sub, 0, &mut snap) } == 1 {
+            // SAFETY: from hm_sub_next.
+            unsafe { hm_snapshot_release(snap) };
+        }
+        steps += 1;
+    }
+    assert!(steps > 10);
+    // SAFETY: valid handles.
+    unsafe {
+        hm_close(s);
+        hm_unsubscribe(null_mut(), sub);
+    }
+}
+
+struct Keep(std::sync::Mutex<Vec<(FFI_ArrowArray, FFI_ArrowSchema)>>, std::sync::atomic::AtomicBool);
+
+extern "C" fn keep_arrays(user: *mut c_void, snap: *const HmSnapshot) {
+    // SAFETY: `user` is a &Keep that outlives the callback thread.
+    let k = unsafe { &*(user as *const Keep) };
+    let n = CString::new("nodes").unwrap();
+    let mut a = FFI_ArrowArray::empty();
+    let mut sc = FFI_ArrowSchema::empty();
+    // SAFETY: valid pointers; the arrays are kept, so the slot stays held.
+    assert_eq!(unsafe { hm_snapshot_table(snap, n.as_ptr(), &mut a, &mut sc) }, 0);
+    if k.1.load(std::sync::atomic::Ordering::SeqCst) {
+        k.0.lock().unwrap().push((a, sc));
+    }
+}
+
+#[test]
+fn a_callback_keeping_arrays_stalls_with_a_clear_error() {
+    let s = open("Net1.inp", "");
+    let sub = subscribe(s, r#"{"fields": ["head"], "delivery": "record", "slots": 2}"#);
+    let keep = Box::new(Keep(std::sync::Mutex::new(vec![]), std::sync::atomic::AtomicBool::new(true)));
+    let kp: *const Keep = &*keep;
+    // SAFETY: `keep` outlives the callback thread (joined below).
+    assert_eq!(unsafe { hm_sub_set_callback(sub, Some(keep_arrays), kp as *mut c_void) }, 0);
+    // SAFETY: open session.
+    assert_eq!(unsafe { hm_run(s, -1) }, -1);
+    assert!(err().contains("stalled"), "{}", err());
+    // stop keeping, release the kept arrays (dropping them calls release),
+    // then finish
+    keep.1.store(false, std::sync::atomic::Ordering::SeqCst);
+    keep.0.lock().unwrap().clear();
+    // SAFETY: open session.
+    assert_eq!(unsafe { hm_run(s, -1) }, 0, "{}", err());
+    // SAFETY: valid handles.
+    unsafe {
+        hm_close(s);
+        hm_unsubscribe(null_mut(), sub);
+    }
+    drop(keep);
+}
+
+#[test]
+fn kept_display_frames_give_a_warning() {
+    let s = open("Net1.inp", "");
+    let sub = subscribe(s, r#"{"fields": ["head"], "delivery": "display", "slots": 2}"#);
+    let mut kept = vec![];
+    let mut warning = None;
+    // SAFETY: valid pointers throughout.
+    unsafe {
+        while hm_step(s, null_mut()) == 1 {
+            let mut snap = null_mut();
+            if hm_sub_next(sub, 0, &mut snap) == 1 {
+                kept.push(snap);
+            }
+            let w = hm_warning(s);
+            if !w.is_null() {
+                warning = Some(CStr::from_ptr(w).to_string_lossy().into_owned());
+            }
+        }
+    }
+    let w = warning.expect("a warning");
+    assert!(w.contains("all 2 ring slots are held"), "{w}");
+    assert_eq!(kept.len(), 2, "display frames stop, the run does not");
+    // SAFETY: valid handles.
+    unsafe {
+        for k in kept {
+            hm_snapshot_release(k);
+        }
+        hm_close(s);
+        hm_unsubscribe(null_mut(), sub);
+    }
+}
+
+static DELIVERED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+extern "C" fn slow_count(_: *mut c_void, _: *const HmSnapshot) {
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    DELIVERED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+}
+
+#[test]
+fn callbacks_have_delivered_everything_when_the_run_or_close_streams_returns() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let s = open("Net1.inp", "");
+    let sub = subscribe(s, r#"{"fields": ["head"], "delivery": "record", "slots": 16}"#);
+    DELIVERED.store(0, SeqCst);
+    // SAFETY: valid pointers.
+    assert_eq!(unsafe { hm_sub_set_callback(sub, Some(slow_count), null_mut()) }, 0);
+    let mut steps = 0;
+    // SAFETY: open session.
+    while unsafe { hm_step(s, null_mut()) } == 1 {
+        steps += 1;
+        if steps == 10 {
+            break;
+        }
+    }
+    // mid-run: close the streams; every snapshot taken so far is delivered
+    // SAFETY: open session.
+    assert_eq!(unsafe { hm_close_streams(s) }, 0);
+    assert_eq!(DELIVERED.load(SeqCst), 10);
+    // a new subscription, then run to the end: hm_run returns after delivery
+    let sub2 = subscribe(s, r#"{"fields": ["head"], "delivery": "record", "slots": 16}"#);
+    DELIVERED.store(0, SeqCst);
+    // SAFETY: valid pointers.
+    assert_eq!(unsafe { hm_sub_set_callback(sub2, Some(slow_count), null_mut()) }, 0);
+    // SAFETY: open session.
+    assert_eq!(unsafe { hm_run(s, -1) }, 0);
+    assert_eq!(DELIVERED.load(SeqCst), 27 - 10);
+    // SAFETY: valid handles.
+    unsafe {
+        assert_eq!(hm_unsubscribe(s, sub), 0);
+        assert_eq!(hm_unsubscribe(s, sub2), 0);
+        hm_close(s);
+    }
+}

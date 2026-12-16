@@ -12,7 +12,7 @@ docs/PHASE1_PLAN.md §1 is the plan; this is what exists. hm is a Rust port of E
 | `hm-oracle-format` | Reads and writes `.eor` dumps and their hash chain (docs/ORACLE_FORMAT.md). | none |
 | `hm-output` | EPANET's `.out` (`output.c`) and `.rpt` (`report.c`), written as the run goes, to any `Write + Seek`. | none |
 | `hm-run` | The engine driver: imports with the oracle's `--set` overrides, runs, and streams the dump loop (`Dumper`), with pause/resume. | none |
-| `hm-stream` | Watching a run (M11): subscriptions, preallocated snapshot rings (display = pull, record = lossless), Arrow encoding (record batches, catalog, IPC streams), the `.eor` recorder. The pinned Arrow crates live here only. | threads, clock; no files |
+| `hm-stream` | Watching a run (M11): subscriptions, preallocated snapshot rings (display = pull, record = lossless), Arrow encoding (record batches, catalog, IPC streams), the `.eor` recorder, units (metric by default on the interfaces; `units.rs`). The pinned Arrow crates live here only. | threads, clock; no files |
 | `hm-capi` | The public C API (M12): `include/hm.h`, `cdylib`/`staticlib`; its Rust layer (session, zero-copy Arrow export) is shared by hm-py (docs/BINDINGS.md). | files (`hm_open_file`), threads |
 | `hm-py` | The Python package `hm` (M12): PyO3, `abi3`, Arrow PyCapsule Interface and buffer protocol; no NumPy. | threads |
 | `hm-cli` | The `hm` command: `dump`, `run`/`resume`, `replay`, `check`, `bench`, `model-dump`. Files, timing, the corpus gates. | yes |

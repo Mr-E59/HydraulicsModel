@@ -110,7 +110,10 @@ function fieldBytes(name, v) {
 function subscribedRun(inpBytes, set, cmds) {
   engine.load(inpBytes, set, 'hashes', cmds);
   if (engine.openError()) return null;
-  const sub = engine.subscribe({ fields: EOR_FIELDS, delivery: 'record', events: false });
+  const sub = engine.subscribe({ fields: EOR_FIELDS, units: 'internal', delivery: 'record', events: false });
+  // the default units are metric: internal × EPANET's constant, bit for bit
+  const met = engine.subscribe({ fields: ['head', 'demand', 'flow'], events: false });
+  let metricChecked = 0;
   const run = FNV_INIT();
   let steps = 0;
   let views = 0;
@@ -131,10 +134,18 @@ function subscribedRun(inpBytes, set, cmds) {
       views++;
     }
     mixWord(run, sh[0], sh[1]);
+    const mf = met.frame();
+    for (const [name, k] of [['head', 0.3048], ['demand', 28.317], ['flow', 28.317]]) {
+      const a = f.fields[name];
+      const b = mf.fields[name];
+      for (let i = 0; i < a.length; i++)
+        if (!Object.is(a[i] * k, b[i])) throw new Error(`metric ${name}[${i}] at step ${steps}: ${b[i]} != ${a[i]} * ${k}`);
+      metricChecked += a.length;
+    }
     steps++;
   }
   engine.finish();
-  return { steps, runHash: hex(run), views };
+  return { steps, runHash: hex(run), views, metricChecked };
 }
 
 const same = (a, b) => a.steps === b.steps && a.runHash === b.runHash && a.lastCode === b.lastCode;

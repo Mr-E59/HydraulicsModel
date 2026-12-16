@@ -96,6 +96,25 @@ export class Engine {
     this.#check(this.x.hm_finish());
     return this.#output();
   }
+  // Units of later subscriptions and of command values: 'metric' (the
+  // default), 'model' or 'internal'; flowUnits (metric) e.g. 'CMH'.
+  setUnits(units, flowUnits = '') {
+    const t = new TextEncoder().encode(flowUnits ? `${units} ${flowUnits}` : units);
+    this.#input(t);
+    this.#check(this.x.hm_set_units(t.length));
+  }
+  // A command between steps, values in the session's units; EPANET's code.
+  command(line, client = 0) {
+    const t = new TextEncoder().encode(line);
+    this.#input(t);
+    const c = this.x.hm_command(t.length, client);
+    this.#check(c);
+    return c;
+  }
+  commandLog() {
+    this.#check(this.x.hm_command_log());
+    return new TextDecoder().decode(this.#output());
+  }
   // Subscribe (M12; spec as in docs/BINDINGS.md, an object or JSON text).
   // Delivery is always 'record'; read the frame after each step().
   subscribe(spec = {}) {

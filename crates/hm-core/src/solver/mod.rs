@@ -164,6 +164,12 @@ pub(crate) fn interp(x: &[f64], y: &[f64], xx: f64) -> f64 {
     y[m]
 }
 
+/// `tankvolume(i, h)`: the volume of tank `i` at head `h` (as the toolkit's
+/// `EN_TANKVOLUME` computes it from the current head).
+pub fn tank_volume_at(m: &Model, i: usize, h: f64) -> f64 {
+    tankvolume(m, i, h)
+}
+
 /// `tankvolume(i, h)`.
 pub(crate) fn tankvolume(m: &Model, i: usize, h: f64) -> f64 {
     let t = &m.tanks;

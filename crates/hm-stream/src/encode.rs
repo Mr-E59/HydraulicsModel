@@ -228,11 +228,8 @@ impl Encoder {
                 }
             }
             let ncols = columns.len();
-            let meta: HashMap<String, String> = [
-                ("table".to_string(), d.name().to_string()),
-                ("units".to_string(), units_name(spec.units).to_string()),
-            ]
-            .into();
+            let meta: HashMap<String, String> =
+                [("table".to_string(), d.name().to_string()), ("units".to_string(), units_name(spec.units))].into();
             let schema = Arc::new(Schema::new(afields.clone()).with_metadata(meta.clone()));
             let mut bf = vec![AField::new("step", DataType::UInt64, false), AField::new("t", DataType::Int64, false)];
             bf.extend(afields);
@@ -470,11 +467,46 @@ fn flush_table(t: &mut Table, p: Precision) -> Result<RecordBatch, ArrowError> {
     RecordBatch::try_new(t.batched_schema.clone(), arrays)
 }
 
-fn units_name(u: Units) -> &'static str {
+fn units_name(u: Units) -> String {
     match u {
-        Units::Internal => "internal",
-        Units::Model => "model",
+        Units::Metric(f) => format!("metric ({})", f.symbol()),
+        u => u.name().to_string(),
     }
+}
+
+/// The unit of each subscribed field in `units` for model `m`, as the
+/// catalog states it: `name:unit` pairs separated by `;` (unitless fields
+/// have an empty unit; fields whose unit depends on the element type
+/// describe it).
+pub fn field_units(m: &Model, fields: &[Field], units: Units) -> String {
+    use crate::units::{Quantity, symbol};
+    let sym = |q| symbol(q, units, m);
+    fields
+        .iter()
+        .map(|&f| {
+            let u = match f {
+                Field::Setting => format!(
+                    "PRV/PSV/PBV {}, FCV {}, pipes {}, pumps/TCV/PCV/GPV unitless",
+                    sym(Quantity::Pressure),
+                    sym(Quantity::Flow),
+                    if m.hyd.formflag == hm_core::model::HeadLoss::DarcyWeisbach {
+                        format!("roughness {}", sym(Quantity::Roughness))
+                    } else {
+                        "roughness (unitless)".to_string()
+                    }
+                ),
+                Field::UnitHeadloss => format!("pipes per 1000 of length, pumps/valves {}", sym(Quantity::Headloss)),
+                Field::EnergyPower => "kW".into(),
+                Field::PumpEnergy => "as EPANET stores them".into(),
+                Field::IntScalars => "s, count, count".into(),
+                Field::SolverScalars | Field::FlowBalance => "internal (cfs, ft)".into(),
+                Field::Status | Field::OldStatus => "code".into(),
+                f => sym(crate::field::quantity(f, m, 0)),
+            };
+            format!("{}:{}", f.name(), u)
+        })
+        .collect::<Vec<_>>()
+        .join(";")
 }
 
 /// The catalog, sent once before the data: `catalog_nodes` (index, id,
@@ -487,7 +519,8 @@ pub fn catalog(m: &Model, spec: &Spec) -> Result<Vec<(&'static str, RecordBatch)
         ("model_hash", format!("{:016x}", hm_core::state::blob::model_hash(m))),
         ("engine_version", hm_core::state::blob::ENGINE_VERSION.to_string()),
         ("epanet_commit", hm_core::EPANET_COMMIT.to_string()),
-        ("units", units_name(spec.units).to_string()),
+        ("units", units_name(spec.units)),
+        ("field_units", field_units(m, &spec.fields, spec.units)),
         ("unit_system", format!("{:?}", m.units.system)),
         ("flow_units", format!("{:?}", m.units.flow)),
         ("pressure_units", format!("{:?}", m.units.pressure)),

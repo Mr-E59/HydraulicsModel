@@ -10,7 +10,7 @@
 //!           [--epanet-out FILE.out] [--epanet-rpt FILE.rpt]
 //! hm resume --inp FILE --state FILE.hms --out FILE [dump options]
 //! hm replay --inp FILE --commands LOG [--out FILE] [dump options]
-//! hm bench  --inp FILE [--set KEY=VALUE]... [--mode D0|portable] [--observe record|display] [--slow-reader-us N] [--ring-slots N]
+//! hm bench  --inp FILE [--set KEY=VALUE]... [--mode D0|portable] [--observe record|display] [--slow-reader-us N] [--ring-slots N] [--units metric|model|internal]
 //! hm version
 //! ```
 //!
@@ -68,7 +68,9 @@ const USAGE: &str = "usage:
   hm resume --inp FILE --state FILE.hms --out FILE [--case NAME] [--input-sha256 HEX]
            [--set KEY=VALUE]... [--mode D0|portable] [--level hashes|full] [--from-step N] [--to-step N]
   hm replay --inp FILE --commands LOG [--out FILE] [dump options]
-  hm bench  --inp FILE [--set KEY=VALUE]... [--mode D0|portable] [--observe record|display] [--slow-reader-us N] [--ring-slots N]
+  hm bench  --inp FILE [--set KEY=VALUE]... [--mode D0|portable] [--observe record|display] [--slow-reader-us N] [--ring-slots N] [--units metric|model|internal]
+  hm summary --inp FILE [--set KEY=VALUE]... [--commands LOG] [--mode D0|portable]
+           [--units metric|model|internal] [--flow-units LPS|LPM|MLD|CMH|CMD|CMS]
   hm version
   dump, resume, run and replay also take --commands LOG [--command-codes FILE] [--observe]
     [--log-out FILE] (the applied commands, recorded) [--resolved-out FILE] (every command tried);
@@ -366,6 +368,7 @@ fn cmd_bench(args: &[String]) -> Result<(), Fail> {
     let mut observe: Option<hm_stream::Delivery> = None;
     let mut slow_us = 0u64;
     let mut ring_slots = 8usize;
+    let mut units = hm_stream::Units::default();
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -381,6 +384,10 @@ fn cmd_bench(args: &[String]) -> Result<(), Fail> {
                     "display" => hm_stream::Delivery::Display,
                     v => return Err(Fail::Usage(format!("--observe: record or display, not {v}"))),
                 })
+            }
+            "--units" => {
+                let v = value(args, &mut i)?;
+                units = hm_stream::Units::parse(v, None).map_err(Fail::Usage)?;
             }
             "--ring-slots" => {
                 let v = value(args, &mut i)?;
@@ -417,6 +424,7 @@ fn cmd_bench(args: &[String]) -> Result<(), Fail> {
             let spec = hm_stream::Spec {
                 delivery: d,
                 slots: ring_slots,
+                units,
                 event_mask: 0,
                 ..hm_stream::Spec::new(&[hm_stream::Field::Head, hm_stream::Field::Flow])
             };
@@ -500,6 +508,48 @@ fn cmd_bench(args: &[String]) -> Result<(), Fail> {
         (t4 - t3).as_secs_f64(),
         peak_rss_kb()
     );
+    Ok(())
+}
+
+/// `hm summary`: the run's extremes, in metric units unless asked
+/// otherwise (docs/INTEGRATION.md §5a). `--commands` takes a command log
+/// (model units, as logs hold them).
+fn cmd_summary(args: &[String]) -> Result<(), Fail> {
+    let mut inp = None;
+    let mut sets = vec![];
+    let mut commands = None;
+    let mut mode = Mode::D0;
+    let (mut units, mut flow) = ("metric".to_string(), None);
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--inp" => inp = Some(value(args, &mut i)?.to_string()),
+            "--set" => {
+                let v = value(args, &mut i)?;
+                engine::parse_setting(v).map_err(Fail::Usage)?;
+                sets.push(v.to_string());
+            }
+            "--commands" => commands = Some(PathBuf::from(value(args, &mut i)?)),
+            "--mode" => {
+                let v = value(args, &mut i)?;
+                mode = Mode::parse(v).ok_or_else(|| Fail::Usage(format!("unknown mode {v}")))?;
+            }
+            "--units" => units = value(args, &mut i)?.to_string(),
+            "--flow-units" => flow = Some(value(args, &mut i)?.to_string()),
+            other => return Err(Fail::Usage(format!("unknown option {other}"))),
+        }
+        i += 1;
+    }
+    let inp = inp.ok_or_else(|| Fail::Usage("--inp is required".into()))?;
+    let units = hm_stream::Units::parse(&units, flow.as_deref()).map_err(Fail::Usage)?;
+    let input = fs::read(&inp).map_err(|e| Fail::Runtime(format!("{inp}: {e}")))?;
+    let text = match &commands {
+        Some(c) => Some(fs::read_to_string(c).map_err(|e| Fail::Runtime(format!("{}: {e}", c.display())))?),
+        None => None,
+    };
+    let sets: Vec<&str> = sets.iter().map(String::as_str).collect();
+    let out = hm_cli::summary::summary(&input, &inp, &sets, text.as_deref(), mode, units).map_err(Fail::Runtime)?;
+    print!("{out}");
     Ok(())
 }
 
@@ -642,6 +692,7 @@ fn main() -> ExitCode {
         Some("replay") => cmd_dump(rest, false, true),
         Some("run") => cmd_run(rest),
         Some("bench") => cmd_bench(rest),
+        Some("summary") => cmd_summary(rest),
         Some("check") => cmd_check(rest),
         Some("model-dump") => cmd_model_dump(rest),
         Some("version") | Some("--version") => {
