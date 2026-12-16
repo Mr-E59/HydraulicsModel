@@ -69,6 +69,74 @@ else {
 }
 
 const hm = (...a) => execFileSync(hmBin, a, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+// The dump's hash (FNV-1a over 64-bit little-endian words) in 32-bit limbs:
+// h = (h ^ w) * 0x100000001b3 mod 2^64, as [lo, hi]
+const TWO32 = 4294967296;
+const FNV_INIT = () => [0x84222325, 0xcbf29ce4];
+function mixWord(h, wlo, whi) {
+  const lo = (h[0] ^ wlo) >>> 0;
+  const hi = (h[1] ^ whi) >>> 0;
+  const p = lo * 0x1b3;
+  h[0] = p % TWO32;
+  h[1] = (hi * 0x1b3 + Math.floor(p / TWO32) + lo * 256) % TWO32;
+}
+function hashBytes(bytes) {
+  const h = FNV_INIT();
+  const n = bytes.length;
+  const full = n - (n % 8);
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, n);
+  for (let i = 0; i < full; i += 8) mixWord(h, dv.getUint32(i, true), dv.getUint32(i + 4, true));
+  if (full < n) {
+    const tail = new Uint8Array(8);
+    tail.set(bytes.subarray(full));
+    const t = new DataView(tail.buffer);
+    mixWord(h, t.getUint32(0, true), t.getUint32(4, true));
+  }
+  return h;
+}
+const hex = (h) => h[1].toString(16).padStart(8, '0') + h[0].toString(16).padStart(8, '0');
+// the .eor step arrays as subscription fields, in the dump's order
+const EOR_FIELDS = ['int_scalars', 'solver_scalars', 'flow_balance', 'head', 'demand', 'demand_full',
+  'demand_delivered', 'emitter_flow', 'leakage_flow', 'flow', 'setting', 'status', 'old_status', 'tank_volume', 'energy'];
+// the bytes the dump hashes for one field, from its Float64Array view
+function fieldBytes(name, v) {
+  if (name === 'status' || name === 'old_status') return Uint8Array.from(v);
+  if (name === 'int_scalars') return new Uint8Array(BigInt64Array.from(v, (x) => BigInt(x)).buffer);
+  return new Uint8Array(v.buffer, v.byteOffset, v.byteLength);
+}
+// 4. (M12) a subscribed WASM run, read through Float64Array views over the
+// ring slots, must give native portable's run hash: the same values, bit
+// for bit
+function subscribedRun(inpBytes, set, cmds) {
+  engine.load(inpBytes, set, 'hashes', cmds);
+  if (engine.openError()) return null;
+  const sub = engine.subscribe({ fields: EOR_FIELDS, delivery: 'record', events: false });
+  const run = FNV_INIT();
+  let steps = 0;
+  let views = 0;
+  while (engine.step()) {
+    const f = sub.frame();
+    if (!f) throw new Error(`no frame at step ${steps}`);
+    if (steps === 0) {
+      // Arrow IPC stream bytes of a table: continuation marker, ends with the end-of-stream marker
+      const ipc = sub.ipc('nodes');
+      const dv = new DataView(ipc.buffer, ipc.byteOffset, ipc.length);
+      if (dv.getUint32(0, true) !== 0xffffffff || dv.getUint32(ipc.length - 8, true) !== 0xffffffff || dv.getUint32(ipc.length - 4, true) !== 0)
+        throw new Error('the frame\'s IPC bytes are not an Arrow IPC stream');
+    }
+    const sh = FNV_INIT();
+    for (const name of EOR_FIELDS) {
+      const a = hashBytes(fieldBytes(name, f.fields[name]));
+      mixWord(sh, a[0], a[1]);
+      views++;
+    }
+    mixWord(run, sh[0], sh[1]);
+    steps++;
+  }
+  engine.finish();
+  return { steps, runHash: hex(run), views };
+}
+
 const same = (a, b) => a.steps === b.steps && a.runHash === b.runHash && a.lastCode === b.lastCode;
 const show = (e) => `${e.steps} steps, ${e.runHash}, code ${e.lastCode}`;
 
@@ -81,6 +149,7 @@ const oldBy = Object.fromEntries(old.cases.map((m) => [m.case, m]));
 const engine = await loadEngine(wasmPath);
 const results = [];
 let crossings = 0;
+let subscribedRuns = 0;
 
 for (const c of cases) {
   const inp = join(root, 'corpus', c.inp);
@@ -127,6 +196,17 @@ for (const c of cases) {
     else crossed++;
   }
   crossings += crossed;
+  // 4. subscriptions
+  const subd = subscribedRun(readFileSync(inp), c.set, cmds);
+  let subscribed = '';
+  if (subd) {
+    if (subd.steps !== native.steps || subd.runHash !== native.runHash)
+      fail(`${c.name}: the WASM subscription read ${subd.steps} steps, ${subd.runHash}; native ${show(native)}`);
+    else {
+      subscribedRuns++;
+      subscribed = '  subscription = native';
+    }
+  }
   const entry = {
     case: c.name,
     steps: native.steps,
@@ -143,7 +223,7 @@ for (const c of cases) {
   results.push(entry);
   console.log(
     `${c.name.padEnd(26)} ${((Date.now() - t0) / 1000).toFixed(2).padStart(7)}s  ${ok ? 'same' : 'DIFFERENT'}  ${show(native)}` +
-      `${entry.same_as_d0 ? '  (= D0)' : ''}  ${crossed} blob crossings`,
+      `${entry.same_as_d0 ? '  (= D0)' : ''}  ${crossed} blob crossings${subscribed}`,
   );
 }
 
@@ -162,6 +242,6 @@ if (update && !failures.length) {
   console.log(`wrote ${manifestPath} (${all.length} cases)`);
 }
 const n = results.length;
-console.log(`summary: ${n} cases, native = WASM on ${n - failures.filter((f) => /native .* WASM/.test(f)).length}; ${crossings} blob crossings matched; ${failures.length} failure(s)`);
+console.log(`summary: ${n} cases, native = WASM on ${n - failures.filter((f) => /native .* WASM/.test(f)).length}; ${crossings} blob crossings matched; ${subscribedRuns} subscribed WASM runs = native; ${failures.length} failure(s)`);
 console.log(failures.length ? 'FAIL' : 'PASS');
 process.exit(failures.length ? 1 : 0);

@@ -3,12 +3,12 @@
 A Rust rewrite of EPANET hydraulics for year-long, 1-second-step runs on 10k+ node networks with rules. Determinism comes first; speed second.
 
 ## Current work order
-**Phase 1 is complete** (`docs/PHASE1_PLAN.md`, M1–M10). **Integration layer, `docs/INTEGRATION.md`:** M11 (observers, commands, `hm-stream`) is done; **next: M12, the bindings** (`hm-capi`, `hm-py`, `hm-wasm`; gates in its §10). Progress is tracked in `docs/STATUS.md`. Plans and reviews are made in the claude.ai project; coding happens here.
+**Phase 1 is complete** (`docs/PHASE1_PLAN.md`, M1–M10). **Integration layer, `docs/INTEGRATION.md`:** M11 (observers, commands, `hm-stream`) and the M12 bindings (`hm-capi`, `hm-py`, `hm-wasm`; docs/BINDINGS.md) are done. **Next: finish M12 with metric units by default** (INTEGRATION.md §5a and its M12 unit gates; #24 was branched before that decision). After that the owner decides (the optional IPC server, the open points of INTEGRATION.md §11, or Phase 2). Progress is tracked in `docs/STATUS.md`. Plans and reviews are made in the claude.ai project; coding happens here.
 
 ## Start of every session (do this first)
 0. `git switch dev && git pull`, then create a work branch named per `docs/BRANCHING.md` (e.g. `feature/m1-workspace-scaffold`). **Never commit to `main` or `test`.**
 1. `tools/setup.sh`: fetches the pinned EPANET source and the networks, builds the oracle and `oracle-diff`, checks the toolchain, and confirms the reference reproduces. A fresh clone lacks all of these (they are gitignored). Exit 2 means this machine is not the reference platform, so D0 results from it don't count.
-2. Read `docs/STATUS.md` to see where work stands, then continue the next milestone (M12: `docs/INTEGRATION.md`).
+2. Read `docs/STATUS.md` to see where work stands, then continue with what the owner has scheduled next.
 3. Before the session ends: run `tools/check.sh` (all merge gates), update `docs/STATUS.md`, commit, **push the work branch**, and open a pull request into `dev` (or report the branch name). Cloud sessions don't keep unpushed work.
 
 ## Branches (full rules: `docs/BRANCHING.md`)

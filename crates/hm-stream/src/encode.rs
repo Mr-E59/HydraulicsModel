@@ -6,7 +6,7 @@
 //! | table | rows | columns |
 //! |---|---|---|
 //! | `steps` | one per snapshot | `seq`, `step`, `t`, `tstep`, `code`, `phase`, `skipped`, `events_dropped` |
-//! | `nodes`, `links`, `tanks`, `links_tanks`, `pumps` | the selected elements, EPANET order | `index` (EPANET's 1-based index), one column per field (`energy_*` for the 8 pump statistics) |
+//! | `nodes`, `links`, `tanks`, `links_tanks`, `pumps` | the selected elements, EPANET order | `index` (EPANET's 1-based index), one column per field (`energy`: the 8 pump statistics as a fixed-size list) |
 //! | `scalars` | one per snapshot | one column per scalar |
 //! | `events` | one per event | `t`, `kind`, `element`, `old`, `new`, `detail` |
 //! | `changes` | one per changed status or setting | `step`, `t`, `table`, `index`, `field`, `old`, `new` |
@@ -74,28 +74,54 @@ pub const STATUS_NAMES: [(u8, &str); 11] = [
     (10, "OVERFLOWING"),
 ];
 
-/// Output columns of field `f`: (name, sub-index) pairs.
-fn sub_columns(f: Field) -> Vec<(String, usize)> {
+/// Output columns of field `f`: (name, sub-index) pairs; `None` = all of
+/// an element's values as one fixed-size list (the pump energy statistics,
+/// which lie contiguously in the snapshot, so they export without a copy).
+fn sub_columns(f: Field) -> Vec<(String, Option<usize>)> {
+    let named = |names: &[&str]| names.iter().enumerate().map(|(i, n)| (n.to_string(), Some(i))).collect();
     match f {
-        Field::PumpEnergy => PUMP_ENERGY_FIELDS.iter().enumerate().map(|(i, n)| (format!("energy_{n}"), i)).collect(),
-        Field::IntScalars => scalar_names("IntScalars").iter().enumerate().map(|(i, n)| (n.to_string(), i)).collect(),
-        Field::SolverScalars => {
-            scalar_names("SolverScalars").iter().enumerate().map(|(i, n)| (n.to_string(), i)).collect()
-        }
-        Field::FlowBalance => scalar_names("FlowBalance").iter().enumerate().map(|(i, n)| (n.to_string(), i)).collect(),
-        _ => vec![(f.name().to_string(), 0)],
+        Field::PumpEnergy => vec![("energy".to_string(), None)],
+        Field::IntScalars => named(scalar_names("IntScalars")),
+        Field::SolverScalars => named(scalar_names("SolverScalars")),
+        Field::FlowBalance => named(scalar_names("FlowBalance")),
+        _ => vec![(f.name().to_string(), Some(0))],
     }
 }
 
-/// A table's layout: which snapshot columns feed it, and its schema.
+/// One output column of a table.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ColumnLayout {
+    /// The snapshot column it comes from.
+    pub snapshot_col: usize,
+    /// Values per element in that snapshot column.
+    pub width: usize,
+    /// `Some(k)`: the k-th value of each element (scalars: the k-th
+    /// scalar); `None`: all `width` values as a fixed-size list.
+    pub sub: Option<usize>,
+    /// The values' type.
+    pub kind: ValueKind,
+}
+
+/// A table's layout: the schema and where each column comes from. The
+/// zero-copy exports of hm-capi and hm-py build their arrays from it, so
+/// they have the same schemas as the encoder's batches.
+#[derive(Clone, Debug)]
+pub struct TableLayout {
+    /// Its domain (and so its name, [`Domain::name`]).
+    pub domain: Domain,
+    /// The Arrow schema ([`Layout::PerStep`] form for [`Encoder::layouts`]).
+    pub schema: SchemaRef,
+    /// The columns after `index` (none for scalars), in schema order.
+    pub columns: Vec<ColumnLayout>,
+    /// EPANET's 1-based index of each row (empty for scalars).
+    pub index: Vec<i32>,
+}
+
+/// A table with its batched-layout buffers.
 struct Table {
-    domain: Domain,
-    /// (snapshot column, width, sub-index, kind) per output column.
-    cols: Vec<(usize, usize, usize, ValueKind)>,
-    /// EPANET indices of the rows (1-based).
-    index: Vec<i32>,
-    schema: SchemaRef,
-    // batched layout buffers
+    layout: TableLayout,
+    /// The schema of the batched layout (with `step` and `t`).
+    batched_schema: SchemaRef,
     buf: Vec<Vec<f64>>,
     buf_index: Vec<i32>,
     buf_step: Vec<u64>,
@@ -130,6 +156,21 @@ fn data_type(k: ValueKind, p: Precision) -> DataType {
     }
 }
 
+/// The Arrow type of a column: its values' type, or a fixed-size list of
+/// `width` of them.
+pub fn column_type(c: &ColumnLayout, p: Precision) -> DataType {
+    match c.sub {
+        Some(_) => data_type(c.kind, p),
+        None => DataType::FixedSizeList(Arc::new(AField::new("item", data_type(c.kind, p), false)), c.width as i32),
+    }
+}
+
+/// Wrap `values` (`width` per row) as a fixed-size list array.
+fn list(values: ArrayRef, width: usize) -> Result<ArrayRef, ArrowError> {
+    let item = Arc::new(AField::new("item", values.data_type().clone(), false));
+    Ok(Arc::new(arrow_array::FixedSizeListArray::try_new(item, width as i32, values, None)?))
+}
+
 fn values(k: ValueKind, p: Precision, v: impl Iterator<Item = f64>) -> ArrayRef {
     match (k, p) {
         (ValueKind::Code, _) => Arc::new(UInt8Array::from_iter_values(v.map(|x| x as u8))),
@@ -149,7 +190,6 @@ fn selection_index(sel: &Selection, n: usize) -> Vec<i32> {
 impl Encoder {
     /// An encoder for snapshots of a subscription with `spec` on `m`.
     pub fn new(m: &Model, spec: &Spec, precision: Precision, layout: Layout) -> Encoder {
-        let batched = matches!(layout, Layout::Batched { .. });
         let mut tables = vec![];
         for d in TABLES {
             let fields: Vec<(usize, Field)> =
@@ -166,31 +206,40 @@ impl Encoder {
                 Domain::Scalar => vec![],
             };
             let mut afields = vec![];
-            if batched {
-                afields.push(AField::new("step", DataType::UInt64, false));
-                afields.push(AField::new("t", DataType::Int64, false));
-            }
             if d != Domain::Scalar {
                 afields.push(AField::new("index", DataType::Int32, false));
             }
-            let mut cols = vec![];
+            let mut columns = vec![];
             for (c, f) in fields {
                 for (name, sub) in sub_columns(f) {
-                    afields.push(AField::new(name, data_type(f.kind(), precision), false));
-                    cols.push((c, if d == Domain::Scalar { 1 } else { f.width() }, sub, f.kind()));
+                    let col = ColumnLayout {
+                        snapshot_col: c,
+                        width: if d == Domain::Scalar && sub.is_some() { 1 } else { f.width() },
+                        sub,
+                        kind: f.kind(),
+                    };
+                    let mut af = AField::new(name, column_type(&col, precision), false);
+                    if f == Field::PumpEnergy {
+                        let names = PUMP_ENERGY_FIELDS.join(",");
+                        af = af.with_metadata(HashMap::from([("item_names".to_string(), names)]));
+                    }
+                    afields.push(af);
+                    columns.push(col);
                 }
             }
-            let ncols = cols.len();
+            let ncols = columns.len();
             let meta: HashMap<String, String> = [
                 ("table".to_string(), d.name().to_string()),
                 ("units".to_string(), units_name(spec.units).to_string()),
             ]
             .into();
+            let schema = Arc::new(Schema::new(afields.clone()).with_metadata(meta.clone()));
+            let mut bf = vec![AField::new("step", DataType::UInt64, false), AField::new("t", DataType::Int64, false)];
+            bf.extend(afields);
+            let batched_schema = Arc::new(Schema::new(bf).with_metadata(meta));
             tables.push(Table {
-                domain: d,
-                cols,
-                index,
-                schema: Arc::new(Schema::new(afields).with_metadata(meta)),
+                layout: TableLayout { domain: d, schema, columns, index },
+                batched_schema,
                 buf: vec![vec![]; ncols],
                 buf_index: vec![],
                 buf_step: vec![],
@@ -241,9 +290,18 @@ impl Encoder {
         Encoder { precision, layout, tables, steps_schema, events_schema, changes_schema, change_cols, prev }
     }
 
-    /// The schema of an element table, if the subscription has one.
+    /// The schema of an element table, if the subscription has one (in
+    /// the encoder's layout).
     pub fn schema(&self, d: Domain) -> Option<SchemaRef> {
-        self.tables.iter().find(|t| t.domain == d).map(|t| t.schema.clone())
+        self.tables.iter().find(|t| t.layout.domain == d).map(|t| match self.layout {
+            Layout::PerStep => t.layout.schema.clone(),
+            Layout::Batched { .. } => t.batched_schema.clone(),
+        })
+    }
+
+    /// The element tables' layouts ([`Layout::PerStep`] schemas).
+    pub fn layouts(&self) -> impl Iterator<Item = &TableLayout> {
+        self.tables.iter().map(|t| &t.layout)
     }
 
     /// The `steps` table's schema.
@@ -342,37 +400,39 @@ impl Encoder {
         match self.layout {
             Layout::PerStep => {
                 for t in &self.tables {
+                    let l = &t.layout;
                     let mut arrays: Vec<ArrayRef> = vec![];
-                    if t.domain != Domain::Scalar {
-                        arrays.push(Arc::new(Int32Array::from(t.index.clone())));
+                    if l.domain != Domain::Scalar {
+                        arrays.push(Arc::new(Int32Array::from(l.index.clone())));
                     }
-                    for &(c, w, sub, k) in &t.cols {
-                        let col = s.column(c);
-                        if t.domain == Domain::Scalar {
-                            arrays.push(values(k, p, std::iter::once(col[sub])));
-                        } else {
-                            arrays.push(values(k, p, col.iter().skip(sub).step_by(w).copied()));
-                        }
+                    for c in &l.columns {
+                        let col = s.column(c.snapshot_col);
+                        arrays.push(match c.sub {
+                            None => list(values(c.kind, p, col.iter().copied()), c.width)?,
+                            Some(k) if l.domain == Domain::Scalar => values(c.kind, p, std::iter::once(col[k])),
+                            Some(k) => values(c.kind, p, col.iter().skip(k).step_by(c.width).copied()),
+                        });
                     }
-                    out.push((t.domain, RecordBatch::try_new(t.schema.clone(), arrays)?));
+                    out.push((l.domain, RecordBatch::try_new(l.schema.clone(), arrays)?));
                 }
             }
             Layout::Batched { max_rows } => {
                 for t in &mut self.tables {
-                    let rows = if t.domain == Domain::Scalar { 1 } else { t.index.len() };
-                    for (j, &(c, w, sub, _)) in t.cols.iter().enumerate() {
-                        let col = s.column(c);
-                        if t.domain == Domain::Scalar {
-                            t.buf[j].push(col[sub]);
-                        } else {
-                            t.buf[j].extend(col.iter().skip(sub).step_by(w));
+                    let l = &t.layout;
+                    let rows = if l.domain == Domain::Scalar { 1 } else { l.index.len() };
+                    for (j, c) in l.columns.iter().enumerate() {
+                        let col = s.column(c.snapshot_col);
+                        match c.sub {
+                            None => t.buf[j].extend_from_slice(col),
+                            Some(k) if l.domain == Domain::Scalar => t.buf[j].push(col[k]),
+                            Some(k) => t.buf[j].extend(col.iter().skip(k).step_by(c.width)),
                         }
                     }
-                    t.buf_index.extend_from_slice(&t.index);
+                    t.buf_index.extend_from_slice(&l.index);
                     t.buf_step.extend(std::iter::repeat_n(s.step, rows));
                     t.buf_t.extend(std::iter::repeat_n(s.t, rows));
                     if t.buf_step.len() >= max_rows {
-                        out.push((t.domain, flush_table(t, p)?));
+                        out.push((t.layout.domain, flush_table(t, p)?));
                     }
                 }
             }
@@ -386,7 +446,7 @@ impl Encoder {
         let mut out = vec![];
         for t in &mut self.tables {
             if !t.buf_step.is_empty() {
-                out.push((t.domain, flush_table(t, p)?));
+                out.push((t.layout.domain, flush_table(t, p)?));
             }
         }
         Ok(out)
@@ -399,14 +459,15 @@ fn flush_table(t: &mut Table, p: Precision) -> Result<RecordBatch, ArrowError> {
         Arc::new(Int64Array::from(std::mem::take(&mut t.buf_t))),
     ];
     let idx = std::mem::take(&mut t.buf_index);
-    if t.domain != Domain::Scalar {
+    if t.layout.domain != Domain::Scalar {
         arrays.push(Arc::new(Int32Array::from(idx)));
     }
-    for (j, &(_, _, _, k)) in t.cols.iter().enumerate() {
+    for (j, c) in t.layout.columns.iter().enumerate() {
         let v = std::mem::take(&mut t.buf[j]);
-        arrays.push(values(k, p, v.into_iter()));
+        let a = values(c.kind, p, v.into_iter());
+        arrays.push(if c.sub.is_none() { list(a, c.width)? } else { a });
     }
-    RecordBatch::try_new(t.schema.clone(), arrays)
+    RecordBatch::try_new(t.batched_schema.clone(), arrays)
 }
 
 fn units_name(u: Units) -> &'static str {

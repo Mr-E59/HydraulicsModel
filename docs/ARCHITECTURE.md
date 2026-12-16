@@ -13,8 +13,10 @@ docs/PHASE1_PLAN.md §1 is the plan; this is what exists. hm is a Rust port of E
 | `hm-output` | EPANET's `.out` (`output.c`) and `.rpt` (`report.c`), written as the run goes, to any `Write + Seek`. | none |
 | `hm-run` | The engine driver: imports with the oracle's `--set` overrides, runs, and streams the dump loop (`Dumper`), with pause/resume. | none |
 | `hm-stream` | Watching a run (M11): subscriptions, preallocated snapshot rings (display = pull, record = lossless), Arrow encoding (record batches, catalog, IPC streams), the `.eor` recorder. The pinned Arrow crates live here only. | threads, clock; no files |
+| `hm-capi` | The public C API (M12): `include/hm.h`, `cdylib`/`staticlib`; its Rust layer (session, zero-copy Arrow export) is shared by hm-py (docs/BINDINGS.md). | files (`hm_open_file`), threads |
+| `hm-py` | The Python package `hm` (M12): PyO3, `abi3`, Arrow PyCapsule Interface and buffer protocol; no NumPy. | threads |
 | `hm-cli` | The `hm` command: `dump`, `run`/`resume`, `replay`, `check`, `bench`, `model-dump`. Files, timing, the corpus gates. | yes |
-| `hm-wasm` | The WASM API (`Session`): exports with no imports and no `unsafe` blocks (docs/WASM_API.md). | none |
+| `hm-wasm` | The WASM API (`Session`): exports with no imports and no `unsafe` blocks (docs/WASM_API.md); subscriptions as `Float64Array` views (M12). | none |
 | `tools/oracle-diff` | Compares two `.eor` dumps and finds the first divergence. | yes |
 
 The C side is `oracle/`: the pinned EPANET library with fixed flags, plus three harnesses:
@@ -69,6 +71,7 @@ The floating-point operation order is EPANET's wherever a value is exported or d
 | `.out`, `.rpt` | `hm-output` | `epanet-oracle --epanet-files` | `hm check --epanet-files` |
 | state blob | `State::save` | resumed run = uninterrupted run | `hm check --resume`, `tests/state_blob.rs` |
 | recorded stream (`hm-stream`) | `--observe` | the manifest's run hashes, rebuilt from the stream | `hm check --observe` |
+| bindings (M12) | C example, Python package, WASM subscriptions | the manifest's run hashes; the full dump; native portable | `tests/c_example.rs`, `tools/py_matrix.sh`, `portable_check.mjs` |
 | commanded runs | `--commands` | `epanet-oracle --commands` (`EN_set*`) | `hm check` (commanded cases), `tests/command_fuzz.rs` |
 | portable mode | `SoftLibm`, native and WASM | `results/manifest-portable.json` | `tools/wasm/portable_check.mjs` |
 

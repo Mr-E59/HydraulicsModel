@@ -428,9 +428,12 @@ pub fn format_record(m: &Model, r: &CommandRecord) -> String {
     format!("{} {} {} {} {}", step, r.t, r.client, r.cmd.keyword(), body)
 }
 
+/// The first line of every log [`format_log`] writes.
+pub const LOG_HEADER: &str = "# hm command log v1: STEP TIME CLIENT KIND ID [INDEX] VALUE [VALUE]\n";
+
 /// A whole log as text, one record per line, after a header line.
 pub fn format_log(m: &Model, log: &[CommandRecord]) -> String {
-    let mut s = String::from("# hm command log v1: STEP TIME CLIENT KIND ID [INDEX] VALUE [VALUE]\n");
+    let mut s = String::from(LOG_HEADER);
     for r in log {
         s.push_str(&format_record(m, r));
         s.push('\n');

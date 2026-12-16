@@ -18,6 +18,11 @@
 # The portable gate (M8) runs every case of the tier in the portable mode,
 # natively and as WASM under node, and moves state blobs both ways between
 # them; both must give results/manifest-portable.json. It needs node (18+).
+# Since M12 it also reads every case through a WASM subscription
+# (Float64Array views) and requires native portable's run hash.
+#
+# The C API's example program (M12) runs in `cargo test`
+# (crates/hm-capi/tests/c_example.rs; needs a C compiler).
 #
 # Exit 0 only if every step passes. hm check fails only on regressions against
 # results/d0-baseline.json (cases that matched before must still match).
@@ -54,7 +59,10 @@ portable_gate() {
   command -v node >/dev/null || { echo "node not found: the portable gate runs the WASM build under node"; return 1; }
   cargo build -q --release --target wasm32-unknown-unknown -p hm-wasm && node tools/wasm/portable_check.mjs --tier "$TIER"
 }
-step "portable: native = WASM ($TIER)" portable_gate
+step "portable: native = WASM ($TIER), subscriptions included" portable_gate
+# M12: one abi3 wheel tested with NumPy 1.26, NumPy 2.x and no NumPy
+# (needs uv and PyPI; docs/BINDINGS.md)
+step "Python package matrix (NumPy 1.26, 2.x, none)" tools/py_matrix.sh
 
 printf '\n== Summary\n'
 printf '%s\n' "${results[@]}"

@@ -3,7 +3,7 @@
 
 use crate::events::{DEFAULT_EVENT_MASK, event_row};
 use crate::field::{Domain, Field, Units, domain_len, fill};
-use crate::ring::{Acquire, Delivery, Reader, Ring, Snapshot};
+use crate::ring::{Acquire, Delivery, Reader, Ring};
 use hm_core::{EventView, ObserverId, Simulation, StepObserver, StepPhase, StepView};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -129,6 +129,10 @@ impl Subscription {
         if let Rate::EverySteps(0) = spec.rate {
             return Err("rate: every 0 steps".into());
         }
+        // wasm32-unknown-unknown has no clock: `Instant::now` would panic
+        if cfg!(target_arch = "wasm32") && matches!(spec.rate, Rate::MaxPerSecond(_)) {
+            return Err("rate: frames per wall-clock second needs a clock, which WASM does not have".into());
+        }
         let min_wall = match spec.rate {
             Rate::MaxPerSecond(f) if f > 0.0 => Duration::from_secs_f64(1.0 / f),
             Rate::MaxPerSecond(_) => return Err("rate: frames per second must be positive".into()),
@@ -137,7 +141,7 @@ impl Subscription {
         let lens: Vec<usize> = spec.fields.iter().map(|&f| column_len(m, &spec, f)).collect();
         let max_events = if spec.event_mask == 0 { 0 } else { spec.max_events };
         let fields = spec.fields.clone();
-        let ring = Arc::new(Ring::new(spec.slots, spec.delivery, || Snapshot::new(&fields, &lens, max_events)));
+        let ring = Arc::new(Ring::new(spec.slots, spec.delivery, &fields, &lens, max_events));
         let reader = Reader { ring: ring.clone() };
         let sub = Subscription {
             ring,

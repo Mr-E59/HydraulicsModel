@@ -8,6 +8,14 @@
 //! (`hm-run`'s dump loop over `hm_core::Simulation`), so it produces the
 //! same `.eor` records and run hash as a native `hm dump --mode portable`,
 //! and its state blobs are interchangeable with `hm run` / `hm resume`.
+//!
+//! Subscriptions (M12): [`Session::subscribe`] takes the JSON spec of
+//! docs/BINDINGS.md. WASM has one thread, so the session itself takes each
+//! step's snapshot from the ring right after the step and keeps it until
+//! the next one; the host reads its fields as `Float64Array` views straight
+//! over the ring slots in WASM memory (no copy), or as Arrow IPC bytes for
+//! `apache-arrow` JS (a copy). Delivery is always `record`, and rates in
+//! frames per wall-clock second are refused (no clock in WASM).
 #![deny(unsafe_code)]
 
 pub mod abi;
@@ -17,6 +25,17 @@ use hm_core::state::blob::model_hash;
 use hm_oracle_format::{ArrayData, Build, EndRecord, Level, Resume, StepArray, StepInfo};
 use hm_run::dump::{DumpOptions, DumpSource, Dumper, chain_ext, parse_chain_ext};
 use hm_run::engine;
+use hm_stream::encode::{Encoder, IpcStream, Layout, Precision};
+use hm_stream::{Delivery, HeldSnapshot, Reader};
+
+/// A subscription of a WASM session.
+struct WasmSub {
+    id: hm_core::ObserverId,
+    reader: Reader,
+    encoder: Encoder,
+    /// The snapshot of the last step, if the subscription took one.
+    current: Option<HeldSnapshot>,
+}
 
 /// Engine version, for the host page to display.
 pub fn version() -> &'static str {
@@ -63,6 +82,7 @@ pub struct Session {
     model_hash: Option<u64>,
     heads: Vec<f64>,
     flows: Vec<f64>,
+    subs: Vec<Option<WasmSub>>,
 }
 
 fn copy(a: ArrayData<'_>, to: &mut Vec<f64>) {
@@ -101,7 +121,7 @@ impl Session {
             ..Default::default()
         };
         let dumper = Dumper::new(src.as_ref(), &opts, Vec::new()).map_err(|e| e.to_string())?;
-        Ok(Session { src, opts, dumper, model_hash, heads: vec![], flows: vec![] })
+        Ok(Session { src, opts, dumper, model_hash, heads: vec![], flows: vec![], subs: vec![] })
     }
 
     /// The model hash a state blob must carry (None if the input failed).
@@ -123,7 +143,69 @@ impl Session {
             copy(s.step_array(StepArray::NodeHead), heads);
             copy(s.step_array(StepArray::LinkFlow), flows);
         });
-        r.map(|o| o.map(Step::from)).map_err(|e| e.to_string())
+        let r = r.map(|o| o.map(Step::from)).map_err(|e| e.to_string())?;
+        // each subscription takes this step's snapshot (if any) and lets
+        // the previous one go; the ring never fills, so the engine never
+        // waits (it could not: WASM has one thread)
+        for sub in self.subs.iter_mut().flatten() {
+            sub.current = None;
+            sub.current = sub.reader.try_next_owned();
+        }
+        Ok(r)
+    }
+
+    /// Subscribe with a JSON spec (docs/BINDINGS.md): delivery is always
+    /// `record`. Returns the subscription's number.
+    pub fn subscribe(&mut self, json: &str) -> Result<u32, String> {
+        let sim = self.src.simulation_mut().ok_or("the model did not open: no run")?;
+        let mut spec = hm_stream::spec::spec_from_json(sim.model(), json)?;
+        spec.delivery = Delivery::Record;
+        spec.slots = spec.slots.max(3);
+        let encoder = Encoder::new(sim.model(), &spec, Precision::F64, Layout::PerStep);
+        let (id, reader) = hm_stream::subscribe(sim, spec)?;
+        self.subs.push(Some(WasmSub { id, reader, encoder, current: None }));
+        Ok((self.subs.len() - 1) as u32)
+    }
+
+    /// End a subscription.
+    pub fn unsubscribe(&mut self, k: u32) -> Result<(), String> {
+        let sub = self.subs.get_mut(k as usize).and_then(Option::take).ok_or("no such subscription")?;
+        if let Some(sim) = self.src.simulation_mut() {
+            drop(sim.detach(sub.id));
+        }
+        Ok(())
+    }
+
+    fn sub(&self, k: u32) -> Result<&WasmSub, String> {
+        self.subs.get(k as usize).and_then(Option::as_ref).ok_or_else(|| "no such subscription".into())
+    }
+
+    /// The snapshot the last step gave subscription `k`, if any.
+    pub fn frame(&self, k: u32) -> Result<Option<&HeldSnapshot>, String> {
+        Ok(self.sub(k)?.current.as_ref())
+    }
+
+    /// The subscribed field names, in column order.
+    pub fn sub_fields(&self, k: u32) -> Result<Vec<&'static str>, String> {
+        Ok(self.sub(k)?.reader.fields().iter().map(|f| f.name()).collect())
+    }
+
+    /// Table `table` of the current frame as an Arrow IPC stream (schema,
+    /// one batch, end marker), for `apache-arrow` JS. A copy.
+    pub fn frame_ipc(&mut self, k: u32, table: &str) -> Result<Vec<u8>, String> {
+        let sub = self.subs.get_mut(k as usize).and_then(Option::as_mut).ok_or("no such subscription")?;
+        let d = hm_stream::encode::TABLES
+            .into_iter()
+            .find(|d| d.name() == table)
+            .ok_or_else(|| format!("unknown table {table:?}"))?;
+        let schema = sub.encoder.schema(d).ok_or_else(|| format!("the subscription has no {table} table"))?;
+        let snap = sub.current.as_ref().ok_or("no frame")?;
+        let enc = &mut sub.encoder;
+        let batches = snap.with(|s| enc.encode(s)).map_err(|e| e.to_string())?;
+        let b = batches.into_iter().find(|(x, _)| *x == d).ok_or("no batch")?.1;
+        let mut st = IpcStream::new(&schema).map_err(|e| e.to_string())?;
+        st.write(&b).map_err(|e| e.to_string())?;
+        st.finish().map_err(|e| e.to_string())
     }
 
     /// True once the run has ended.

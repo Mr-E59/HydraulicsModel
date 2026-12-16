@@ -49,6 +49,7 @@ Functions that return `i32` give -1 on failure, and `hm_error` then puts the mes
 
 | export | |
 |---|---|
+| `hm_subscribe(len)`, `hm_unsubscribe(k)`, `hm_sub_fields(k)`, `hm_sub_frame(k)`, `hm_sub_ptr(k, i)`, `hm_sub_len(k, i)`, `hm_sub_ipc(k, len)` | Subscriptions (M12): a JSON spec in the input buffer; after each step, the frame's fields as f64 arrays in WASM memory (pointer and length), or one table as Arrow IPC bytes. `hm.subscribe(spec)` in `hm.mjs` wraps them (docs/BINDINGS.md). |
 | `hm_load(text_len, level)` | The input buffer holds the `.inp` text, then settings one per line, then optionally a line `--commands` and a command log (docs/COMMANDS.md; `hm.load(inp, settings, level, commandsText)` in `hm.mjs`). `level`: 0 = hashes, 1 = full arrays. |
 | `hm_open_error()`, `hm_model_hash()` | EPANET's open/set-up error (0 if none), and the model hash a blob must carry. |
 | `hm_step()` | 1 = a step ran, 0 = the run had ended. Then `hm_step_t()`, `hm_step_tstep()` (i64), `hm_step_run_code()`. |

@@ -188,6 +188,11 @@ impl Simulation {
         Some(self.observers.remove(i).1)
     }
 
+    /// Detach every observer and hand them back.
+    pub fn detach_all(&mut self) -> Vec<Box<dyn StepObserver>> {
+        self.observers.drain(..).map(|(_, o)| o).collect()
+    }
+
     fn notify(&mut self, phase: StepPhase, step: u64, t: i64, tstep: i64, code: i32) {
         if self.observers.is_empty() {
             return;
