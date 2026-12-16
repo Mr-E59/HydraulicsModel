@@ -107,7 +107,7 @@ Units live in three places. Only the third changes:
 |---|---|
 | flow, demand, emitter flow, leakage | L/s |
 | head, elevation, length, tank level | m |
-| pressure | m (of water; the pinned EPANET has no kPa option) |
+| pressure | m (of water, as EPANET's SI default). EPANET also offers kPa and bar (`KPAperPSI`; corpus networks use both): offering them as metric pressure options is a small follow-up |
 | diameter | mm |
 | velocity | m/s |
 | head loss | m per 1000 m (pipes); m (pumps and valves) |
@@ -189,6 +189,31 @@ Units live in three places. Only the third changes:
   - commands given in metric are logged in model units, and the log replays bit-exactly through `hm replay` and the oracle;
   - the conversion happens while the engine fills the slot (one multiply per value), so slots stay exportable without a copy, and the M11 overhead budget still holds (≤ 3% record, ≤ 1% display, BWSN2).
 
+**M13: IPC server (`plugins/hm-serve`; owner, 16 Dec 2026).** Why: every language the owner wants to support would otherwise need its own native binding. IPC gives them all one route that needs nothing compiled against hm. The C API and the Python binding stay for in-process use (per-step controllers, notebooks, zero copy). It is built **only on the public C API**, outside the core (§11 has the original sketch). Design rules:
+- **Few round trips.** A local round trip costs about 37 µs (measured 16 Dec), against 0.05 µs in process. So the protocol has `run_until`, `step {n}`, commands sent ahead with the step or time they apply at, and server-side subscriptions, all streaming without a request per step.
+- **Commands stay replayable.** They are applied at step boundaries and logged exactly as in M11, whichever client sent them. A session's log replays bit for bit through `hm replay` and the oracle.
+- **Transports, first:**
+  - WebSocket: browsers, plus a client library in nearly every language;
+  - Unix domain socket (Linux, WSL);
+  - Windows named pipe.
+
+  TCP on localhost comes with the WebSocket. A shared-memory ring for heavy same-machine streaming is later and optional.
+- **Example clients:** a pure-Python client (socket + PyArrow, nothing compiled) and a minimal browser page (`apache-arrow` JS) showing live values. Other languages (C#, Java, Go, …) need only a socket, JSON and their Arrow library; examples for them come when asked for.
+- **Units:** sessions default to metric, as on every interface (§5a).
+
+Gates:
+- **The protocol works on every transport:**
+  - open, run, `run_until`, `step`, pause and resume;
+  - commands ahead and immediate;
+  - subscribe and unsubscribe;
+  - save and restore over IPC;
+  - two clients at once;
+  - a client killed mid-stream doesn't stop or stall the run.
+- **The values received over IPC equal the in-process recording bit for bit** (`internal` units), and their run hash equals the manifest's.
+- **Commanded sessions over IPC:** the session log replays through `hm replay` and the oracle to the same run hash.
+- **A slow display client costs the engine ≤ 1%** on BWSN2; a `record` client may slow it, as in M11.
+- **The pure-Python client runs with no compiled extension.** The browser page runs against `hm serve` in a headless browser test.
+
 ### M11 as built (14 Dec 2026)
 
 Status and gates: docs/STATUS.md. Details: docs/COMMANDS.md (commands, log, replay, oracle), docs/BENCHMARKS.md (overhead), docs/STATE_FORMAT.md (the log in the blob). Where the build refines the design above:
@@ -227,10 +252,10 @@ Reference: docs/BINDINGS.md "Units" and "Kept snapshots". Where the build refine
 
 ## 11. Out of scope for the core, and open points
 
-- **Not in M11–M12:** an IPC server, a plugin loader, a controller SDK, UIs. They can all be built on the C API. **Allowed later, if wanted: the IPC server only,** in `plugins/hm-serve` (same repo), using only the public C API. Nothing else is planned; in real-world use, others build such components as separate projects.
-- **For reference, the IPC server as sketched on 10–11 Dec:**
+- **Not in the core:** a plugin loader, a controller SDK, UIs. They can all be built on the C API, and in real-world use others build such components as separate projects. **The IPC server is scheduled as M13** (§10), in `plugins/hm-serve`, on the public C API only.
+- **The IPC server as sketched on 10–11 Dec (M13 builds on this):**
 
-**`hm serve` (allowed in `plugins/hm-serve`; optional, not scheduled):**
+**`hm serve` (`plugins/hm-serve`, M13):**
 - **Control channel:** JSON messages with request ids and replies: `open`, `run`, `pause`, `resume`, `step {n}`, `run_until {t}`, `set_pacing`, `subscribe`, `unsubscribe`, `command`, `save_state`, `restore_state`, `close`.
 - **Data channel:** one Arrow IPC stream per subscription.
 - **Transports:**
