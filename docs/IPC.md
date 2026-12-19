@@ -1,6 +1,6 @@
 # The IPC server: `hm-serve` (M13)
 
-> **Experimental** (owner, 19 Dec 2026). `hm-serve` works and passes its gates, but its design is under review: the protocol, the transports and the multi-client model may change or be removed without notice, and it is not covered by release guarantees. For stable use, call hm in-process through the C API, Python or WASM (docs/BINDINGS.md). On hold until the review: a simplification to one client over stdin/stdout, and any HTTP or cloud component (`hm-http`). The WebSocket server as built stays in history at f3331ff.
+> **Experimental** (owner, 19 Dec 2026). `hm-serve` works and passes its gates, but its design is under review: the protocol, the transports and the multi-client model may change or be removed without notice, and it is not covered by release guarantees. For stable use, call hm in-process through the C API, Python or WASM (docs/BINDINGS.md). On hold until the review: any HTTP or cloud component (`hm-http`). A separate, simpler process interface is planned as M14: `hm-ipc` in `plugins/hm-ipc`, one client over stdin/stdout, beside this server.
 
 docs/INTEGRATION.md §10 (M13) and §11 are the design; this is the protocol as built. The server lives in `plugins/hm-serve` and drives the engine **only through the public C API** (`hm.h`: the `hm_*` functions and the Arrow C Data Interface). `plugins/hm-serve/tests/c_api_only.rs` checks this. Any language that has a socket, JSON and an Arrow library can run hm through it without anything compiled against hm.
 
