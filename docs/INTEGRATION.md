@@ -252,7 +252,7 @@ Reference: docs/BINDINGS.md "Units" and "Kept snapshots". Where the build refine
 
 ### M13 as built (16 Dec 2026)
 
-**Experimental (owner, 19 Dec 2026):** `hm-serve` is frozen as built and its design will be reviewed later; it is not covered by release guarantees. On hold for that review: a stdio-only, one-client simplification and any HTTP/cloud component (`hm-http`).
+**Experimental (owner, 19 Dec 2026):** `hm-serve` is frozen as built and its design will be reviewed later; it is not covered by release guarantees. On hold for that review: any HTTP/cloud component (`hm-http`). Planned beside it as **M14** (owner, 19 Dec 2026): `hm-ipc` in `plugins/hm-ipc`, one client per process over stdin/stdout, after v0.13.0.
 
 Reference: docs/IPC.md. Where the build refines the design above:
 
