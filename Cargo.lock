@@ -407,7 +407,7 @@ checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 
 [[package]]
 name = "hm-capi"
-version = "0.1.0"
+version = "0.13.0"
 dependencies = [
  "arrow-array",
  "arrow-buffer",
@@ -422,7 +422,7 @@ dependencies = [
 
 [[package]]
 name = "hm-cli"
-version = "0.1.0"
+version = "0.13.0"
 dependencies = [
  "hm-capi",
  "hm-core",
@@ -438,14 +438,14 @@ dependencies = [
 
 [[package]]
 name = "hm-core"
-version = "0.1.0"
+version = "0.13.0"
 dependencies = [
  "hm-math",
 ]
 
 [[package]]
 name = "hm-inp"
-version = "0.1.0"
+version = "0.13.0"
 dependencies = [
  "hm-core",
  "hm-math",
@@ -453,14 +453,14 @@ dependencies = [
 
 [[package]]
 name = "hm-math"
-version = "0.1.0"
+version = "0.13.0"
 dependencies = [
  "libm",
 ]
 
 [[package]]
 name = "hm-oracle-format"
-version = "0.1.0"
+version = "0.13.0"
 dependencies = [
  "serde_json",
  "sha2",
@@ -468,7 +468,7 @@ dependencies = [
 
 [[package]]
 name = "hm-output"
-version = "0.1.0"
+version = "0.13.0"
 dependencies = [
  "hm-core",
  "hm-math",
@@ -476,7 +476,7 @@ dependencies = [
 
 [[package]]
 name = "hm-py"
-version = "0.1.0"
+version = "0.13.0"
 dependencies = [
  "arrow-array",
  "arrow-schema",
@@ -488,7 +488,7 @@ dependencies = [
 
 [[package]]
 name = "hm-run"
-version = "0.1.0"
+version = "0.13.0"
 dependencies = [
  "hm-core",
  "hm-inp",
@@ -497,7 +497,7 @@ dependencies = [
 
 [[package]]
 name = "hm-serve"
-version = "0.1.0"
+version = "0.13.0"
 dependencies = [
  "arrow-array",
  "arrow-ipc",
@@ -511,7 +511,7 @@ dependencies = [
 
 [[package]]
 name = "hm-stream"
-version = "0.1.0"
+version = "0.13.0"
 dependencies = [
  "arrow-array",
  "arrow-buffer",
@@ -526,7 +526,7 @@ dependencies = [
 
 [[package]]
 name = "hm-wasm"
-version = "0.1.0"
+version = "0.13.0"
 dependencies = [
  "hm-core",
  "hm-oracle-format",
@@ -680,7 +680,7 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
 name = "oracle-diff"
-version = "0.1.0"
+version = "0.13.0"
 dependencies = [
  "hm-oracle-format",
 ]

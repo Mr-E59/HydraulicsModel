@@ -27,7 +27,9 @@ program that records and also blocks elsewhere (on another connection, a
 sleep, user input) should either call :meth:`Client.pump` regularly or
 connect with ``background=True``: a thread of the client then reads the
 connection all the time, and ``on_batch``/``on_event`` callbacks run on that
-thread. Display subscriptions never hold the engine.
+thread, so they must not call ``request()`` on their own client (its reply
+could only arrive through the thread they block): use another client or a
+queue. Display subscriptions never hold the engine.
 """
 
 import base64

@@ -21,7 +21,7 @@ Little-endian throughout; floats are raw IEEE-754 bits (NaN payloads and the sig
 | magic | `HMSTATE\0` (8 bytes) |
 | `u32` | format version: 4. Version 1 (M7) hashed the model's `Debug` text; version 3 (M10) added the report options to the model, which changes every model hash; version 4 (M11) puts the command log at the start of the extension and hashes the model as imported (see "Commands"). |
 | `u8` | determinism mode: 0 = D0, 1 = portable |
-| `u32` + bytes | engine version, e.g. `hm-core 0.1.0 epanet 57d8bd8` |
+| `u32` + bytes | engine version, e.g. `hm-core 0.13.0 epanet 57d8bd8` |
 | `u64` | model hash of the model as imported, before any command (see below) |
 | `u32` × 4 | nodes, links, tanks, pumps |
 | `State` fields | in declaration order (below); each array as `u32` length + elements |
