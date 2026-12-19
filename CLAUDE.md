@@ -3,7 +3,7 @@
 A Rust rewrite of EPANET hydraulics for year-long, 1-second-step runs on 10k+ node networks with rules. Determinism comes first; speed second.
 
 ## Current work order
-**Phase 1 is complete** (`docs/PHASE1_PLAN.md`, M1–M10). **Integration layer, `docs/INTEGRATION.md`:** M11 (observers, commands, `hm-stream`) and M12 (bindings `hm-capi`, `hm-py`, `hm-wasm` with metric units by default; docs/BINDINGS.md) are done, and so is M13, the IPC server `hm-serve` in `plugins/hm-serve` (docs/IPC.md). **Next: the owner decides** (INTEGRATION.md §11 open points, or Phase 2). Progress is tracked in `docs/STATUS.md`. Plans and reviews are made in the claude.ai project; coding happens here.
+**Phase 1 is complete** (`docs/PHASE1_PLAN.md`, M1–M10). **Integration layer, `docs/INTEGRATION.md`:** M11 (observers, commands, `hm-stream`) and M12 (bindings `hm-capi`, `hm-py`, `hm-wasm` with metric units by default; docs/BINDINGS.md) are done, and so is M13, the IPC server `hm-serve` in `plugins/hm-serve` (docs/IPC.md), which is **experimental** (owner, 19 Dec 2026): frozen as built, not covered by release guarantees, its design to be reviewed later. **Next: release prep for v0.13.0**; then the owner decides (INTEGRATION.md §11 open points, the `hm-serve` review, or Phase 2). Progress is tracked in `docs/STATUS.md`. Plans and reviews are made in the claude.ai project; coding happens here.
 
 ## Start of every session (do this first)
 0. `git switch dev && git pull`, then create a work branch named per `docs/BRANCHING.md` (e.g. `feature/m1-workspace-scaffold`). **Never commit to `main` or `test`.**
@@ -56,6 +56,7 @@ A Rust rewrite of EPANET hydraulics for year-long, 1-second-step runs on 10k+ no
 - Commands (EPANET `EN_set*` equivalents) act only between steps (after `next_h`, before `run_h`) and are recorded with their time. A replayed command log reproduces the run bit for bit, and commanded runs are checked against the oracle applying the same `EN_set*` calls.
 - `hm-core` gets no Arrow, threads, sockets, files or Python. Streaming lives in `hm-stream`; bindings in `hm-capi`, `hm-py`, `hm-wasm`.
 - Scope: the core provides the interface only (M11–M12). The one component on top is the IPC server (M13, owner 16 Dec 2026): it lives in `plugins/hm-serve` and uses only the public C API, never core internals. Nothing more: no plugin loader, controller SDK or UI.
+- `hm-serve` is **experimental and frozen** (owner, 19 Dec 2026): keep its gates passing and fix real bugs, but make no new features or redesigns until the owner's review. On hold for that review: the stdio-only, one-client simplification and any HTTP/cloud component (`hm-http`). Its protocol may change without notice; the README and docs/IPC.md say so.
 - Results travel as Apache Arrow columnar data (record batches, IPC stream, C Data/Stream Interface). Control messages are JSON. Never format result values as text on the data path, and never call across a language boundary once per element: hand over whole arrays.
 - Snapshot buffers are preallocated when a subscription is created: still no allocation per step. Readers only read finished snapshots. A display subscriber drops frames; only a `record` subscriber may make the engine wait.
 - Public order is EPANET's input order and IDs, whatever the internal storage order.

@@ -252,6 +252,8 @@ Reference: docs/BINDINGS.md "Units" and "Kept snapshots". Where the build refine
 
 ### M13 as built (16 Dec 2026)
 
+**Experimental (owner, 19 Dec 2026):** `hm-serve` is frozen as built and its design will be reviewed later; it is not covered by release guarantees. On hold for that review: a stdio-only, one-client simplification and any HTTP/cloud component (`hm-http`).
+
 Reference: docs/IPC.md. Where the build refines the design above:
 
 - **A binary, not a subcommand:** the server is `hm-serve` (`plugins/hm-serve`), so the core CLI does not depend on the plugin. Its only hm dependency is hm-capi, and it calls only the `hm_*` functions of `hm.h` (checked by `tests/c_api_only.rs`). Two small C API additions came with it: `hm_step_index` and `hm_is_done`, and `hm_snapshot_table` now accepts a NULL schema, so a reader that kept a table's schema imports only the array each step.
@@ -273,7 +275,7 @@ Reference: docs/IPC.md. Where the build refines the design above:
 
 ## 11. Out of scope for the core, and open points
 
-- **Not in the core:** a plugin loader, a controller SDK, UIs. They can all be built on the C API, and in real-world use others build such components as separate projects. **The IPC server is scheduled as M13** (§10), in `plugins/hm-serve`, on the public C API only.
+- **Not in the core:** a plugin loader, a controller SDK, UIs. They can all be built on the C API, and in real-world use others build such components as separate projects. **The IPC server is M13** (§10), in `plugins/hm-serve`, on the public C API only; **experimental** since 19 Dec 2026, its design to be reviewed by the owner.
 - **The IPC server as sketched on 10–11 Dec (M13 builds on this):**
 
 **`hm serve` (`plugins/hm-serve`, M13):**
