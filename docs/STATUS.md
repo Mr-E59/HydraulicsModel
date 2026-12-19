@@ -20,6 +20,7 @@ Update this file in every milestone PR or commit series. Newest first in the log
 | M11: observers and commands | **done** on `feature/m11-observers-commands` (14 Dec 2026), PR into `dev` | met: `hm check --tier full --resume --epanet-files --observe` 63/63 and 291 resumed runs, every run also recorded through hm-stream with the manifest's hashes; the stream equals the `--level full` dump byte for byte on 44 quick cases (`tests/stream_equals_dump.rs`); no allocation per step with a record and a display subscription attached; overhead on BWSN2 +1.76% (record) and +0.89% (display), paired measurement (docs/BENCHMARKS.md); 7 commanded cases bit-identical to `epanet-oracle --commands` (`EN_set*`), codes included, on every reference build variant, and native portable = WASM on them; 6,000 random networks × 3 random command scripts agree with the oracle (docs/COMMANDS.md) |
 | M12: bindings (C, Python, WASM) | **done**: bindings (PR #24, 16 Dec 2026); metric units by default, stall detection and callback draining on `feature/m12-metric-units` (16 Dec 2026), PR into `dev` | met (units, §10): metric is the default in C, Python, WASM and `hm summary`, and the catalog says so; metric = internal × EPANET's constant bit for bit (24,994 values, US and SI, L/s, m³/h, ML/d; every WASM frame of 44 cases); `model` = the oracle's `EN_get*` bit for bit (56,522 values, 7 cases); commands given in metric are logged in model units and replay bit for bit through `hm replay` and the oracle (4 commanded cases, also from Python); overhead in metric +2.22% record, +0.99% display (BWSN2). Bindings: the example C program receives every step of all 46 quick-tier cases (commanded ones through `hm_command`) and gives the manifest's run hashes, and its arrays equal the full dump byte for byte (`tests/c_example.rs`); one abi3 wheel passes with NumPy 1.26, NumPy 2.5 and without NumPy (`tools/py_matrix.sh`): callbacks receive every step, NumPy/PyArrow/Polars/pandas read columns without a copy (memory addresses checked), commands from Python give the manifest's hash and `hm replay` of the session's log the same; 44 WASM subscribed runs (`Float64Array` views; 59 in the full tier) give native portable's run hash (docs/BINDINGS.md); `tools/check.sh` passes, now with the Python matrix |
 | M13: IPC server (`plugins/hm-serve`) | **done, experimental** (owner, 19 Dec 2026: frozen as built, design review later), merged into `dev` (PRs #27 and #28, 16 Dec 2026) | met (docs/IPC.md, `tools/ipc_check.sh` in `tools/check.sh`): the protocol on WebSocket and Unix socket (open, step, run_until, pause/resume, pacing, run, subscribe/unsubscribe mid-run, commands immediate and queued ahead by step and by time, save/restore in the same and a new session, two clients across transports, a record or display client SIGKILLed mid-stream, and a display client that stops reading but stays connected, while the run goes on to the manifest's hash); all 46 quick-tier cases over each transport (internal units, every field, commanded cases' logs queued ahead) give the manifest's run hash from the IPC values, and their 15 `.eor` arrays equal the in-process C API recording byte for byte; metric commands over IPC replay through `hm replay` and the oracle to the session's hash; a slow display client subscribed to every field costs the engine +0.76% on BWSN2 (median of 5 paired runs, −0.88% to +0.99%; limit 1%; the same alternation without a subscription gives −0.02%); the pure-Python client loads no compiled extension; the browser page runs in headless Chromium and its decoded bytes equal Node's client's. Named pipe: compiled and linted for Windows only, not run (Linux sandbox) |
+| Release v0.13.0 (issue #44) | prepared on `chore/m13-release-prep` (19 Dec 2026), PR into `dev`; not tagged (the owner tags `v0.13.0` on `main`) | README rewritten for the current state, CHANGELOG.md (Keep a Changelog) with the 0.13.0 entry, version 0.13.0 in the workspace (every crate, the Python wheel, `hm version`, `hm_version()`, state blobs' engine string); `tools/check.sh` passes |
 
 ## D0 per case
 
@@ -65,6 +66,23 @@ The speed-up on the grid comes from one change that keeps the arrays identical: 
 
 ## Log
 
+- 2026-12-19: release prep for v0.13.0 on `chore/m13-release-prep` (issue #44):
+  - **README.md** rewritten for the current state:
+    - what hm is and the D0 guarantee;
+    - quick start (`tools/setup.sh`, `hm check`, `summary`, `run`/`resume`, `replay`, `dump`);
+    - the C API, Python and WASM, with links to the full docs;
+    - `hm-serve`, marked experimental;
+    - metric defaults;
+    - the reference platform and the determinism levels with their status;
+    - known limits and the repository layout.
+  - **CHANGELOG.md:** new, Keep a Changelog, with a 0.13.0 entry summarising Phase 0 and M1–M13 (`hm-serve` listed as experimental) and the known limitations.
+  - **Version 0.13.0:**
+    - Set in the workspace `Cargo.toml`. Every crate inherits it, and so do the Python wheel (`dynamic` version from Cargo), `hm version`, `hm-serve --version`, `hm_version()` (C and WASM) and the state blob's engine string.
+    - `hm.h` has no version macro, so there was none to change.
+    - No test or gate compares a version string: the state blob compares engine strings between the build that saved and the one that restores, and every blob is made in the same run.
+    - `results/manifest-portable.json`'s informational `engine` field was rewritten by `tools/wasm/portable_check.mjs --update`, which changed nothing else. The example in docs/STATE_FORMAT.md is updated.
+    - Blobs saved by 0.1.0 builds do not restore in 0.13.0, as designed.
+  - **`hm_client.py`:** its module doc says that with `background=True` callbacks run on the reader thread and must not call `request()` on their own client.
 - 2026-12-19: owner: `hm-serve` is **experimental** and frozen as built (docs/IPC.md banner, CLAUDE.md). The stdio-only, one-client simplification and any HTTP/cloud component (`hm-http`) are on hold for the owner's review. Next: release prep for v0.13.0.
 - 2026-12-17: M13 follow-ups on `fix/m13-ipc-robustness` (review of #27; docs/IPC.md):
   - **A record client that stops reading no longer freezes the session.**

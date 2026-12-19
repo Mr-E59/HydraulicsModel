@@ -1,6 +1,6 @@
 {
  "comment": "Portable-mode (software libm) results of hm, identical natively and in WASM (tools/wasm/portable_check.mjs). same_as_d0: the portable run hash equals the D0 manifest (no transcendental result differs on that case).",
- "engine": "0.1.0",
+ "engine": "0.13.0",
  "cases": [
   {
    "case": "net1",
