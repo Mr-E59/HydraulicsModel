@@ -1,0 +1,22 @@
+[package]
+name = "hm-py"
+description = "Python package `hm` (M12): PyO3 with the stable ABI (abi3, Python 3.11+); snapshots through the Arrow PyCapsule Interface and the buffer protocol; no build-time NumPy."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lib]
+name = "hm"
+crate-type = ["cdylib"]
+
+[dependencies]
+hm-capi.workspace = true
+hm-core.workspace = true
+hm-stream.workspace = true
+arrow-array = { workspace = true, features = ["ffi"] }
+arrow-schema = { workspace = true, features = ["ffi"] }
+pyo3 = { version = "=0.30.1", features = ["abi3-py311"] }
+
+[lints]
+workspace = true

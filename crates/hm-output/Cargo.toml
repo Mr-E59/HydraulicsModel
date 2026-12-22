@@ -1,0 +1,14 @@
+[package]
+name = "hm-output"
+description = "EPANET-compatible output files: the binary .out (output.c) and the text .rpt (report.c), written as the run goes. No OS access: any Write + Seek target."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+hm-core.workspace = true
+hm-math.workspace = true
+
+[lints]
+workspace = true

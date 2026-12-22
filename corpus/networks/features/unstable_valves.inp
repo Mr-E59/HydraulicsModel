@@ -1,0 +1,114 @@
+[TITLE]
+Feature network: deliberately unstable valve interplay (non-convergence test).
+An earlier draft of valves_all.inp, kept on purpose: during a low reservoir head
+period (13-16 h) a throttling PSV, a check-valve pipe that opens and closes, and an
+FCV that cannot meet its setting interact on one main, and Newton iterations do
+not converge (EN_runH returns 1, relative error stays far above Accuracy).
+With Unbalanced Continue the run goes on. An engine must reproduce these steps
+bit for bit, including the iteration count and statuses. Written for the
+HydraulicsModel corpus; public domain.
+
+[JUNCTIONS]
+;ID   Elev   Demand  Pattern
+ J0    50     0
+ A1    40     0
+ A2    30     0
+ A2B   30     0
+ A3    25    70     DIURNAL
+ B1    60     0
+ B2    55    90     DIURNAL
+ C1    45     0
+ C2    40     0
+ C3    35    60     DIURNAL
+ D1    30     0
+ D2    30    220     DIURNAL
+ E1    20    120     DIURNAL
+ F1    35    110     DIURNAL
+ G1    25    100     DIURNAL
+ H1    70     0
+
+[RESERVOIRS]
+;ID   Head   Pattern
+ R1    230    RHEAD
+
+[TANKS]
+;ID   Elev   InitLvl  MinLvl  MaxLvl  Diam  MinVol
+ T1    180    10       2       25      40    0
+
+[PIPES]
+;ID    Node1  Node2  Length  Diam  Rough  MLoss  Status
+ P0     R1     J0     2000    24    120    0      Open
+ PA1    J0     A1     800     12    120    0      Open
+ PA2    A2     A3     600     10    110    0      Open
+ PA2B   A2B    A2     50      4     110    0      Open
+ PB1    B1     B2     700     10    120    0      Open
+ PC1    J0     C1     500     12    120    0      Open
+ PC2    C2     C3     400     10    110    0      Open
+ PD1    D1     D2     900     12    120    0      Open
+ PH1    J0     H1     1200    12    120    0      Open
+ PH2    H1     T1     300     12    120    0      Open
+ PCV1   T1     J0     1500    8     100    0      CV
+;Bypasses keep the PSV, FCV and GPV branches supplied when those valves close or limit flow.
+ BYB    J0     B2     3000    4     100    0      Open
+ BYD    J0     D2     3000    6     100    0      Open
+ BYF    J0     F1     3000    3     100    0      Open
+
+[VALVES]
+;ID    Node1  Node2  Diam  Type  Setting  MLoss
+ VPRV   A1     A2     10    PRV   40       0
+;Small PRV in parallel (via pipe PA2B) with a lower setting: takes over while VPRV is closed.
+;EPANET forbids two pressure valves on the same node pair (error 220), hence the short pipe.
+ VPRV2  A1     A2B    4     PRV   30       0
+ VPSV   J0     B1     10    PSV   60       0
+ VPBV   C1     C2     10    PBV   10       0
+ VFCV   J0     D1     12    FCV   300      0
+ VTCV   J0     E1     10    TCV   10       0
+ VGPV   J0     F1     10    GPV   HLCURVE  0
+ VPCV   J0     G1     10    PCV   60       0    PCVCURVE
+
+[PATTERNS]
+;ID      Multipliers (hourly)
+ DIURNAL  0.30 0.25 0.25 0.30 0.50 0.90 1.40 1.70 1.50 1.20 1.00 0.95
+ DIURNAL  0.95 0.90 0.90 1.00 1.20 1.60 1.80 1.60 1.20 0.80 0.50 0.35
+ RHEAD    1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00
+ RHEAD    1.00 0.78 0.78 0.78 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00
+
+[CURVES]
+;ID        X       Y
+;HEADLOSS: flow (gpm) vs head loss (ft) for the GPV
+ HLCURVE   0       0
+ HLCURVE   100     4
+ HLCURVE   300     20
+ HLCURVE   600     70
+;VALVE: percent open vs percent of fully-open flow coefficient for the PCV
+ PCVCURVE  0       0
+ PCVCURVE  20      5
+ PCVCURVE  50      30
+ PCVCURVE  80      75
+ PCVCURVE  100     100
+
+[CONTROLS]
+ LINK VTCV 50 AT TIME 6
+ LINK VPCV 20 AT TIME 12
+ LINK VPRV CLOSED AT TIME 15
+ LINK VPRV OPEN AT TIME 17
+ LINK VPRV 40 AT TIME 19
+ LINK VFCV 150 AT CLOCKTIME 8:30 PM
+ LINK VGPV CLOSED AT TIME 22
+ LINK VGPV OPEN AT TIME 23
+
+[TIMES]
+ Duration           24:00
+ Hydraulic Timestep 1:00
+ Pattern Timestep   1:00
+ Report Timestep    1:00
+ Start ClockTime    12 AM
+
+[OPTIONS]
+ Units      GPM
+ Headloss   H-W
+ Trials     40
+ Accuracy   0.001
+ Unbalanced Continue 10
+
+[END]

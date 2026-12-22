@@ -1,0 +1,14 @@
+[package]
+name = "hm-inp"
+description = "EPANET .inp importer: the default and reference ModelSource"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+hm-core.workspace = true
+hm-math.workspace = true
+
+[lints]
+workspace = true

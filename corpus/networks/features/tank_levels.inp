@@ -1,0 +1,29 @@
+[TITLE]
+A tank whose initial level is above its maximum level: EN_openH fails
+with error 110 after "Error 225: invalid lower/upper levels for tank node
+T1" (written for this project)
+
+[JUNCTIONS]
+;ID  Elev  Demand
+ J1   10    50
+ J2   10    80
+
+[RESERVOIRS]
+;ID  Head
+ R1   120
+
+[TANKS]
+;ID  Elev  InitLvl  MinLvl  MaxLvl  Diam  MinVol
+ T1   60    25       2       20      50    0
+
+[PIPES]
+;ID  N1  N2  Length  Diam  Rough
+ P1   R1  J1  1000    12    100
+ P2   J1  J2  1000    10    100
+ P3   J2  T1  1000    10    100
+
+[OPTIONS]
+ Units     GPM
+ Headloss  H-W
+
+[END]

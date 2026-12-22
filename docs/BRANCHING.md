@@ -52,7 +52,9 @@ A fix made on `test` (through a `fix/` branch into `test`) is merged back into `
 ## Versions and tags
 
 - Phase 1: `v0.<milestone>.<patch>`. For example, `v0.1.0` is M1 released, and `v0.6.0` is M6, the first D0 release. A hotfix to it is `v0.6.1`.
-- Tags are annotated (`git tag -a v0.6.0 -m "..."`) and made on `main` only.
+- Release tags are annotated (`git tag -a v0.6.0 -m "..."`) and made on `main` only, by the owner.
+- **Release candidates** (owner, 20 Dec 2026): `v0.<milestone>.<patch>-rc.<n>`, annotated, on the `dev` commit that is verified for promotion to `test`, so the verification and the owner's validation point at one commit. A fix found on `test` gives the next candidate (`-rc.2`, …). Claude may create these when the owner asks.
+- **Experimental components** (owner, 20 Dec 2026): `experimental/<component>-m<milestone>`, annotated, on the last commit that changed the component's code as built, e.g. `experimental/hm-serve-m13`. It marks code outside the release guarantees that may later change or be removed.
 - `v1.0.0` waits for Phase 6 (hardening and release).
 
 ## Commit messages
@@ -74,11 +76,18 @@ A fix made on `test` (through a `fix/` branch into `test`) is merged back into `
 
 ## GitHub settings (one-time, by the owner)
 
-These can't be set from a git push. On GitHub, open **Settings → Branches** (or **Rules → Rulesets**):
+These can't be set from a git push.
 
-- **`main`:** require a pull request before merging (0 approvals is fine for a single owner); block force pushes; block deletion. Optionally restrict who can push to the owner.
-- **`test`:** the same as `main`.
-- **`dev`:** block force pushes and deletion. Pull requests recommended but not required.
-- **Default branch** (Settings → General): set to `dev`.
-- **Pull requests** (Settings → General): allow squash merging and merge commits; turn on "Automatically delete head branches".
-- When CI is added later, mark its check as required on all three branches.
+**Rulesets (importable):** `.github/rulesets/protect-main-test.json` and `.github/rulesets/protect-dev.json`. On GitHub, go to **Settings → Rules → Rulesets → New ruleset → Import a ruleset**, choose a file, review it, then click **Create**. Repeat for the second file. They contain no bypass list, so the rules apply to everyone, the owner included. To keep an emergency override, add yourself as a bypass actor (mode "For pull requests only") after importing.
+
+What the rulesets do:
+
+- **`main` and `test`** (`protect-main-and-test`): changes only through a pull request (0 approvals, so a single owner can merge), merged with a merge commit; no force pushes; no deletion.
+- **`dev`** (`protect-dev`): no force pushes; no deletion. Pull requests are expected (squash merge) but not enforced, so the owner can still fix something directly.
+
+Also set by hand in **Settings → General**:
+
+- **Default branch:** `dev`.
+- **Pull requests:** allow squash merging and merge commits; turn on "Automatically delete head branches".
+
+When CI is added later, add its check as a required status check to both rulesets.

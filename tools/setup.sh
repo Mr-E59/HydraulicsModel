@@ -15,7 +15,7 @@ say() { printf '\n== %s\n' "$*"; }
 say "Toolchain"
 need() { command -v "$1" >/dev/null || { echo "missing: $1"; exit 1; }; }
 for t in gcc make patch git python3 cargo; do need "$t"; done
-GCC=$(gcc -dumpfullversion); GLIBC=$(ldd --version | head -1 | grep -oE '[0-9]+\.[0-9]+$'); ARCH=$(uname -m)
+GCC=$(gcc -dumpfullversion); GLIBC=$(getconf GNU_LIBC_VERSION | awk '{print $2}'); ARCH=$(uname -m)
 echo "gcc $GCC, glibc $GLIBC, $ARCH, $(cargo --version)"
 REF_OK=1
 [ "$ARCH" = x86_64 ] || REF_OK=0
@@ -37,8 +37,8 @@ make -s -C oracle >/dev/null 2>&1 || { echo "oracle build failed; run: make -C o
 ls oracle/build/epanet-oracle oracle/build/epanet-oracle-iter
 
 say "oracle-diff"
-(cd tools/oracle-diff && cargo build -q --release)
-ls tools/oracle-diff/target/release/oracle-diff
+cargo build -q --release -p oracle-diff
+ls target/release/oracle-diff
 
 say "Reference check ($TIER tier vs results/manifest.json)"
 if python3 tools/run_cases.py --tier "$TIER" --out results/runs/reference \

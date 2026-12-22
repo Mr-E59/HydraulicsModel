@@ -1,0 +1,13 @@
+[package]
+name = "hm-math"
+description = "Transcendental functions behind one trait: system libm (D0) or a pinned software libm (portable D1+/WASM)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+libm.workspace = true
+
+[lints]
+workspace = true

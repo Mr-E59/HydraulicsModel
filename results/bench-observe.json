@@ -1,0 +1,82 @@
+{
+ "network": "corpus/networks/ext/BWSN2.inp",
+ "settings": [
+  "DURATION=7200",
+  "HYDSTEP=1",
+  "RULESTEP=1"
+ ],
+ "repeat": 7,
+ "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+ "values_per_step": 27358,
+ "variants": {
+  "record": {
+   "paired_overhead_median": 0.0222,
+   "paired_overhead_runs": [
+    0.02224,
+    0.02015,
+    0.02781,
+    0.02809,
+    0.02018,
+    0.01847,
+    0.02395
+   ],
+   "pairs_per_run": 71,
+   "step_us_median": 1271.8,
+   "delivered": [
+    3601,
+    3601,
+    3601,
+    3601,
+    3601,
+    3601,
+    3601
+   ],
+   "not_delivered": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "limit": 0.03,
+   "pass": true
+  },
+  "display": {
+   "paired_overhead_median": 0.0099,
+   "paired_overhead_runs": [
+    0.01185,
+    0.00993,
+    0.00802,
+    0.0076,
+    0.00725,
+    0.00991,
+    0.01113
+   ],
+   "pairs_per_run": 71,
+   "step_us_median": 1240.5,
+   "delivered": [
+    761,
+    738,
+    750,
+    802,
+    728,
+    741,
+    733
+   ],
+   "not_delivered": [
+    2840,
+    2863,
+    2851,
+    2799,
+    2873,
+    2860,
+    2868
+   ],
+   "limit": 0.01,
+   "pass": true
+  }
+ },
+ "pass": true
+}

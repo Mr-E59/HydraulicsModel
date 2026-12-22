@@ -1,0 +1,15 @@
+[package]
+name = "hm-run"
+description = "Drives the engine for a dump: import with the oracle's --set overrides, run, and write .eor v1. No file or OS access, so the CLI and the WASM build share it."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+hm-core.workspace = true
+hm-inp.workspace = true
+hm-oracle-format.workspace = true
+
+[lints]
+workspace = true

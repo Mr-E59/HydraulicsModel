@@ -1,0 +1,6 @@
+# Moves the reservoir twice: EPANET's .out and .rpt report every period's
+# pressure against the final elevation (cases feat_report_*_commands).
+* 10800 1 tank_level R1 125
+* 36000 1 tank_level R1 118
+* 43200 1 link_status P2 0
+* 50400 1 link_status P2 1

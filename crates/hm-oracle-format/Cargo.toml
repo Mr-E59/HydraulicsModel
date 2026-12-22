@@ -1,0 +1,16 @@
+[package]
+name = "hm-oracle-format"
+description = "Read and write the epanet-oracle dump format (.eor v1, docs/ORACLE_FORMAT.md); shared by oracle-diff and hm"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+sha2.workspace = true

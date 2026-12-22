@@ -4,6 +4,14 @@
     tools/run_cases.py [--oracle oracle/build/epanet-oracle] [--tier quick|full]
                        [--only NAME,...] [--out results/runs/reference]
                        [--manifest results/manifest.json] [--compare OTHER_MANIFEST]
+                       [--epanet-files]
+
+A case with "commands" (M11) applies that command log through the EPANET
+toolkit (epanet-oracle --commands); the manifest records each command's code.
+
+With --epanet-files, each case also writes EPANET's own report and binary
+output (<out>/<case>.rpt, <out>/<case>.out; M10). The run hashes must not
+change.
 
 Run from the repository root. Input paths are written into each .eor header
 relative to the repo root, so dumps are byte-identical across checkouts.
@@ -44,6 +52,7 @@ def main():
     ap.add_argument("--out", default="results/runs/reference")
     ap.add_argument("--manifest", default="results/manifest.json")
     ap.add_argument("--compare", default="", help="manifest to compare run hashes against")
+    ap.add_argument("--epanet-files", action="store_true", help="also write EPANET's .rpt and .out per case")
     a = ap.parse_args()
     os.chdir(ROOT)
 
@@ -66,6 +75,13 @@ def main():
         cmd = [a.oracle, "--inp", inp, "--out", out, "--case", c["name"], "--input-sha256", insha]
         for s in c["set"]:
             cmd += ["--set", s]
+        if a.epanet_files:
+            cmd += ["--epanet-files", os.path.join(a.out, c["name"])]
+        codes_path = None
+        if c.get("commands"):
+            # M11: a command log applied through EN_set* between EN_nextH and EN_runH
+            codes_path = os.path.join(a.out, c["name"] + ".codes")
+            cmd += ["--commands", os.path.join("corpus", c["commands"]), "--command-codes", codes_path]
         t0 = time.perf_counter()
         p = subprocess.run(cmd, capture_output=True, text=True)
         dt = time.perf_counter() - t0
@@ -86,6 +102,10 @@ def main():
             "nodes": hdr["counts"]["nodes"], "links": hdr["counts"]["links"],
             "eor_sha256": sha256(out), "seconds": round(dt, 3),
         }
+        if codes_path:
+            r["commands"] = c["commands"]
+            r["commands_sha256"] = sha256(os.path.join("corpus", c["commands"]))
+            r["command_codes"] = [int(x) for x in open(codes_path).read().split()]
         results.append(r)
         flag = "ok " if ok else "BAD"
         print(f"{flag} {c['name']:<20} steps={nsteps:<7} hash={r['run_hash']} code={code:<4} err={err:<4} {dt:7.2f}s")

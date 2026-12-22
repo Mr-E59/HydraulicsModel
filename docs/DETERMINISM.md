@@ -39,6 +39,10 @@ Reference: EPANET 57d8bd8, gcc 13.3.0, glibc 2.39, `-O2 -ffp-contract=off -fno-f
 
 `results/determinism-matrix.json` holds the machine-readable version; `tools/verify_reference.sh` regenerates it.
 
+**Re-run with 25 cases (8 Dec 2026),** after `coverage_dw` and `coverage_dw_1s` were added (`corpus/networks/coverage_dw_si.inp`): rerun, -O0, -O3, native without contraction and instrumented are 25 / 25 identical. Native with FMA matches only the 2 error cases. The 23 earlier cases kept every manifest field (run hash, steps, codes, `eor_sha256`).
+
+**Re-run with 45 cases (8 Dec 2026),** after the 20 `feat_*` cases were added (`corpus/networks/features/`): rerun, -O0, -O3, native without contraction and instrumented are 45 / 45 identical. Native with FMA matches only the 2 error cases. The 25 earlier cases kept every manifest field and their order.
+
 ### What the FMA build shows
 
 Net3, step 0: the matrix assembly is identical. The first difference is inside the first linear solve, where FMA changes rounding in the Cholesky factorisation (largest change 2.4e-12 relative). After Newton converges, heads differ by up to 3.6e-6 ft and flows by up to 2e-4 relative on a near-zero flow. Thereafter every step differs. One compiler flag is enough to break D0, which is why the flags are part of the reference.

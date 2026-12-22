@@ -1,0 +1,30 @@
+[package]
+name = "hm-cli"
+description = "The hm command: dump (writes .eor), check (run hashes vs the manifest); later run, pause/resume, bench"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lib]
+name = "hm_cli"
+path = "src/lib.rs"
+
+[[bin]]
+name = "hm"
+path = "src/main.rs"
+
+[dependencies]
+hm-core.workspace = true
+hm-math.workspace = true
+hm-inp.workspace = true
+hm-oracle-format.workspace = true
+hm-run.workspace = true
+hm-output.workspace = true
+hm-stream.workspace = true
+hm-capi.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+
+[lints]
+workspace = true

@@ -213,12 +213,112 @@ static void json_str(char *dst, size_t cap, const char *s)
     dst[o++] = '"'; dst[o] = 0;
 }
 
+#include "model_dump.c"
+
+/* -------------------------------------------------------------- values */
+/* --values FILE (M12): after every EN_runH, the toolkit's own getters, as
+   f64 little-endian, in this order: for every node EN_HEAD, EN_PRESSURE,
+   EN_DEMAND, EN_FULLDEMAND, EN_DEMANDFLOW, EN_EMITTERFLOW, EN_LEAKAGEFLOW
+   (7 arrays of Nnodes); EN_TANKVOLUME of every tank and reservoir
+   (Ntanks); for every link EN_FLOW, EN_VELOCITY, EN_HEADLOSS, EN_SETTING
+   (4 arrays of Nlinks). The getters only read; hm's "model" units must
+   give the same values bit for bit. */
+static FILE *VALUES;
+static void write_values(EN_Project ph)
+{
+    Project *pr = (Project *)ph;
+    int nn = pr->network.Nnodes, nl = pr->network.Nlinks, nj = pr->network.Njuncs;
+    static const int NODEP[] = {EN_HEAD, EN_PRESSURE, EN_DEMAND, EN_FULLDEMAND, EN_DEMANDFLOW, EN_EMITTERFLOW, EN_LEAKAGEFLOW};
+    static const int LINKP[] = {EN_FLOW, EN_VELOCITY, EN_HEADLOSS, EN_SETTING};
+    double v;
+    for (int k = 0; k < 7; k++)
+        for (int i = 1; i <= nn; i++) { v = 0; EN_getnodevalue(ph, i, NODEP[k], &v); fwrite(&v, 8, 1, VALUES); }
+    for (int i = nj + 1; i <= nn; i++) { v = 0; EN_getnodevalue(ph, i, EN_TANKVOLUME, &v); fwrite(&v, 8, 1, VALUES); }
+    for (int k = 0; k < 4; k++)
+        for (int i = 1; i <= nl; i++) { v = 0; EN_getlinkvalue(ph, i, LINKP[k], &v); fwrite(&v, 8, 1, VALUES); }
+}
+
+/* ------------------------------------------------------------ commands */
+/* --commands LOG (M11, docs/COMMANDS.md): an hm command log. Each line
+   "STEP TIME CLIENT KIND ID [INDEX] VALUE [VALUE]" is applied through the
+   EPANET toolkit after EN_nextH and before the EN_runH of step STEP (step 0:
+   after EN_initH), exactly where a toolkit user would call EN_set*. TIME
+   must equal the hydraulic time then. The code of every call is written to
+   --command-codes FILE, one line per command. */
+typedef struct { long step, t; char kind[32], id[64], a[64], b[64], c[64]; int nf; } Cmd;
+static Cmd *CMDS; static int NCMDS, NEXTCMD;
+static FILE *CODES;
+
+static void load_commands(const char *path)
+{
+    FILE *f = fopen(path, "r");
+    if (!f) { perror(path); exit(2); }
+    char line[1024]; int cap = 0;
+    while (fgets(line, sizeof line, f)) {
+        char *p = line; while (*p == ' ' || *p == '\t') p++;
+        if (*p == '#' || *p == '\n' || *p == '\r' || *p == 0) continue;
+        Cmd c; memset(&c, 0, sizeof c); long client;
+        int n = sscanf(p, "%ld %ld %ld %31s %63s %63s %63s %63s", &c.step, &c.t, &client, c.kind, c.id, c.a, c.b, c.c);
+        if (n < 6) { fprintf(stderr, "bad command line: %s", line); exit(1); }
+        c.nf = n - 5;
+        if (NCMDS == cap) { cap = cap ? 2 * cap : 64; CMDS = (Cmd *)realloc(CMDS, cap * sizeof(Cmd)); }
+        CMDS[NCMDS++] = c;
+    }
+    fclose(f);
+}
+
+static int find_pattern(EN_Project ph, const char *id, int *idx)
+{
+    if (!strcmp(id, "*")) { *idx = 0; return 0; }
+    return EN_getpatternindex(ph, id, idx);
+}
+
+/* Apply the commands of `step`; exits if a command's time is wrong. */
+static void apply_commands(EN_Project ph, int step)
+{
+    Project *pr = (Project *)ph;
+    while (NEXTCMD < NCMDS && CMDS[NEXTCMD].step == step) {
+        Cmd *c = &CMDS[NEXTCMD++];
+        if (c->t != pr->times.Htime) {
+            fprintf(stderr, "command for step %ld at t=%ld, but the time is %ld\n", c->step, c->t, pr->times.Htime);
+            exit(1);
+        }
+        int e = 0, i = 0, j = 0;
+        if (!strcmp(c->kind, "link_status") || !strcmp(c->kind, "link_setting")) {
+            e = EN_getlinkindex(ph, c->id, &i);
+            if (!e) e = EN_setlinkvalue(ph, i, !strcmp(c->kind, "link_status") ? EN_STATUS : EN_SETTING, strtod(c->a, NULL));
+        } else if (!strcmp(c->kind, "base_demand")) {
+            e = EN_getnodeindex(ph, c->id, &i);
+            if (!e) e = EN_setbasedemand(ph, i, atoi(c->a), strtod(c->b, NULL));
+        } else if (!strcmp(c->kind, "demand_pattern")) {
+            e = EN_getnodeindex(ph, c->id, &i);
+            if (!e) e = find_pattern(ph, c->a, &j);
+            if (!e) e = EN_setnodevalue(ph, i, EN_PATTERN, (double)j);
+        } else if (!strcmp(c->kind, "tank_level") || !strcmp(c->kind, "emitter")) {
+            e = EN_getnodeindex(ph, c->id, &i);
+            if (!e) e = EN_setnodevalue(ph, i, c->kind[0] == 't' ? EN_TANKLEVEL : EN_EMITTER, strtod(c->a, NULL));
+        } else if (!strcmp(c->kind, "pattern_value")) {
+            e = find_pattern(ph, c->id, &i);
+            if (!e) e = EN_setpatternvalue(ph, i, atoi(c->a), strtod(c->b, NULL));
+        } else if (!strcmp(c->kind, "curve_value")) {
+            e = EN_getcurveindex(ph, c->id, &i);
+            if (!e) e = EN_setcurvevalue(ph, i, atoi(c->a), strtod(c->b, NULL), strtod(c->c, NULL));
+        } else { fprintf(stderr, "unknown command %s\n", c->kind); exit(1); }
+        if (CODES) fprintf(CODES, "%d\n", e);
+    }
+}
+
 static void usage(void)
 {
     fprintf(stderr,
       "usage: epanet-oracle --inp FILE --out FILE [--case NAME] [--input-sha256 HEX]\n"
       "                     [--set KEY=VALUE]... [--keep-quality]\n"
-      "                     [--level hashes|full|iter] [--from-step N] [--to-step N]\n");
+      "                     [--level hashes|full|iter|model] [--from-step N] [--to-step N]\n"
+      "                     [--epanet-files PREFIX] [--commands LOG [--command-codes FILE]] [--values FILE]\n"
+      "  --commands applies an hm command log through EN_set* between EN_nextH and EN_runH (M11)\n"
+      "  --values FILE writes the toolkit's EN_get* values after every EN_runH (M12)\n"
+      "  --epanet-files also writes EPANET's own PREFIX.rpt and PREFIX.out (M10)\n"
+      "  --level model writes JSON (docs/MODEL_DUMP.md) instead of a .eor dump\n");
     exit(1);
 }
 
@@ -226,6 +326,7 @@ int main(int argc, char **argv)
 {
     const char *inp = NULL, *out = NULL, *casename = "", *sha = "";
     const char *sets[64]; int nsets = 0, keepq = 0, level = 0;
+    const char *files = NULL;   /* --epanet-files PREFIX */
     for (int a = 1; a < argc; a++) {
         if (!strcmp(argv[a], "--inp") && a + 1 < argc) inp = argv[++a];
         else if (!strcmp(argv[a], "--out") && a + 1 < argc) out = argv[++a];
@@ -234,21 +335,38 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[a], "--set") && a + 1 < argc && nsets < 64) sets[nsets++] = argv[++a];
         else if (!strcmp(argv[a], "--keep-quality")) keepq = 1;
         else if (!strcmp(argv[a], "--level") && a + 1 < argc) {
-            a++; level = !strcmp(argv[a], "hashes") ? 0 : !strcmp(argv[a], "full") ? 1 : !strcmp(argv[a], "iter") ? 2 : -1;
+            a++; level = !strcmp(argv[a], "hashes") ? 0 : !strcmp(argv[a], "full") ? 1 : !strcmp(argv[a], "iter") ? 2 : !strcmp(argv[a], "model") ? 3 : -1;
             if (level < 0) usage();
         }
         else if (!strcmp(argv[a], "--from-step") && a + 1 < argc) FROM_STEP = atoi(argv[++a]);
         else if (!strcmp(argv[a], "--to-step") && a + 1 < argc) TO_STEP = atoi(argv[++a]);
+        else if (!strcmp(argv[a], "--epanet-files") && a + 1 < argc) files = argv[++a];
+        else if (!strcmp(argv[a], "--commands") && a + 1 < argc) load_commands(argv[++a]);
+        else if (!strcmp(argv[a], "--values") && a + 1 < argc) {
+            VALUES = fopen(argv[++a], "wb"); if (!VALUES) { perror(argv[a]); return 2; }
+        }
+        else if (!strcmp(argv[a], "--command-codes") && a + 1 < argc) {
+            CODES = fopen(argv[++a], "w"); if (!CODES) { perror(argv[a]); return 2; }
+        }
         else usage();
     }
     if (!inp || !out) usage();
     if (level == 2 && strcmp(ORACLE_VARIANT, "instrumented")) {
         fprintf(stderr, "--level iter needs the instrumented build (epanet-oracle-iter)\n"); return 1;
     }
-    OUT = fopen(out, "wb"); if (!OUT) { perror(out); return 2; }
+    if (level != 3) { OUT = fopen(out, "wb"); if (!OUT) { perror(out); return 2; } }
 
     EN_Project ph; EN_createproject(&ph);
-    int openerr = EN_open(ph, inp, "/dev/null", "");
+    /* With --epanet-files, EPANET writes its report and binary output files
+     * as EN_runproject would: EN_open with both files, hydraulics saved
+     * (EN_SAVE), then EN_closeH, EN_saveH and EN_report after the loop.
+     * The solver runs exactly as without them (EN_SAVE only adds savehyd). */
+    char rptname[1024] = "/dev/null", outname[1024] = "";
+    if (files) {
+        snprintf(rptname, sizeof rptname, "%s.rpt", files);
+        snprintf(outname, sizeof outname, "%s.out", files);
+    }
+    int openerr = EN_open(ph, inp, rptname, outname);
     Project *pr = (Project *)ph;
     Network *net = &pr->network;
 
@@ -263,6 +381,12 @@ int main(int argc, char **argv)
         if (!keepq) EN_setqualtype(ph, EN_NONE, "", "", "");
     }
     strncat(setjson, "}", sizeof setjson - strlen(setjson) - 1);
+
+    if (level == 3) {
+        int r = model_dump(ph, out, casename, inp, sha, setjson, openerr, seterr);
+        EN_close(ph); EN_deleteproject(ph);
+        return r;
+    }
 
     /* Register arrays */
     int nn = net->Nnodes, nl = net->Nlinks, nt = net->Ntanks, np = net->Npumps, nj = net->Njuncs;
@@ -284,7 +408,7 @@ int main(int argc, char **argv)
 
     /* Open hydraulics now so the sparse structure (Ncoeffs) exists */
     int herr = 0;
-    if (openerr <= 100) { herr = EN_openH(ph); if (!herr) herr = EN_initH(ph, EN_NOSAVE); }
+    if (openerr <= 100) { herr = EN_openH(ph); if (!herr) herr = EN_initH(ph, files ? EN_SAVE : EN_NOSAVE); }
     int ncoef = (openerr <= 100 && !herr) ? pr->hydraul.smatrix.Ncoeffs : 0;
     if (level == 2) {
         add_spec(ITER_ARR, &NITER_ARR, "P", "link", DT_F64, nl);
@@ -329,7 +453,9 @@ int main(int argc, char **argv)
     if (openerr > 100 || herr) {
         put_u8('X'); put_i32(openerr > 100 ? openerr : herr);
         put_u8('E'); put_u32(0); put_u64(hash_init()); put_i32(openerr > 100 ? openerr : herr);
-        fclose(OUT); return 0;
+        fclose(OUT);
+        EN_close(ph); EN_deleteproject(ph);   /* flushes the report file */
+        return 0;
     }
 
 #ifdef ORACLE_INSTRUMENTED
@@ -342,8 +468,10 @@ int main(int argc, char **argv)
     uint64_t *hs = (uint64_t *)malloc(sizeof(uint64_t) * NSTEP_ARR);
     do {
         CUR_STEP = step;
+        apply_commands(ph, step);
         int e = EN_runH(ph, &t);
         if (e) lasterr = e;
+        if (VALUES) write_values(ph);
         /* capture hashes (and full arrays if in range) BEFORE nextH changes tanks */
         uint64_t stephash = hash_init();
         int full = (level >= 1 && in_range(step));
@@ -371,8 +499,17 @@ int main(int argc, char **argv)
         if (e > 100 || ne > 100) break;
     } while (tstep > 0);
     EN_closeH(ph);
+    if (files && lasterr <= 100) {
+        int se = EN_saveH(ph);
+        if (!se) EN_report(ph);
+    }
     put_u8('E'); put_u32((uint32_t)step); put_u64(runhash); put_i32(lasterr);
     fclose(OUT);
+    if (CODES) fclose(CODES);
+    if (VALUES) fclose(VALUES);
+    if (NEXTCMD < NCMDS) {
+        fprintf(stderr, "%d commands after the last step were not applied\n", NCMDS - NEXTCMD); return 1;
+    }
     printf("%s: %d steps, run hash %016llx, last code %d\n", casename[0] ? casename : inp, step, (unsigned long long)runhash, lasterr);
     EN_close(ph); EN_deleteproject(ph);
     return 0;
