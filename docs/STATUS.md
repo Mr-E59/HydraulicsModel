@@ -66,6 +66,7 @@ The speed-up on the grid comes from one change that keeps the arrays identical: 
 
 ## Log
 
+- 2026-12-22: Phase 2 starts with `docs/SOLVER_OPTIONS.md` on `docs/p2-solver-options` (issue #57): where a step's time goes on BWSN2, KY12, L-TOWN and GRID57460, and a comparison of faster GGA variants, loop-flow methods, other linear solvers, event-to-event stepping and transient models. Measured in a scratch copy; no engine code changed. The owner decides the direction in #55.
 - 2026-12-19: release prep for v0.13.0 on `chore/m13-release-prep` (issue #44):
   - **README.md** rewritten for the current state:
     - what hm is and the D0 guarantee;
