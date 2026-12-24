@@ -1,0 +1,192 @@
+## corpus/networks/ext/BWSN2.inp dur=3600 hstep=1 hold: steps 3601 it/step 1.003 hist [0, 3599, 0, 1, 0, 0, 0, 0, 0, 0, 1, 0] warn [3601, 0, 0, 0, 0, 0, 0, 0] digest e4d62da547713ad3
+total(timed) 1.66 us/step  nodes 12527 links 14831 ncoef 25153
+  demands                          0.101 us   6.1%
+  controls                         0.003 us   0.2%
+  headloss (iter)                  0.321 us  19.4%
+  zero matrix                      0.016 us   0.9%
+  link assembly                    0.103 us   6.2%
+  node/valve/emit assembly         0.029 us   1.7%
+  Cholesky factor                  0.367 us  22.2%
+  tri-solves                       0.139 us   8.4%
+  copy heads                       0.013 us   0.8%
+  new flows                        0.072 us   4.3%
+  valve status                     0.000 us   0.0%
+  headloss (conv check)            0.323 us  19.5%
+  head-error loop                  0.043 us   2.6%
+  link status                      0.047 us   2.8%
+  pressure switches                0.001 us   0.0%
+  junction outflow                 0.021 us   1.3%
+  warnings                         0.012 us   0.7%
+  pump energy                      0.000 us   0.0%
+  time step+tanks+controls         0.003 us   0.2%
+  energy acct                      0.000 us   0.0%
+  flow balance                     0.043 us   2.6%
+  status counts [0, 0, 9, 14819, 3, 0, 0, 0, 0, 0] open=3; valves [("Fcv", "Active"), ("Fcv", "Closed"), ("Fcv", "Active"), ("Fcv", "Closed"), ("Psv", "Active")]
+## corpus/networks/ext/BWSN2.inp dur=3600 hstep=1 persec: steps 3601 it/step 2.587 hist [0, 0, 1495, 2105, 0, 0, 0, 0, 0, 0, 1, 0] warn [3601, 0, 0, 0, 0, 0, 0, 0] digest 17c6c1ced2376fc7
+total(timed) 3.20 us/step  nodes 12527 links 14831 ncoef 25153
+  demands                          0.098 us   3.1%
+  controls                         0.003 us   0.1%
+  headloss (iter)                  0.792 us  24.8%
+  zero matrix                      0.034 us   1.1%
+  link assembly                    0.252 us   7.9%
+  node/valve/emit assembly         0.070 us   2.2%
+  Cholesky factor                  0.902 us  28.2%
+  tri-solves                       0.342 us  10.7%
+  copy heads                       0.033 us   1.0%
+  new flows                        0.177 us   5.5%
+  valve status                     0.001 us   0.0%
+  headloss (conv check)            0.308 us   9.6%
+  head-error loop                  0.041 us   1.3%
+  link status                      0.072 us   2.2%
+  pressure switches                0.001 us   0.0%
+  junction outflow                 0.020 us   0.6%
+  warnings                         0.012 us   0.4%
+  pump energy                      0.000 us   0.0%
+  time step+tanks+controls         0.003 us   0.1%
+  energy acct                      0.000 us   0.0%
+  flow balance                     0.041 us   1.3%
+  status counts [0, 0, 9, 14819, 3, 0, 0, 0, 0, 0] open=3; valves [("Fcv", "Active"), ("Fcv", "Closed"), ("Fcv", "Active"), ("Fcv", "Closed"), ("Psv", "Active")]
+## corpus/networks/ext/KY12.inp dur=3600 hstep=1 hold: steps 3601 it/step 1.011 hist [0, 3597, 0, 0, 0, 0, 0, 0, 1, 0, 0, 3] warn [3601, 0, 0, 0, 0, 0, 0, 0] digest 6927646c9524ae57
+total(timed) 0.23 us/step  nodes 2355 links 2463 ncoef 3420
+  demands                          0.010 us   4.4%
+  controls                         0.000 us   0.0%
+  headloss (iter)                  0.049 us  21.5%
+  zero matrix                      0.001 us   0.6%
+  link assembly                    0.015 us   6.5%
+  node/valve/emit assembly         0.005 us   2.2%
+  Cholesky factor                  0.031 us  13.6%
+  tri-solves                       0.027 us  11.6%
+  copy heads                       0.002 us   1.0%
+  new flows                        0.011 us   5.0%
+  valve status                     0.000 us   0.1%
+  headloss (conv check)            0.049 us  21.4%
+  head-error loop                  0.007 us   2.9%
+  link status                      0.007 us   3.3%
+  pressure switches                0.000 us   0.0%
+  junction outflow                 0.004 us   1.5%
+  warnings                         0.002 us   0.9%
+  pump energy                      0.000 us   0.0%
+  time step+tanks+controls         0.000 us   0.1%
+  energy acct                      0.000 us   0.0%
+  flow balance                     0.008 us   3.4%
+  status counts [0, 5, 6, 2432, 20, 0, 0, 0, 0, 0] open=3; valves [("Prv", "Active"), ("Prv", "Active"), ("Prv", "Closed"), ("Prv", "Active"), ("Prv", "Active"), ("Prv", "Active"), ("Prv", "Active"), ("Prv", "Active"), ("Prv", "Active"), ("Prv", "Active"), ("Prv", "Active"), ("Prv", "Active"), ("Prv", "Active"), ("Prv", "Closed"), ("Prv", "Active"), ("Prv", "Active"), ("Prv", "Active"), ("Prv", "Active"), ("Prv", "Active"), ("Prv", "Active"), ("Prv", "Active"), ("Prv", "Active")]
+## corpus/networks/ext/KY12.inp dur=3600 hstep=1 persec: steps 3601 it/step 4.948 hist [0, 0, 0, 720, 1326, 223, 628, 330, 218, 152, 1, 3] warn [3601, 0, 0, 0, 0, 0, 0, 0] digest 42ebd142f0a25aae
+total(timed) 0.81 us/step  nodes 2355 links 2463 ncoef 3420
+  demands                          0.010 us   1.2%
+  controls                         0.000 us   0.0%
+  headloss (iter)                  0.246 us  30.3%
+  zero matrix                      0.006 us   0.8%
+  link assembly                    0.080 us   9.8%
+  node/valve/emit assembly         0.026 us   3.2%
+  Cholesky factor                  0.154 us  18.9%
+  tri-solves                       0.132 us  16.2%
+  copy heads                       0.011 us   1.3%
+  new flows                        0.058 us   7.1%
+  valve status                     0.002 us   0.2%
+  headloss (conv check)            0.050 us   6.1%
+  head-error loop                  0.007 us   0.8%
+  link status                      0.020 us   2.5%
+  pressure switches                0.000 us   0.0%
+  junction outflow                 0.004 us   0.4%
+  warnings                         0.002 us   0.3%
+  pump energy                      0.000 us   0.0%
+  time step+tanks+controls         0.000 us   0.0%
+  energy acct                      0.000 us   0.0%
+  flow balance                     0.007 us   0.9%
+  status counts [0, 5, 6, 2432, 20, 0, 0, 0, 0, 0] open=3; valves [("Prv", "Active"), ("Prv", "Active"), ("Prv", "Closed"), ("Prv", "Active"), ("Prv", "Active"), ("Prv", "Active"), ("Prv", "Active"), ("Prv", "Active"), ("Prv", "Active"), ("Prv", "Active"), ("Prv", "Active"), ("Prv", "Active"), ("Prv", "Active"), ("Prv", "Closed"), ("Prv", "Active"), ("Prv", "Active"), ("Prv", "Active"), ("Prv", "Active"), ("Prv", "Active"), ("Prv", "Active"), ("Prv", "Active"), ("Prv", "Active")]
+## corpus/networks/ext/L-TOWN.inp dur=21600 hstep=1 hold: steps 21601 it/step 1.003 hist [0, 21553, 46, 1, 0, 0, 0, 0, 0, 0, 0, 1] warn [21601, 0, 0, 0, 0, 0, 0, 0] digest 27c335f25ed3fd7b
+total(timed) 0.09 us/step  nodes 785 links 909 ncoef 1833
+  demands                          0.010 us  11.6%
+  controls                         0.000 us   0.1%
+  headloss (iter)                  0.018 us  20.7%
+  zero matrix                      0.000 us   0.5%
+  link assembly                    0.005 us   5.8%
+  node/valve/emit assembly         0.002 us   1.9%
+  Cholesky factor                  0.012 us  13.6%
+  tri-solves                       0.008 us   8.7%
+  copy heads                       0.001 us   0.9%
+  new flows                        0.004 us   4.6%
+  valve status                     0.000 us   0.1%
+  headloss (conv check)            0.018 us  20.6%
+  head-error loop                  0.002 us   2.5%
+  link status                      0.003 us   3.2%
+  pressure switches                0.000 us   0.0%
+  junction outflow                 0.001 us   1.4%
+  warnings                         0.001 us   0.8%
+  pump energy                      0.000 us   0.0%
+  time step+tanks+controls         0.000 us   0.1%
+  energy acct                      0.000 us   0.0%
+  flow balance                     0.002 us   2.8%
+  status counts [0, 0, 1, 905, 3, 0, 0, 0, 0, 0] open=3; valves [("Prv", "Active"), ("Prv", "Active"), ("Prv", "Active")]
+## corpus/networks/ext/L-TOWN.inp dur=21600 hstep=1 persec: steps 21601 it/step 1.872 hist [0, 4585, 15219, 1796, 0, 0, 0, 0, 0, 0, 0, 1] warn [21601, 0, 0, 0, 0, 0, 0, 0] digest 2842516d7552bab1
+total(timed) 0.13 us/step  nodes 785 links 909 ncoef 1833
+  demands                          0.010 us   7.8%
+  controls                         0.000 us   0.0%
+  headloss (iter)                  0.034 us  25.7%
+  zero matrix                      0.001 us   0.6%
+  link assembly                    0.009 us   7.2%
+  node/valve/emit assembly         0.003 us   2.3%
+  Cholesky factor                  0.023 us  17.3%
+  tri-solves                       0.014 us  10.5%
+  copy heads                       0.001 us   1.1%
+  new flows                        0.008 us   5.9%
+  valve status                     0.000 us   0.1%
+  headloss (conv check)            0.018 us  13.8%
+  head-error loop                  0.002 us   1.8%
+  link status                      0.003 us   2.3%
+  pressure switches                0.000 us   0.0%
+  junction outflow                 0.001 us   0.9%
+  warnings                         0.001 us   0.6%
+  pump energy                      0.000 us   0.0%
+  time step+tanks+controls         0.000 us   0.0%
+  energy acct                      0.000 us   0.0%
+  flow balance                     0.003 us   1.9%
+  status counts [0, 0, 1, 905, 3, 0, 0, 0, 0, 0] open=3; valves [("Prv", "Active"), ("Prv", "Active"), ("Prv", "Active")]
+## corpus/networks/ext/GRID57460.inp dur=60 hstep=1 hold: steps 61 it/step 1.033 hist [0, 60, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0] warn [61, 0, 0, 0, 0, 0, 0, 0] digest b3b8a951dab68775
+total(timed) 37.32 us/step  nodes 28900 links 57460 ncoef 676036
+  demands                          0.125 us   0.3%
+  controls                         0.000 us   0.0%
+  headloss (iter)                  1.111 us   3.0%
+  zero matrix                      0.243 us   0.7%
+  link assembly                    0.396 us   1.1%
+  node/valve/emit assembly         0.082 us   0.2%
+  Cholesky factor                 31.473 us  84.3%
+  tri-solves                       1.967 us   5.3%
+  copy heads                       0.044 us   0.1%
+  new flows                        0.274 us   0.7%
+  valve status                     0.000 us   0.0%
+  headloss (conv check)            1.068 us   2.9%
+  head-error loop                  0.139 us   0.4%
+  link status                      0.171 us   0.5%
+  pressure switches                0.000 us   0.0%
+  junction outflow                 0.083 us   0.2%
+  warnings                         0.047 us   0.1%
+  pump energy                      0.000 us   0.0%
+  time step+tanks+controls         0.001 us   0.0%
+  energy acct                      0.000 us   0.0%
+  flow balance                     0.094 us   0.3%
+  status counts [0, 0, 0, 57460, 0, 0, 0, 0, 0, 0] open=3; valves []
+## corpus/networks/ext/GRID57460.inp dur=60 hstep=1 persec: steps 61 it/step 1.033 hist [0, 60, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0] warn [61, 0, 0, 0, 0, 0, 0, 0] digest 4ced3da60357af69
+total(timed) 36.83 us/step  nodes 28900 links 57460 ncoef 676036
+  demands                          0.126 us   0.3%
+  controls                         0.000 us   0.0%
+  headloss (iter)                  1.110 us   3.0%
+  zero matrix                      0.236 us   0.6%
+  link assembly                    0.387 us   1.1%
+  node/valve/emit assembly         0.077 us   0.2%
+  Cholesky factor                 31.164 us  84.6%
+  tri-solves                       1.808 us   4.9%
+  copy heads                       0.041 us   0.1%
+  new flows                        0.266 us   0.7%
+  valve status                     0.000 us   0.0%
+  headloss (conv check)            1.084 us   2.9%
+  head-error loop                  0.135 us   0.4%
+  link status                      0.175 us   0.5%
+  pressure switches                0.000 us   0.0%
+  junction outflow                 0.075 us   0.2%
+  warnings                         0.050 us   0.1%
+  pump energy                      0.000 us   0.0%
+  time step+tanks+controls         0.001 us   0.0%
+  energy acct                      0.000 us   0.0%
+  flow balance                     0.094 us   0.3%
+  status counts [0, 0, 0, 57460, 0, 0, 0, 0, 0, 0] open=3; valves []

@@ -1,0 +1,361 @@
+--- a/crates/hm-core/src/lib.rs
++++ b/crates/hm-core/src/lib.rs
+@@ -14,7 +14,7 @@
+ //! | [`solver::Workspace`] | [`solver`] | scratch, never carries information to the next step |
+ //!
+ //! Milestone M1 only fixes the crate boundaries; the content arrives from M2.
+-#![forbid(unsafe_code)]
++
+ 
+ pub mod cconv;
+ pub mod command;
+@@ -37,3 +37,14 @@
+ 
+ /// The EPANET commit whose results this engine reproduces in [`Mode::D0`].
+ pub const EPANET_COMMIT: &str = "57d8bd8ad60e89b57f2a1ac591f05c8e13589866";
++
++/// lab timers
++#[allow(missing_docs)]
++pub mod lab {
++    pub static mut T: [u64; 32] = [0; 32];
++    pub static mut N: [u64; 32] = [0; 32];
++    #[inline(always)]
++    pub fn now() -> u64 { unsafe { core::arch::x86_64::_rdtsc() } }
++    #[inline(always)]
++    pub fn add(i: usize, t0: u64) { unsafe { T[i] += now() - t0; N[i] += 1; } }
++}
+--- a/crates/hm-core/src/prepare/sparse.rs
++++ b/crates/hm-core/src/prepare/sparse.rs
+@@ -13,7 +13,7 @@
+ const NIL: u32 = u32::MAX;
+ 
+ /// EPANET's `Adjlist`: one linked list per node (1-based), new items first.
+-pub(crate) struct AdjLists {
++pub struct AdjLists {
+     head: Vec<u32>,
+     next: Vec<u32>,
+     node: Vec<i32>,
+@@ -83,7 +83,7 @@
+ }
+ 
+ /// Inputs of the set-up: network size and link ends (1-based node numbers).
+-pub(crate) struct Topology<'a> {
++pub struct Topology<'a> {
+     pub nnodes: usize,
+     pub njuncs: usize,
+     /// Start node of link k-1 (1-based node index).
+@@ -94,7 +94,7 @@
+ 
+ /// `createsparse()`. Returns the sparse structures and the adjacency lists
+ /// that `buildadjlists()` leaves behind.
+-pub(crate) fn createsparse(t: &Topology<'_>) -> (Sparse, AdjLists) {
++pub fn createsparse(t: &Topology<'_>) -> (Sparse, AdjLists) {
+     let nn = t.nnodes;
+     let nl = t.n1.len();
+     let nj = t.njuncs;
+--- a/crates/hm-core/src/simulation.rs
++++ b/crates/hm-core/src/simulation.rs
+@@ -82,9 +82,12 @@
+ 
+ /// A model being run.
+ pub struct Simulation {
+-    model: Model,
+-    prepared: Prepared,
+-    state: State,
++    /// lab
++    pub model: Model,
++    /// lab
++    pub prepared: Prepared,
++    /// lab
++    pub state: State,
+     ws: Workspace,
+     mode: Mode,
+     phase: Phase,
+@@ -263,6 +266,7 @@
+             Phase::Solved => return Err(ApplyError::NotBetweenSteps),
+             Phase::Ended => return Err(ApplyError::Ended),
+         }
++        crate::solver::lab_forget();
+         self.keep_base(&cmd);
+         command::apply(&mut self.model, &mut self.prepared, &mut self.state, libm_for(self.mode), cmd)
+             .map_err(ApplyError::Epanet)?;
+--- a/crates/hm-core/src/solver/coeffs.rs
++++ b/crates/hm-core/src/solver/coeffs.rs
+@@ -76,11 +76,16 @@
+ 
+ /// `matrixcoeffs()`.
+ pub(crate) fn matrixcoeffs(c: &Ctx<'_>, s: &mut State, w: &mut Workspace) {
++    let __t = crate::lab::now();
+     w.aii.fill(0.0);
+     w.aij.fill(0.0);
+     w.f.fill(0.0);
+     w.xflow.fill(0.0);
++    crate::lab::add(3, __t);
++    let __t = crate::lab::now();
+     linkcoeffs(c, s, w);
++    crate::lab::add(4, __t);
++    let __t = crate::lab::now();
+     emittercoeffs(c, s, w);
+     demandcoeffs(c, s, w);
+     if c.p.leakage.is_some() {
+@@ -88,6 +93,7 @@
+     }
+     nodecoeffs(c, s, w);
+     valvecoeffs(c, s, w);
++    crate::lab::add(5, __t);
+ }
+ 
+ fn linkcoeffs(c: &Ctx<'_>, s: &State, w: &mut Workspace) {
+@@ -563,3 +569,27 @@
+         w.xflow[i] -= qfa[i] + qva[i];
+     }
+ }
++
++/// lab
++pub fn headloss_list(c: &Ctx<'_>, s: &mut State, w: &mut Workspace, list: &[u32]) {
++    let m = c.m;
++    for &k in list {
++        let k = k as usize;
++        match m.links.kind[k] {
++            LinkType::CvPipe | LinkType::Pipe => pipecoeff(c, s, w, k),
++            LinkType::Pump => pumpcoeff(c, s, w, k),
++            LinkType::Pbv => pbvcoeff(c, s, w, k),
++            LinkType::Tcv => tcvcoeff(c, s, w, k),
++            LinkType::Pcv => pcvcoeff(c, s, w, k),
++            LinkType::Gpv => gpvcoeff(c, s, w, k),
++            LinkType::Fcv | LinkType::Prv | LinkType::Psv => {
++                if s.link_setting[k] == MISSING {
++                    valvecoeff(c, s, w, k, m.links.km[k]);
++                } else {
++                    w.p[k] = 0.0;
++                }
++            }
++        }
++    }
++}
++
+--- a/crates/hm-core/src/solver/linsolve.rs
++++ b/crates/hm-core/src/solver/linsolve.rs
+@@ -15,7 +15,7 @@
+ 
+ /// Returns 0, or the row (1-based) at which the matrix is not positive
+ /// definite (EPANET's ill-conditioning code).
+-pub(crate) fn linsolve(sp: &Sparse, w: &mut Workspace, n: usize) -> usize {
++pub fn linsolve(sp: &Sparse, w: &mut Workspace, n: usize) -> usize {
+     let (lnz, xlnz, nzsub) = (&sp.lnz, &sp.xlnz, &sp.nzsub);
+     let aii = &mut w.aii;
+     let aij = &mut w.aij;
+@@ -23,6 +23,7 @@
+     let temp = &mut w.temp;
+     let link = &mut w.link;
+     let first = &mut w.first;
++    let __t = crate::lab::now();
+     temp[..=n].fill(0.0);
+     link[..=n].fill(0);
+     first[..=n].fill(0);
+@@ -71,6 +72,8 @@
+         }
+     }
+ 
++    crate::lab::add(6, __t);
++    let __t = crate::lab::now();
+     // Forward substitution
+     for j in 1..=n {
+         let bj = b[j] / aii[j];
+@@ -96,5 +99,6 @@
+         }
+         b[j] = bj / aii[j];
+     }
++    crate::lab::add(7, __t);
+     0
+ }
+--- a/crates/hm-core/src/solver/mod.rs
++++ b/crates/hm-core/src/solver/mod.rs
+@@ -10,8 +10,8 @@
+ // the C code so it can be reviewed line by line against it.
+ #![allow(clippy::needless_range_loop, clippy::assign_op_pattern, clippy::if_same_then_else)]
+ 
+-mod coeffs;
+-mod linsolve;
++pub mod coeffs;
++pub mod linsolve;
+ pub mod log;
+ mod outputs;
+ mod rules;
+@@ -55,6 +55,8 @@
+ }
+ 
+ impl Workspace {
++    /// lab
++    pub fn lab(nn: usize, nl: usize, nc: usize) -> Self { Workspace { p: vec![0.0; nl], y: vec![0.0; nl], aii: vec![0.0; nn + 1], aij: vec![0.0; nc + 1], f: vec![0.0; nn + 1], xflow: vec![0.0; nn], temp: vec![0.0; nn + 1], link: vec![0; nn + 1], first: vec![0; nn + 1], actions: vec![] } }
+     /// Allocate for a prepared network (once; no allocation per step).
+     pub fn new(m: &Model, p: &Prepared) -> Self {
+         let (nn, nl) = (m.nodes.len(), m.links.len());
+@@ -100,7 +102,7 @@
+ }
+ 
+ /// Read-only inputs of the solver.
+-pub(crate) struct Ctx<'a> {
++pub struct Ctx<'a> {
+     pub m: &'a Model,
+     pub p: &'a Prepared,
+     pub libm: &'a dyn Libm,
+@@ -347,8 +349,12 @@
+ ) -> RunResult {
+     let c = Ctx { m, p, libm, nj: m.njuncs(), log };
+     let t = s.htime;
++    let __t = crate::lab::now();
+     demands(&c, s);
++    crate::lab::add(0, __t);
++    let __t = crate::lab::now();
+     controls(&c, s);
++    crate::lab::add(1, __t);
+     let (mut code, iter, relerr) = hydsolve(&c, s, w, hook);
+     if code == 0 {
+         c.event(s, Event::HydStat { iter, relerr, forced: false });
+@@ -358,7 +364,9 @@
+         if relerr > m.hyd.hacc && m.hyd.extra_iter == -1 {
+             s.halt = true;
+         }
++        let __t = crate::lab::now();
+         code = outputs::writehydwarn(&c, s, iter, relerr);
++        crate::lab::add(16, __t);
+     }
+     RunResult { t, code, iterations: iter, relerr }
+ }
+@@ -378,20 +386,28 @@
+     let c = Ctx { m, p, libm, nj: m.njuncs(), log };
+     let t = &m.times;
+     let tnow = s.htime;
++    let __t = crate::lab::now();
+     outputs::getallpumpsenergy(&c, s);
++    crate::lab::add(17, __t);
+     if s.halt {
+         s.htime = t.dur;
+     }
+     let mut hydstep = 0;
+     if s.htime < t.dur {
++        let __t = crate::lab::now();
+         hydstep = timestep::timestep(&c, s, &mut w.actions);
++        crate::lab::add(18, __t);
+     }
+     if t.dur == 0 {
+         outputs::addenergy(&c, s, 0);
+     } else if s.htime < t.dur {
++        let __t = crate::lab::now();
+         outputs::addenergy(&c, s, hydstep);
++        crate::lab::add(19, __t);
+     }
++    let __t = crate::lab::now();
+     outputs::updateflowbalance(&c, s, hydstep);
++    crate::lab::add(20, __t);
+     if s.htime < t.dur {
+         s.htime += hydstep;
+         // water quality is never opened (hydraulics only)
+@@ -424,7 +440,10 @@
+     c.event(s, Event::TrialsStart);
+     let mut iter: i32 = 1;
+     while iter <= maxtrials {
+-        coeffs::headlosscoeffs(c, s, w);
++        let __t = crate::lab::now();
++        let same = REUSE.load(std::sync::atomic::Ordering::Relaxed) && KEEP.with(|k| { let mut k = k.borrow_mut(); let r = k.4 && k.0 == s.link_flow && k.1 == s.link_setting && k.2 == s.link_status && k.3 == s.link_r; k.4 = false; r });
++        if same { SKIPS.fetch_add(1, std::sync::atomic::Ordering::Relaxed); } else { coeffs::headlosscoeffs(c, s, w); }
++        crate::lab::add(2, __t);
+         coeffs::matrixcoeffs(c, s, w);
+         hook.iteration(1, iter, 0, s, w);
+         errcode = linsolve::linsolve(&c.p.sparse, w, nj);
+@@ -436,10 +455,14 @@
+                 break;
+             }
+         }
++        let __t = crate::lab::now();
+         for i in 0..nj {
+             s.node_head[i] = w.f[c.p.sparse.row[i + 1] as usize];
+         }
++        crate::lab::add(8, __t);
++        let __t = crate::lab::now();
+         let newerr = newflows(c, s, w, &mut hydbal);
++        crate::lab::add(9, __t);
+         relerr = newerr;
+         c.event(s, Event::Trial { iter, relerr });
+         hook.iteration(3, iter, 0, s, w);
+@@ -449,10 +472,10 @@
+         if h.damp_limit > 0.0 {
+             if relerr <= h.damp_limit {
+                 s.solver.relax_factor = 0.6;
+-                valve_change = status::valvestatus(c, s);
++                let __t = crate::lab::now(); valve_change = status::valvestatus(c, s); crate::lab::add(10, __t);
+             }
+         } else {
+-            valve_change = status::valvestatus(c, s);
++            let __t = crate::lab::now(); valve_change = status::valvestatus(c, s); crate::lab::add(10, __t);
+         }
+         if hasconverged(c, s, w, relerr, &mut hydbal) {
+             if iter > h.max_iter {
+@@ -462,10 +485,10 @@
+             if valve_change {
+                 stat_change = true;
+             }
+-            if status::linkstatus(c, s) {
++            if { let __t = crate::lab::now(); let r = status::linkstatus(c, s); crate::lab::add(13, __t); r } {
+                 stat_change = true;
+             }
+-            if status::pswitch(c, s) {
++            if { let __t = crate::lab::now(); let r = status::pswitch(c, s); crate::lab::add(14, __t); r } {
+                 stat_change = true;
+             }
+             if !stat_change {
+@@ -473,7 +496,7 @@
+             }
+             nextcheck = iter + h.check_freq;
+         } else if iter <= h.max_check && iter == nextcheck {
+-            status::linkstatus(c, s);
++            let __t = crate::lab::now(); status::linkstatus(c, s); crate::lab::add(13, __t);
+             nextcheck += h.check_freq;
+         }
+         iter += 1;
+@@ -492,9 +515,11 @@
+     } else {
+         0
+     };
++    let __t = crate::lab::now();
+     for i in 0..nj {
+         s.node_demand[i] = s.demand_flow[i] + s.emitter_flow[i] + s.leakage_flow[i];
+     }
++    crate::lab::add(15, __t);
+     s.solver.relative_error = relerr;
+     s.solver.max_head_error = hydbal.maxheaderror;
+     s.solver.max_flow_change = hydbal.maxflowchange;
+@@ -643,7 +668,11 @@
+     // checkhydbalance (recomputes P and Y)
+     hb.maxheaderror = 0.0;
+     hb.maxheadlink = 1;
++    let __t = crate::lab::now();
+     coeffs::headlosscoeffs(c, s, w);
++    crate::lab::add(11, __t);
++    if REUSE.load(std::sync::atomic::Ordering::Relaxed) { KEEP.with(|k| { let mut k = k.borrow_mut(); k.0.clone_from(&s.link_flow); k.1.clone_from(&s.link_setting); k.2.clone_from(&s.link_status); k.3.clone_from(&s.link_r); k.4 = true; }); }
++    let __t = crate::lab::now();
+     for k in 0..c.m.links.len() {
+         if s.link_status[k] <= Status::Closed || w.p[k] == 0.0 {
+             continue;
+@@ -658,6 +687,7 @@
+             hb.maxheadlink = k as i32 + 1;
+         }
+     }
++    crate::lab::add(12, __t);
+     c.event(
+         s,
+         Event::HydBalance {
+@@ -745,3 +775,12 @@
+     }
+     converged
+ }
++
++/// lab
++pub static REUSE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
++/// lab
++pub static SKIPS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
++type Keep = (Vec<f64>, Vec<f64>, Vec<Status>, Vec<f64>, bool);
++thread_local! { static KEEP: std::cell::RefCell<Keep> = const { std::cell::RefCell::new((vec![], vec![], vec![], vec![], false)) }; }
++/// lab
++pub fn lab_forget() { KEEP.with(|k| k.borrow_mut().4 = false); }

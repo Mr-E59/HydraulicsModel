@@ -1,0 +1,12 @@
+## corpus/networks/ext/GRID57460.inp hold steps 10 hacc 0.01 status-changed 0
+nodes 28900 (nj 28899) links 57460; cycles(merged) 28561; bridges 0 core links 57460 core unknowns 28899 of which degree-2 3
+full GGA: n 28899 nnz(L) 676034 flops 6.449e7 | core GGA: n 28899 nnz(L) 676034 flops 6.449e7
+cycle basis built in 0.05 s
+engine vs tight: max 2.5e-8 rms 1.5e-8
+GGA as EPANET                        36.6817 ms/step it  1.00 | headloss 2.3814 asm 0.4848 factor+solve 33.5502 update 0.2120 other 0.0009 | err max 2.5e-8 ft rms 1.4e-8 
+GGA + head loss reuse                35.9416 ms/step it  1.00 | headloss 1.3604 asm 0.4836 factor+solve 33.8716 update 0.1925 other 0.0009 | err max 2.5e-8 ft rms 1.4e-8 
+core GGA + reuse                     36.0990 ms/step it  1.00 | headloss 1.3336 asm 0.4845 factor+solve 33.9301 update 0.1990 other 0.1218 | err max 2.5e-8 ft rms 1.4e-8 
+GGA + reuse + kept factor + CG       10.0074 ms/step it  1.00 | headloss 1.3881 asm 0.5658 factor+solve 7.7894 update 0.1398 other 0.0000 | err max 7.3e-7 ft rms 6.8e-7 refactored 1 times, CG its/linear solve 1.0
+loops, BFS-tree cycles             cycles 28561, total cycle length 4912492: matrix > 1.5 M off-diagonals, skipped
+loops, short cycles: n 28561 cycle length mean 4.0 offdiag(A) 56784 nnz(L) 675133 flops 6.694e7 (set-up 1.22 s)
+loops, short cycles                  34.7002 ms/step it  1.00 | headloss 1.2817 asm 0.6902 factor+solve 32.2457 update 0.2582 other 0.2044 | err max 6.8e-7 ft rms 6.7e-7 

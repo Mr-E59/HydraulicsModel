@@ -1,0 +1,56 @@
+## corpus/networks/ext/L-TOWN.inp persec steps 200 hacc 0.01 status-changed 0
+nodes 785 (nj 782) links 909; cycles(merged) 127; bridges 67 core links 842 core unknowns 715 of which degree-2 494
+engine vs tight: max 8.6e-2 rms 8.0e-3
+pipe inertia time constant L/(gA)/h'(Q), s: p10 20.416 median 53.137 p90 174.404 p99 1903.54 max 2105320.9; share > 1 s: 100.0%
+RWC implicit dt 1 s: 0.074 ms/step it 1.56; heads differ from quasi-steady: max 4.08 ft rms 0.635 ft
+RWC implicit dt 0.1 s: 0.069 ms/step it 1.54; heads differ from quasi-steady: max 35.73 ft rms 5.284 ft
+RWC implicit dt 0.01 s: 0.068 ms/step it 1.54; heads differ from quasi-steady: max 332.82 ft rms 47.681 ft
+RWC implicit dt 0.001 s: 0.068 ms/step it 1.54; heads differ from quasi-steady: max 3292.90 ft rms 471.061 ft
+MOC dt 0.1 s: reaches 9.050e2, pipes shorter than one reach 905/905
+   interior kernel 0.50 ns/reach -> 0.0005 ms/step, x real time 220300.78 (h[1]=100.62398785856271)
+MOC dt 0.01 s: reaches 3.596e3, pipes shorter than one reach 10/905
+   interior kernel 1.00 ns/reach -> 0.0036 ms/step, x real time 2787.05 (h[1]=101.39399653613631)
+MOC dt 0.001 s: reaches 3.594e4, pipes shorter than one reach 0/905
+   interior kernel 0.95 ns/reach -> 0.0341 ms/step, x real time 29.30 (h[1]=100.7693656706526)
+## corpus/networks/ext/KY12.inp persec steps 200 hacc 0.0001 status-changed 0
+nodes 2355 (nj 2347) links 2463; cycles(merged) 116; bridges 1366 core links 1097 core unknowns 981 of which degree-2 848
+engine vs tight: max 5.7e0 rms 1.5e-1
+pipe inertia time constant L/(gA)/h'(Q), s: p10 13.628 median 195.278 p90 3536.728 p99 51225.49 max 85076577.0; share > 1 s: 100.0%
+RWC implicit dt 1 s: 0.242 ms/step it 2.00; heads differ from quasi-steady: max 78.57 ft rms 3.720 ft
+RWC implicit dt 0.1 s: 0.232 ms/step it 2.00; heads differ from quasi-steady: max 779.29 ft rms 36.845 ft
+RWC implicit dt 0.01 s: 0.234 ms/step it 2.00; heads differ from quasi-steady: max 7782.02 ft rms 367.829 ft
+RWC implicit dt 0.001 s: 0.233 ms/step it 2.00; heads differ from quasi-steady: max 77348.47 ft rms 3653.082 ft
+MOC dt 0.1 s: reaches 5.760e3, pipes shorter than one reach 962/2426
+   interior kernel 1.05 ns/reach -> 0.0060 ms/step, x real time 16532.16 (h[1]=101.73152017939262)
+MOC dt 0.01 s: reaches 5.405e4, pipes shorter than one reach 30/2426
+   interior kernel 1.13 ns/reach -> 0.0613 ms/step, x real time 163.11 (h[1]=100.5695143488072)
+MOC dt 0.001 s: reaches 5.405e5, pipes shorter than one reach 10/2426
+   interior kernel 1.42 ns/reach -> 0.7697 ms/step, x real time 1.30 (h[1]=100.07084655124507)
+## corpus/networks/ext/BWSN2.inp persec steps 60 hacc 0.001 status-changed 0
+nodes 12527 (nj 12523) links 14831; cycles(merged) 2308; bridges 3825 core links 11006 core unknowns 8698 of which degree-2 5523
+engine vs tight: max 6.1e-1 rms 5.5e-3
+pipe inertia time constant L/(gA)/h'(Q), s: p10 64.344 median 268.528 p90 2081.120 p99 15132937.44 max 13017721268.1; share > 1 s: 100.0%
+RWC implicit dt 1 s: 1.477 ms/step it 2.00; heads differ from quasi-steady: max 285.04 ft rms 49.894 ft
+RWC implicit dt 0.1 s: 1.432 ms/step it 2.00; heads differ from quasi-steady: max 2847.67 ft rms 498.861 ft
+RWC implicit dt 0.01 s: 1.432 ms/step it 2.00; heads differ from quasi-steady: max 28472.35 ft rms 4987.676 ft
+RWC implicit dt 0.001 s: 1.428 ms/step it 2.00; heads differ from quasi-steady: max 284570.06 ft rms 49791.457 ft
+MOC dt 0.1 s: reaches 1.868e4, pipes shorter than one reach 8997/14822
+   interior kernel 0.93 ns/reach -> 0.0173 ms/step, x real time 5775.42 (h[1]=101.15880724545488)
+MOC dt 0.01 s: reaches 1.539e5, pipes shorter than one reach 441/14822
+   interior kernel 1.54 ns/reach -> 0.2373 ms/step, x real time 42.14 (h[1]=100.23346362968059)
+MOC dt 0.001 s: reaches 1.537e6, pipes shorter than one reach 1/14822
+   interior kernel 1.62 ns/reach -> 2.4936 ms/step, x real time 0.40 (h[1]=100.02472932202978)
+## corpus/networks/ext/GRID57460.inp persec steps 4 hacc 0.01 status-changed 0
+nodes 28900 (nj 28899) links 57460; cycles(merged) 28561; bridges 0 core links 57460 core unknowns 28899 of which degree-2 3
+engine vs tight: max 3.3e-5 rms 1.8e-5
+pipe inertia time constant L/(gA)/h'(Q), s: p10 16.173 median 198.020 p90 198.020 p99 198.02 max 198.0; share > 1 s: 100.0%
+RWC implicit dt 1 s: 36.149 ms/step it 1.00; heads differ from quasi-steady: max 0.03 ft rms 0.019 ft
+RWC implicit dt 0.1 s: 36.333 ms/step it 1.00; heads differ from quasi-steady: max 0.33 ft rms 0.190 ft
+RWC implicit dt 0.01 s: 35.012 ms/step it 1.00; heads differ from quasi-steady: max 3.28 ft rms 1.900 ft
+RWC implicit dt 0.001 s: 35.879 ms/step it 1.00; heads differ from quasi-steady: max 32.82 ft rms 19.002 ft
+MOC dt 0.1 s: reaches 5.746e4, pipes shorter than one reach 57460/57460
+   interior kernel 0.99 ns/reach -> 0.0566 ms/step, x real time 1765.79 (h[1]=100.54293319879967)
+MOC dt 0.01 s: reaches 5.746e4, pipes shorter than one reach 57460/57460
+   interior kernel 0.98 ns/reach -> 0.0562 ms/step, x real time 178.05 (h[1]=100.54293319879967)
+MOC dt 0.001 s: reaches 5.746e4, pipes shorter than one reach 57460/57460
+   interior kernel 1.03 ns/reach -> 0.0593 ms/step, x real time 16.86 (h[1]=100.54293319879967)
