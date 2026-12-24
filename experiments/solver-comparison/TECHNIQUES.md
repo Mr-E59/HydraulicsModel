@@ -25,7 +25,7 @@
 | reuse + vector pow + LDL schedule | 1.84 / 1.80 | 1.68 / 1.61 | 1.63 / 1.57 | not run |
 
 3. **On BWSN2 and L-TOWN no technique changed anything that matters** at 1-s steps: heads within 0.0003 ft, every open/close change at the same second.
-4. **KY12 has a branching point.** At t = 72,830 s one solve can end with two different sets of open pipes around tanks T-4 and T-7. One path is up to 21 ft off in a tank for about 12 hours, then the runs come back together (0.16 ft apart at the end of the week's second day).
+4. **KY12 has a branching point.** At t = 72,830 s one solve can end with two different sets of open pipes around tanks T-4 and T-7. The two paths are up to 21 ft apart in a tank and stay more than 1 ft apart for about 24 hours, then come back together (0.18 ft apart after 48 hours).
    - Replaying that moment 500 times with rounding-level nudges, today's GGA takes the other path once. So does the control.
    - Exact-order schedule: once. Vector pow: never. LDL schedule: 19 times. LDL with updates summed first: 88 times.
    - In the week-long run, reuse + vector pow + LDL took the other path.
