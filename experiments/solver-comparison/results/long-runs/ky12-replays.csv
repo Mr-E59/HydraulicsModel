@@ -1,0 +1,10 @@
+accuracy,nudge,technique,replays,max_iterations,failed_solves,outcomes
+1e-5,1e-13,GGA,500,28,0,A:499 B:1
+1e-5,1e-13,other math library,500,28,0,A:499 B:1
+1e-5,1e-13,vector pow,500,17,0,A:500
+1e-5,1e-13,LDL,500,28,0,A:481 B:19
+1e-5,1e-13,exact-order schedule,500,28,0,A:499 B:1
+1e-5,1e-13,vector pow + exact-order schedule,500,17,0,A:500
+1e-5,1e-13,vector pow + LDL,500,28,0,A:488 B:12
+1e-5,1e-13,LDL summed,500,28,0,A:412 B:88
+1e-5,1e-13,vector pow + LDL summed,500,28,0,A:427 B:73

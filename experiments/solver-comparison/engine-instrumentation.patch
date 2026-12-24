@@ -81,7 +81,15 @@
              .map_err(ApplyError::Epanet)?;
 --- a/crates/hm-core/src/solver/coeffs.rs
 +++ b/crates/hm-core/src/solver/coeffs.rs
-@@ -76,11 +76,16 @@
+@@ -54,6 +54,7 @@
+ 
+ /// `headlosscoeffs()`: P and Y of every link.
+ pub(crate) fn headlosscoeffs(c: &Ctx<'_>, s: &mut State, w: &mut Workspace) {
++    if super::fast::headloss(c, s, w) { return; }
+     let m = c.m;
+     for k in 0..m.links.len() {
+         match m.links.kind[k] {
+@@ -76,11 +77,16 @@
  
  /// `matrixcoeffs()`.
  pub(crate) fn matrixcoeffs(c: &Ctx<'_>, s: &mut State, w: &mut Workspace) {
@@ -98,7 +106,7 @@
      emittercoeffs(c, s, w);
      demandcoeffs(c, s, w);
      if c.p.leakage.is_some() {
-@@ -88,6 +93,7 @@
+@@ -88,6 +94,7 @@
      }
      nodecoeffs(c, s, w);
      valvecoeffs(c, s, w);
@@ -106,7 +114,7 @@
  }
  
  fn linkcoeffs(c: &Ctx<'_>, s: &State, w: &mut Workspace) {
-@@ -563,3 +569,27 @@
+@@ -563,3 +570,27 @@
          w.xflow[i] -= qfa[i] + qva[i];
      }
  }
@@ -134,18 +142,132 @@
 +    }
 +}
 +
+--- /dev/null
++++ b/crates/hm-core/src/solver/fast.rs
+@@ -0,0 +1,110 @@
++//! Scratch: vector pow and a precomputed LDL schedule, switched on by flags.
++#![allow(missing_docs, clippy::all)]
++use super::{Ctx, Workspace, coeffs}; use crate::model::{HeadLoss, LinkType, Status}; use crate::prepare::Sparse; use crate::state::State;
++use std::cell::RefCell; use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
++pub static VEC: AtomicU8 = AtomicU8::new(0); pub static LDL: AtomicU8 = AtomicU8::new(0);
++#[derive(Default)] struct Pk { on: bool, k: Vec<u32>, r: Vec<f64>, km: Vec<f64>, q: Vec<f64>, p: Vec<f64>, y: Vec<f64>, rest: Vec<u32>, hexp: f64, rq: f64 }
++thread_local! { static PK: RefCell<Pk> = RefCell::new(Pk::default()); static ST: RefCell<Option<Stat>> = const { RefCell::new(None) }; }
++pub fn reset() { PK.with(|p| *p.borrow_mut() = Pk::default()); ST.with(|s| *s.borrow_mut() = None); }
++#[inline(always)]
++fn vpow(x: f64, y: f64) -> f64 {
++    // x > 0 normal
++    let b = x.to_bits();
++    let off = b.wrapping_sub(0x3FE6A09E667F3BCD);
++    let e = ((off as i64) >> 52) as i64;
++    let m = f64::from_bits(b.wrapping_sub((e as u64) << 52));
++    // i64->f64 by the magic-number trick (vectorises without AVX-512)
++    let ef = f64::from_bits((e.wrapping_add(0x4338000000000000)) as u64) - 6755399441055744.0;
++    let s = (m - 1.0) / (m + 1.0);
++    let z = s * s;
++    let mut p = 2.0 / 21.0;
++    p = p * z + 2.0 / 19.0; p = p * z + 2.0 / 17.0; p = p * z + 2.0 / 15.0; p = p * z + 2.0 / 13.0; p = p * z + 2.0 / 11.0;
++    p = p * z + 2.0 / 9.0; p = p * z + 2.0 / 7.0; p = p * z + 2.0 / 5.0; p = p * z + 2.0 / 3.0;
++    let ln = s * 2.0 + s * z * p;
++    let l2 = ln * std::f64::consts::LOG2_E;
++    let t0 = y * ef; let t = t0 + y * l2;
++    let k = (t + 6755399441055744.0) - 6755399441055744.0;
++    let r = ((t0 - k) + y * l2) * std::f64::consts::LN_2;
++    let mut q = 1.0 / 6227020800.0;
++    q = q * r + 1.0 / 479001600.0; q = q * r + 1.0 / 39916800.0; q = q * r + 1.0 / 3628800.0; q = q * r + 1.0 / 362880.0; q = q * r + 1.0 / 40320.0;
++    q = q * r + 1.0 / 5040.0; q = q * r + 1.0 / 720.0; q = q * r + 1.0 / 120.0; q = q * r + 1.0 / 24.0; q = q * r + 1.0 / 6.0; q = q * r + 0.5; q = q * r + 1.0; q = q * r + 1.0;
++    let kb = (k + 6755399441055744.0).to_bits();
++    q * f64::from_bits(kb.wrapping_add(1023) << 52)
++}
++
++#[inline(always)] fn body(a: &mut Pk) { let n = a.k.len(); let (h, rq) = (a.hexp, a.rq); let ex = h - 1.0; let (r, km, q, p, y) = (&a.r[..n], &a.km[..n], &a.q[..n], &mut a.p[..n], &mut a.y[..n]);
++    for i in 0..n { let aq = q[i].abs(); let g0 = h * r[i] * vpow(if aq > 1e-300 { aq } else { 1e-300 }, ex); let lo = g0 < rq; let g = if lo { rq / h } else { g0 }; let hl = if lo { (rq / h) * aq } else { g0 * aq / h };
++        let hl = hl + km[i] * aq * aq; let g = g + 2.0 * km[i] * aq; p[i] = 1.0 / g; y[i] = (if q[i] < 0.0 { -hl } else { hl }) / g; } }
++#[target_feature(enable = "avx2")] fn b4(a: &mut Pk) { body(a) }
++#[target_feature(enable = "avx512f,avx512dq")] fn b8(a: &mut Pk) { body(a) }
++fn b2(a: &mut Pk) { body(a) }
++#[allow(unsafe_code)]
++pub fn headloss(c: &Ctx<'_>, s: &mut State, w: &mut Workspace) -> bool { let lanes = VEC.load(Relaxed); if lanes == 0 || c.m.hyd.formflag != HeadLoss::HazenWilliams { return false; }
++    PK.with(|p| { let a = &mut *p.borrow_mut(); if !a.on { a.on = true; a.hexp = c.m.hyd.hexp; a.rq = c.m.hyd.rqtol; for k in 0..c.m.links.len() { if matches!(c.m.links.kind[k], LinkType::Pipe | LinkType::CvPipe) { a.k.push(k as u32); a.r.push(s.link_r[k]); a.km.push(c.m.links.km[k]); } else { a.rest.push(k as u32); } } let n = a.k.len(); a.q = vec![0.0; n]; a.p = vec![0.0; n]; a.y = vec![0.0; n]; }
++        for (q, &k) in a.q.iter_mut().zip(&a.k) { *q = s.link_flow[k as usize]; }
++        match lanes { 8 => unsafe { b8(a) }, 4 => unsafe { b4(a) }, _ => b2(a) }
++        for i in 0..a.k.len() { let k = a.k[i] as usize; if s.link_status[k] <= Status::Closed { w.p[k] = 1.0 / super::super::prepare::coeffs::CBIG; w.y[k] = s.link_flow[k]; } else { w.p[k] = a.p[i]; w.y[k] = a.y[i]; } }
++        coeffs::headloss_list(c, s, w, &a.rest); }); true }
++pub fn solve(sp: &Sparse, w: &mut Workspace, n: usize) -> Option<usize> { let f = LDL.load(Relaxed); if f == 0 { return None; } if f == 3 { return Some(EX.with(|s| s.borrow_mut().get_or_insert_with(|| Exact::new(sp, n)).solve(w))); } Some(ST.with(|s| { let mut s = s.borrow_mut(); let q = s.get_or_insert_with(|| Stat::new(sp, n)); if f == 2 { q.solve_sum(w) } else { q.solve(w) } })) }
++pub struct Stat { n: usize, xl: Vec<u32>, ri: Vec<u32>, src: Vec<u32>, tgt: Vec<u32>, l: Vec<f64>, d: Vec<f64>, la: Vec<f64>, da: Vec<f64> }
++impl Stat {
++    pub fn new(sp: &Sparse, n: usize) -> Stat {
++        let xl: Vec<u32> = (0..n).map(|j| sp.xlnz[j + 1] - 1).chain([sp.xlnz[n + 1] - 1]).collect(); let nz = xl[n] as usize;
++        let ri: Vec<u32> = (1..=nz).map(|i| sp.nzsub[i] - 1).collect(); let src: Vec<u32> = (1..=nz).map(|i| sp.lnz[i]).collect();
++        let mut pos = vec![u32::MAX; n]; let mut cols: Vec<Vec<(usize, usize)>> = vec![vec![]; n]; // for target column c: (j, a index)
++        for j in 0..n { for a in xl[j] as usize..xl[j + 1] as usize { cols[ri[a] as usize].push((j, a)); } }
++        let mut st = vec![0usize; nz + 1]; for j in 0..n { for a in xl[j] as usize..xl[j + 1] as usize { st[a + 1] = xl[j + 1] as usize - a - 1; } } for i in 0..nz { st[i + 1] += st[i]; }
++        let mut tgt = vec![0u32; st[nz]];
++        for c in 0..n { for q in xl[c]..xl[c + 1] { pos[ri[q as usize] as usize] = q; } for &(j, a) in &cols[c] { let mut t = st[a]; for b in a + 1..xl[j + 1] as usize { tgt[t] = pos[ri[b] as usize]; t += 1; } } }
++        Stat { n, xl, ri, src, tgt, l: vec![0.0; nz], d: vec![0.0; n], la: vec![], da: vec![] }
++    }
++    /// EPANET's rounding pattern: collect each entry's updates in a separate sum, subtract once
++    pub fn solve_sum(&mut self, w: &mut Workspace) -> usize {
++        let n = self.n; let nz = self.l.len(); if self.la.len() != nz { self.la = vec![0.0; nz]; self.da = vec![0.0; n]; } self.la.fill(0.0); self.da.fill(0.0);
++        for (l, &s) in self.l.iter_mut().zip(&self.src) { *l = w.aij[s as usize]; } self.d.copy_from_slice(&w.aii[1..=n]);
++        let mut t = 0usize; let b = &mut w.f[1..=n]; let ri = &self.ri;
++        for j in 0..n { let (i0, i1) = (self.xl[j] as usize, self.xl[j + 1] as usize); let dj = self.d[j] - self.da[j]; if !(dj > 0.0) { return j + 1; } self.d[j] = dj; let bj = b[j];
++            let cj = &mut self.l[i0..i1]; for (x, &a) in cj.iter_mut().zip(&self.la[i0..i1]) { *x -= a; } let rj = &ri[i0..i1];
++            for a in 0..cj.len() { let lv = cj[a]; let lj = lv / dj; let ia = rj[a] as usize; self.da[ia] += lv * lj; b[ia] -= lj * bj;
++                let m = cj.len() - a - 1; for (&x, &tg) in cj[a + 1..].iter().zip(&self.tgt[t..t + m]) { self.la[tg as usize] += x * lj; } t += m; cj[a] = lj; }
++            b[j] = bj / dj; }
++        for j in (0..n).rev() { let (i0, i1) = (self.xl[j] as usize, self.xl[j + 1] as usize); let mut x = b[j]; for (&i, &l) in ri[i0..i1].iter().zip(&self.l[i0..i1]) { x -= l * b[i as usize]; } b[j] = x; }
++        0
++    }
++    pub fn solve(&mut self, w: &mut Workspace) -> usize {
++        let n = self.n; for (l, &s) in self.l.iter_mut().zip(&self.src) { *l = w.aij[s as usize]; } self.d.copy_from_slice(&w.aii[1..=n]);
++        let mut t = 0usize; let b = &mut w.f[1..=n]; let ri = &self.ri;
++        for j in 0..n { let (i0, i1) = (self.xl[j] as usize, self.xl[j + 1] as usize); let dj = self.d[j]; if !(dj > 0.0) { return j + 1; } let di = 1.0 / dj; let bj = b[j];
++            let (cj, rest) = self.l.split_at_mut(i1); let cj = &mut cj[i0..]; let rj = &ri[i0..i1];
++            for a in 0..cj.len() { let lv = cj[a]; let lj = lv * di; let ia = rj[a] as usize; self.d[ia] -= lv * lj; b[ia] -= lj * bj;
++                let m = cj.len() - a - 1; for (&x, &tg) in cj[a + 1..].iter().zip(&self.tgt[t..t + m]) { rest[tg as usize - i1] -= x * lj; } t += m; cj[a] = lj; }
++            b[j] = bj * di; }
++        for j in (0..n).rev() { let (i0, i1) = (self.xl[j] as usize, self.xl[j + 1] as usize); let mut x = b[j]; for (&i, &l) in ri[i0..i1].iter().zip(&self.l[i0..i1]) { x -= l * b[i as usize]; } b[j] = x; }
++        0
++    }
++}
++
++/// EPANET's Cholesky, same operations in the same order; only the linked lists and index chains are precomputed.
++pub struct Exact { n: usize, xl: Vec<u32>, ri: Vec<u32>, src: Vec<u32>, us: Vec<u32>, up: Vec<(u32, u32)>, l: Vec<f64>, d: Vec<f64>, t: Vec<f64> }
++impl Exact {
++    pub fn new(sp: &Sparse, n: usize) -> Exact {
++        let xl: Vec<u32> = (1..=n + 1).map(|j| sp.xlnz[j] - 1).collect(); let nz = xl[n] as usize; let ri: Vec<u32> = (1..=nz).map(|i| sp.nzsub[i] - 1).collect(); let src: Vec<u32> = (1..=nz).map(|i| sp.lnz[i]).collect();
++        // run EPANET's link/first bookkeeping once and record, per column, the updating columns in its order
++        let (mut link, mut first) = (vec![usize::MAX; n], vec![0usize; n]); let (mut us, mut up) = (vec![0u32], vec![]);
++        for j in 0..n { let mut k = link[j]; while k != usize::MAX { let nk = link[k]; let kf = first[k]; let end = xl[k + 1] as usize; up.push((kf as u32, end as u32)); if kf + 1 < end { first[k] = kf + 1; let i = ri[kf + 1] as usize; link[k] = link[i]; link[i] = k; } k = nk; }
++            let (a, b) = (xl[j] as usize, xl[j + 1] as usize); if a < b { first[j] = a; let i = ri[a] as usize; link[j] = link[i]; link[i] = j; } us.push(up.len() as u32); }
++        Exact { n, xl, ri, src, us, up, l: vec![0.0; nz], d: vec![0.0; n], t: vec![0.0; n] }
++    }
++    pub fn solve(&mut self, w: &mut Workspace) -> usize {
++        let n = self.n; for (l, &s) in self.l.iter_mut().zip(&self.src) { *l = w.aij[s as usize]; } let (l, t, ri) = (&mut self.l[..], &mut self.t[..], &self.ri[..]); t.fill(0.0);
++        for j in 0..n { let mut dj = 0.0;
++            for &(a, b) in &self.up[self.us[j] as usize..self.us[j + 1] as usize] { let (a, b) = (a as usize, b as usize); let x = l[a]; dj += x * x; for (&i, &v) in ri[a + 1..b].iter().zip(&l[a + 1..b]) { t[i as usize] += v * x; } }
++            dj = w.aii[j + 1] - dj; if dj <= 0.0 { return j + 1; } dj = dj.sqrt(); self.d[j] = dj;
++            let (a, b) = (self.xl[j] as usize, self.xl[j + 1] as usize); for (&i, v) in ri[a..b].iter().zip(&mut l[a..b]) { let i = i as usize; *v = (*v - t[i]) / dj; t[i] = 0.0; } }
++        let b = &mut w.f[1..=n];
++        for j in 0..n { let x = b[j] / self.d[j]; b[j] = x; let (p, q) = (self.xl[j] as usize, self.xl[j + 1] as usize); for (&i, &v) in ri[p..q].iter().zip(&l[p..q]) { b[i as usize] -= v * x; } }
++        for j in (0..n).rev() { let mut x = b[j]; let (p, q) = (self.xl[j] as usize, self.xl[j + 1] as usize); for (&i, &v) in ri[p..q].iter().zip(&l[p..q]) { x -= v * b[i as usize]; } b[j] = x / self.d[j]; }
++        0
++    }
++}
++thread_local! { static EX: RefCell<Option<Exact>> = const { RefCell::new(None) }; }
 --- a/crates/hm-core/src/solver/linsolve.rs
 +++ b/crates/hm-core/src/solver/linsolve.rs
-@@ -15,7 +15,7 @@
+@@ -15,7 +15,8 @@
  
  /// Returns 0, or the row (1-based) at which the matrix is not positive
  /// definite (EPANET's ill-conditioning code).
 -pub(crate) fn linsolve(sp: &Sparse, w: &mut Workspace, n: usize) -> usize {
 +pub fn linsolve(sp: &Sparse, w: &mut Workspace, n: usize) -> usize {
++    if let Some(r) = super::fast::solve(sp, w, n) { return r; }
      let (lnz, xlnz, nzsub) = (&sp.lnz, &sp.xlnz, &sp.nzsub);
      let aii = &mut w.aii;
      let aij = &mut w.aij;
-@@ -23,6 +23,7 @@
+@@ -23,6 +24,7 @@
      let temp = &mut w.temp;
      let link = &mut w.link;
      let first = &mut w.first;
@@ -153,7 +275,7 @@
      temp[..=n].fill(0.0);
      link[..=n].fill(0);
      first[..=n].fill(0);
-@@ -71,6 +72,8 @@
+@@ -71,6 +73,8 @@
          }
      }
  
@@ -162,7 +284,7 @@
      // Forward substitution
      for j in 1..=n {
          let bj = b[j] / aii[j];
-@@ -96,5 +99,6 @@
+@@ -96,5 +100,6 @@
          }
          b[j] = bj / aii[j];
      }
@@ -171,18 +293,20 @@
  }
 --- a/crates/hm-core/src/solver/mod.rs
 +++ b/crates/hm-core/src/solver/mod.rs
-@@ -10,8 +10,8 @@
+@@ -10,8 +10,10 @@
  // the C code so it can be reviewed line by line against it.
  #![allow(clippy::needless_range_loop, clippy::assign_op_pattern, clippy::if_same_then_else)]
  
 -mod coeffs;
 -mod linsolve;
 +pub mod coeffs;
++/// lab
++pub mod fast;
 +pub mod linsolve;
  pub mod log;
  mod outputs;
  mod rules;
-@@ -55,6 +55,8 @@
+@@ -55,6 +57,8 @@
  }
  
  impl Workspace {
@@ -191,7 +315,7 @@
      /// Allocate for a prepared network (once; no allocation per step).
      pub fn new(m: &Model, p: &Prepared) -> Self {
          let (nn, nl) = (m.nodes.len(), m.links.len());
-@@ -100,7 +102,7 @@
+@@ -100,7 +104,7 @@
  }
  
  /// Read-only inputs of the solver.
@@ -200,7 +324,7 @@
      pub m: &'a Model,
      pub p: &'a Prepared,
      pub libm: &'a dyn Libm,
-@@ -347,8 +349,12 @@
+@@ -347,8 +351,12 @@
  ) -> RunResult {
      let c = Ctx { m, p, libm, nj: m.njuncs(), log };
      let t = s.htime;
@@ -213,7 +337,7 @@
      let (mut code, iter, relerr) = hydsolve(&c, s, w, hook);
      if code == 0 {
          c.event(s, Event::HydStat { iter, relerr, forced: false });
-@@ -358,7 +364,9 @@
+@@ -358,7 +366,9 @@
          if relerr > m.hyd.hacc && m.hyd.extra_iter == -1 {
              s.halt = true;
          }
@@ -223,7 +347,7 @@
      }
      RunResult { t, code, iterations: iter, relerr }
  }
-@@ -378,20 +386,28 @@
+@@ -378,20 +388,28 @@
      let c = Ctx { m, p, libm, nj: m.njuncs(), log };
      let t = &m.times;
      let tnow = s.htime;
@@ -252,7 +376,7 @@
      if s.htime < t.dur {
          s.htime += hydstep;
          // water quality is never opened (hydraulics only)
-@@ -424,7 +440,10 @@
+@@ -424,7 +442,10 @@
      c.event(s, Event::TrialsStart);
      let mut iter: i32 = 1;
      while iter <= maxtrials {
@@ -264,7 +388,7 @@
          coeffs::matrixcoeffs(c, s, w);
          hook.iteration(1, iter, 0, s, w);
          errcode = linsolve::linsolve(&c.p.sparse, w, nj);
-@@ -436,10 +455,14 @@
+@@ -436,10 +457,14 @@
                  break;
              }
          }
@@ -279,7 +403,7 @@
          relerr = newerr;
          c.event(s, Event::Trial { iter, relerr });
          hook.iteration(3, iter, 0, s, w);
-@@ -449,10 +472,10 @@
+@@ -449,10 +474,10 @@
          if h.damp_limit > 0.0 {
              if relerr <= h.damp_limit {
                  s.solver.relax_factor = 0.6;
@@ -292,7 +416,7 @@
          }
          if hasconverged(c, s, w, relerr, &mut hydbal) {
              if iter > h.max_iter {
-@@ -462,10 +485,10 @@
+@@ -462,10 +487,10 @@
              if valve_change {
                  stat_change = true;
              }
@@ -305,7 +429,7 @@
                  stat_change = true;
              }
              if !stat_change {
-@@ -473,7 +496,7 @@
+@@ -473,7 +498,7 @@
              }
              nextcheck = iter + h.check_freq;
          } else if iter <= h.max_check && iter == nextcheck {
@@ -314,7 +438,7 @@
              nextcheck += h.check_freq;
          }
          iter += 1;
-@@ -492,9 +515,11 @@
+@@ -492,9 +517,11 @@
      } else {
          0
      };
@@ -326,7 +450,7 @@
      s.solver.relative_error = relerr;
      s.solver.max_head_error = hydbal.maxheaderror;
      s.solver.max_flow_change = hydbal.maxflowchange;
-@@ -643,7 +668,11 @@
+@@ -643,7 +670,11 @@
      // checkhydbalance (recomputes P and Y)
      hb.maxheaderror = 0.0;
      hb.maxheadlink = 1;
@@ -338,7 +462,7 @@
      for k in 0..c.m.links.len() {
          if s.link_status[k] <= Status::Closed || w.p[k] == 0.0 {
              continue;
-@@ -658,6 +687,7 @@
+@@ -658,6 +689,7 @@
              hb.maxheadlink = k as i32 + 1;
          }
      }
@@ -346,7 +470,7 @@
      c.event(
          s,
          Event::HydBalance {
-@@ -745,3 +775,12 @@
+@@ -745,3 +777,12 @@
      }
      converged
  }

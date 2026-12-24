@@ -4,14 +4,15 @@ Parked here on `exp/p2-solver-comparison` (owner, 24 Dec 2026). **Never merged**
 
 | path | what it is |
 |---|---|
-| `engine-instrumentation.patch` | timers, the head-loss reuse switch and public internals for `hm-core`; not applied on this branch |
+| `engine-instrumentation.patch` | timers, the technique switches (`solver/fast.rs`) and public internals for `hm-core`; not applied on this branch |
 | `examples/prof.rs` | time per solver phase |
 | `examples/alt.rs` | the methods compared on the same steps; `RWC=1` runs the inertia and water-hammer tests, `DUMP=file` writes the matrix |
 | `examples/dt.rs` | effect of the hydraulic step |
 | `ACCURACY.md`, `examples/tol.rs`, `examples/floor.rs`, `results/accuracy/` | analysis 1: how exact today's GGA is at each accuracy setting |
+| `TECHNIQUES.md`, `examples/long.rs`, `examples/branch.rs`, `results/long-runs/` | analysis 2: techniques in long runs with real switching |
 | `faer-bench/`, `orderings.py` | sparse libraries and orderings on the dumped matrices |
 | `results/` | raw output of the runs |
-| `figures/`, `plot.py` | the graphs; `plot.py` draws all except `accuracy_setting.png` |
+| `figures/`, `plot.py` | the graphs; `plot.py` draws all except `accuracy_setting.png` and `techniques_long_runs.png` |
 
 ## Run it again
 
