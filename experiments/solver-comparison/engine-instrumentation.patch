@@ -85,7 +85,7 @@
  
  /// `headlosscoeffs()`: P and Y of every link.
  pub(crate) fn headlosscoeffs(c: &Ctx<'_>, s: &mut State, w: &mut Workspace) {
-+    if super::fast::headloss(c, s, w) { return; }
++    if super::fast::headloss(c, s, w) || super::fast::headloss_par(c, s, w) { return; }
      let m = c.m;
      for k in 0..m.links.len() {
          match m.links.kind[k] {
@@ -144,7 +144,7 @@
 +
 --- /dev/null
 +++ b/crates/hm-core/src/solver/fast.rs
-@@ -0,0 +1,110 @@
+@@ -0,0 +1,154 @@
 +//! Scratch: vector pow and a precomputed LDL schedule, switched on by flags.
 +#![allow(missing_docs, clippy::all)]
 +use super::{Ctx, Workspace, coeffs}; use crate::model::{HeadLoss, LinkType, Status}; use crate::prepare::Sparse; use crate::state::State;
@@ -182,6 +182,7 @@
 +#[inline(always)] fn body(a: &mut Pk) { let n = a.k.len(); let (h, rq) = (a.hexp, a.rq); let ex = h - 1.0; let (r, km, q, p, y) = (&a.r[..n], &a.km[..n], &a.q[..n], &mut a.p[..n], &mut a.y[..n]);
 +    for i in 0..n { let aq = q[i].abs(); let g0 = h * r[i] * vpow(if aq > 1e-300 { aq } else { 1e-300 }, ex); let lo = g0 < rq; let g = if lo { rq / h } else { g0 }; let hl = if lo { (rq / h) * aq } else { g0 * aq / h };
 +        let hl = hl + km[i] * aq * aq; let g = g + 2.0 * km[i] * aq; p[i] = 1.0 / g; y[i] = (if q[i] < 0.0 { -hl } else { hl }) / g; } }
++#[target_feature(enable = "avx2")] fn slice4(h: f64, rq: f64, r: &[f64], km: &[f64], q: &[f64], p: &mut [f64], y: &mut [f64]) { let n = q.len(); let ex = h - 1.0; let (r, km, p, y) = (&r[..n], &km[..n], &mut p[..n], &mut y[..n]); for i in 0..n { let aq = q[i].abs(); let g0 = h * r[i] * vpow(if aq > 1e-300 { aq } else { 1e-300 }, ex); let lo = g0 < rq; let g = if lo { rq / h } else { g0 }; let hl = if lo { (rq / h) * aq } else { g0 * aq / h }; let hl = hl + km[i] * aq * aq; let g = g + 2.0 * km[i] * aq; p[i] = 1.0 / g; y[i] = (if q[i] < 0.0 { -hl } else { hl }) / g; } }
 +#[target_feature(enable = "avx2")] fn b4(a: &mut Pk) { body(a) }
 +#[target_feature(enable = "avx512f,avx512dq")] fn b8(a: &mut Pk) { body(a) }
 +fn b2(a: &mut Pk) { body(a) }
@@ -189,10 +190,10 @@
 +pub fn headloss(c: &Ctx<'_>, s: &mut State, w: &mut Workspace) -> bool { let lanes = VEC.load(Relaxed); if lanes == 0 || c.m.hyd.formflag != HeadLoss::HazenWilliams { return false; }
 +    PK.with(|p| { let a = &mut *p.borrow_mut(); if !a.on { a.on = true; a.hexp = c.m.hyd.hexp; a.rq = c.m.hyd.rqtol; for k in 0..c.m.links.len() { if matches!(c.m.links.kind[k], LinkType::Pipe | LinkType::CvPipe) { a.k.push(k as u32); a.r.push(s.link_r[k]); a.km.push(c.m.links.km[k]); } else { a.rest.push(k as u32); } } let n = a.k.len(); a.q = vec![0.0; n]; a.p = vec![0.0; n]; a.y = vec![0.0; n]; }
 +        for (q, &k) in a.q.iter_mut().zip(&a.k) { *q = s.link_flow[k as usize]; }
-+        match lanes { 8 => unsafe { b8(a) }, 4 => unsafe { b4(a) }, _ => b2(a) }
++        let nt = NT.load(Relaxed) as usize; if nt > 1 { let n = a.k.len(); let (h, rq) = (a.hexp, a.rq); let (r, km, q) = (&a.r, &a.km, &a.q); let (pp, yp) = (Ptr(a.p.as_mut_ptr()), Ptr(a.y.as_mut_ptr())); par(nt, &|id| unsafe { let (i0, i1) = (n * id / nt, n * (id + 1) / nt); slice4(h, rq, &r[i0..i1], &km[i0..i1], &q[i0..i1], std::slice::from_raw_parts_mut(pp.get().add(i0), i1 - i0), std::slice::from_raw_parts_mut(yp.get().add(i0), i1 - i0)) }); } else { match lanes { 8 => unsafe { b8(a) }, 4 => unsafe { b4(a) }, _ => b2(a) } }
 +        for i in 0..a.k.len() { let k = a.k[i] as usize; if s.link_status[k] <= Status::Closed { w.p[k] = 1.0 / super::super::prepare::coeffs::CBIG; w.y[k] = s.link_flow[k]; } else { w.p[k] = a.p[i]; w.y[k] = a.y[i]; } }
 +        coeffs::headloss_list(c, s, w, &a.rest); }); true }
-+pub fn solve(sp: &Sparse, w: &mut Workspace, n: usize) -> Option<usize> { let f = LDL.load(Relaxed); if f == 0 { return None; } if f == 3 { return Some(EX.with(|s| s.borrow_mut().get_or_insert_with(|| Exact::new(sp, n)).solve(w))); } Some(ST.with(|s| { let mut s = s.borrow_mut(); let q = s.get_or_insert_with(|| Stat::new(sp, n)); if f == 2 { q.solve_sum(w) } else { q.solve(w) } })) }
++pub fn solve(sp: &Sparse, w: &mut Workspace, n: usize) -> Option<usize> { let f = LDL.load(Relaxed); if f == 0 { return None; } if f == 3 { return Some(EX.with(|s| { let mut s = s.borrow_mut(); let e = s.get_or_insert_with(|| Exact::new(sp, n)); let (k, nt) = (SPLIT.load(Relaxed) as usize, NT.load(Relaxed) as usize); if k > 1 { exact_split(e, w, k) } else if nt > 1 { PX.with(|p| { let mut p = p.borrow_mut(); let p = p.get_or_insert_with(|| Par::new(e, nt)); exact_par(e, p, w, nt) }) } else { e.solve(w) } })); } Some(ST.with(|s| { let mut s = s.borrow_mut(); let q = s.get_or_insert_with(|| Stat::new(sp, n)); if f == 2 { q.solve_sum(w) } else { q.solve(w) } })) }
 +pub struct Stat { n: usize, xl: Vec<u32>, ri: Vec<u32>, src: Vec<u32>, tgt: Vec<u32>, l: Vec<f64>, d: Vec<f64>, la: Vec<f64>, da: Vec<f64> }
 +impl Stat {
 +    pub fn new(sp: &Sparse, n: usize) -> Stat {
@@ -254,7 +255,50 @@
 +        0
 +    }
 +}
-+thread_local! { static EX: RefCell<Option<Exact>> = const { RefCell::new(None) }; }
++thread_local! { static EX: RefCell<Option<Exact>> = const { RefCell::new(None) }; static PX: RefCell<Option<Par>> = const { RefCell::new(None) }; }
++/// threads for independent work; and, as a deliberately wrong contrast, the number of partial sums each column's updates are split into
++pub static NT: AtomicU8 = AtomicU8::new(1); pub static SPLIT: AtomicU8 = AtomicU8::new(1);
++pub fn forget() { reset(); EX.with(|e| *e.borrow_mut() = None); PX.with(|e| *e.borrow_mut() = None); }
++use std::sync::atomic::{AtomicUsize, Ordering}; use std::sync::{Arc, OnceLock};
++type Job = (usize, usize); // (fn data ptr, vtable ptr) of a &dyn Fn(usize)
++struct Pool { gen_: AtomicUsize, left: AtomicUsize, a: AtomicUsize, b: AtomicUsize, n: usize }
++static POOL: OnceLock<Arc<Pool>> = OnceLock::new();
++#[allow(unsafe_code)]
++fn pool(n: usize) -> &'static Arc<Pool> { POOL.get_or_init(|| { let p = Arc::new(Pool { gen_: AtomicUsize::new(0), left: AtomicUsize::new(0), a: AtomicUsize::new(0), b: AtomicUsize::new(0), n });
++    for id in 1..n { let p = p.clone(); std::thread::spawn(move || { let mut g = 0; loop { let mut k = 0u32; while p.gen_.load(Ordering::Acquire) == g { k += 1; if k > 2000 { std::thread::yield_now(); } else { std::hint::spin_loop(); } } g += 1;
++        let j: Job = (p.a.load(Ordering::Acquire), p.b.load(Ordering::Acquire)); let f: &(dyn Fn(usize) + Sync) = unsafe { std::mem::transmute(j) }; f(id); p.left.fetch_sub(1, Ordering::AcqRel); } }); } p }) }
++#[allow(unsafe_code)]
++fn par(n: usize, f: &(dyn Fn(usize) + Sync)) { let p = pool(n); assert_eq!(p.n, n); let j: Job = unsafe { std::mem::transmute(f) }; p.a.store(j.0, Ordering::Release); p.b.store(j.1, Ordering::Release); p.left.store(n - 1, Ordering::Release); p.gen_.fetch_add(1, Ordering::AcqRel); f(0); let mut k = 0u32; while p.left.load(Ordering::Acquire) != 0 { k += 1; if k > 2000 { std::thread::yield_now(); } else { std::hint::spin_loop(); } } }
++#[derive(Clone, Copy)] struct Ptr<T>(*mut T); #[allow(unsafe_code)] unsafe impl<T> Sync for Ptr<T> {} #[allow(unsafe_code)] unsafe impl<T> Send for Ptr<T> {}
++impl<T> Ptr<T> { fn get(&self) -> *mut T { self.0 } }
++/// Whole columns go to threads by elimination-tree subtree; every column's own sum keeps its fixed order.
++struct Par { parts: Vec<Vec<u32>>, top: Vec<u32>, ts: Vec<Vec<f64>>, share: f64 }
++impl Par { fn new(e: &Exact, nt: usize) -> Par { let n = e.n; let par_: Vec<usize> = (0..n).map(|j| if e.xl[j] < e.xl[j + 1] { e.ri[e.xl[j] as usize] as usize } else { n }).collect();
++        let cost: Vec<f64> = (0..n).map(|j| 10.0 + e.up[e.us[j] as usize..e.us[j + 1] as usize].iter().map(|x| (x.1 - x.0) as f64 + 3.0).sum::<f64>()).collect(); let mut sub = cost.clone(); let mut kids = vec![vec![]; n + 1];
++        for j in 0..n { kids[par_[j]].push(j); if par_[j] < n { let c = sub[j]; sub[par_[j]] += c; } } let tot: f64 = cost.iter().sum();
++        let mut roots = kids[n].clone(); let mut istop = vec![false; n]; loop { let Some((i, &r)) = roots.iter().enumerate().max_by(|a, b| sub[*a.1].total_cmp(&sub[*b.1])) else { break }; if sub[r] < tot / (6 * nt) as f64 || roots.len() > 4000 { break; } roots.swap_remove(i); istop[r] = true; roots.extend(&kids[r]); }
++        roots.sort_by(|a, b| sub[*b].total_cmp(&sub[*a]).then(a.cmp(b))); let mut load = vec![0.0f64; nt]; let mut own = vec![usize::MAX; n]; for r in roots { let t = (0..nt).min_by(|a, b| load[*a].total_cmp(&load[*b])).unwrap(); load[t] += sub[r]; own[r] = t; }
++        let mut parts = vec![vec![]; nt]; let mut top = vec![]; for j in (0..n).rev() { if !istop[j] && own[j] == usize::MAX { own[j] = own[par_[j]]; } } for j in 0..n { if istop[j] { top.push(j as u32) } else { parts[own[j]].push(j as u32) } }
++        let share = 1.0 - top.iter().map(|&j| cost[j as usize]).sum::<f64>() / tot; Par { parts, top, ts: vec![vec![0.0; n]; nt], share } } }
++#[allow(unsafe_code)]
++fn exact_par(e: &mut Exact, p: &mut Par, w: &mut Workspace, nt: usize) -> usize { let n = e.n; for (l, &s) in e.l.iter_mut().zip(&e.src) { *l = w.aij[s as usize]; }
++    let (lp, dp) = (Ptr(e.l.as_mut_ptr()), Ptr(e.d.as_mut_ptr())); let bad = AtomicUsize::new(usize::MAX); let (xl, ri, us, up, aii) = (&e.xl, &e.ri, &e.us, &e.up, &w.aii);
++    let col = |j: usize, t: &mut [f64]| unsafe { let l = lp.get(); let mut dj = 0.0; for &(a, b) in &up[us[j] as usize..us[j + 1] as usize] { let (a, b) = (a as usize, b as usize); let x = *l.add(a); dj += x * x; for q in a + 1..b { t[*ri.get_unchecked(q) as usize] += *l.add(q) * x; } }
++        dj = aii[j + 1] - dj; if dj <= 0.0 { bad.fetch_min(j + 1, Ordering::Relaxed); dj = 1.0; } dj = dj.sqrt(); *dp.get().add(j) = dj; for q in xl[j] as usize..xl[j + 1] as usize { let i = ri[q] as usize; *l.add(q) = (*l.add(q) - t[i]) / dj; t[i] = 0.0; } };
++    let ts = Ptr(p.ts.as_mut_ptr()); let parts = &p.parts; par(nt, &|id| unsafe { let t = &mut *ts.get().add(id); for &j in &parts[id] { col(j as usize, t); } }); { let t = &mut p.ts[0]; for &j in &p.top { col(j as usize, t); } }
++    let b = bad.load(Ordering::Relaxed); if b != usize::MAX { for t in &mut p.ts { t.fill(0.0); } return b; }
++    let b = &mut w.f[1..=n]; let l = &e.l; for j in 0..n { let x = b[j] / e.d[j]; b[j] = x; let (p, q) = (xl[j] as usize, xl[j + 1] as usize); for (&i, &v) in ri[p..q].iter().zip(&l[p..q]) { b[i as usize] -= v * x; } }
++    for j in (0..n).rev() { let mut x = b[j]; let (p, q) = (xl[j] as usize, xl[j + 1] as usize); for (&i, &v) in ri[p..q].iter().zip(&l[p..q]) { x -= v * b[i as usize]; } b[j] = x / e.d[j]; } 0 }
++/// WRONG on purpose: a column's updates are summed in k groups and the groups added, as a parallel reduction would do
++fn exact_split(e: &mut Exact, w: &mut Workspace, k: usize) -> usize { let n = e.n; for (l, &s) in e.l.iter_mut().zip(&e.src) { *l = w.aij[s as usize]; } let mut t = vec![vec![0.0; n]; k];
++    for j in 0..n { let u = &e.up[e.us[j] as usize..e.us[j + 1] as usize]; let mut dj = 0.0; for (g, t) in t.iter_mut().enumerate() { let mut dg = 0.0; for &(a, b) in &u[u.len() * g / k..u.len() * (g + 1) / k] { let (a, b) = (a as usize, b as usize); let x = e.l[a]; dg += x * x; for q in a + 1..b { t[e.ri[q] as usize] += e.l[q] * x; } } dj += dg; }
++        dj = w.aii[j + 1] - dj; if dj <= 0.0 { return j + 1; } dj = dj.sqrt(); e.d[j] = dj; for q in e.xl[j] as usize..e.xl[j + 1] as usize { let i = e.ri[q] as usize; let mut z = 0.0; for t in t.iter_mut() { z += t[i]; t[i] = 0.0; } e.l[q] = (e.l[q] - z) / dj; } }
++    let b = &mut w.f[1..=n]; for j in 0..n { let x = b[j] / e.d[j]; b[j] = x; for q in e.xl[j] as usize..e.xl[j + 1] as usize { b[e.ri[q] as usize] -= e.l[q] * x; } } for j in (0..n).rev() { let mut x = b[j]; for q in e.xl[j] as usize..e.xl[j + 1] as usize { x -= e.l[q] * b[e.ri[q] as usize]; } b[j] = x / e.d[j]; } 0 }
++pub fn share() -> f64 { PX.with(|p| p.borrow().as_ref().map_or(0.0, |p| p.share)) }
++/// scalar head losses, links split between threads
++#[allow(unsafe_code)]
++pub fn headloss_par(c: &Ctx<'_>, s: &mut State, w: &mut Workspace) -> bool { let nt = NT.load(Relaxed) as usize; if nt < 2 || VEC.load(Relaxed) != 0 { return false; } thread_local! { static ALL: RefCell<Vec<u32>> = const { RefCell::new(vec![]) }; }
++    ALL.with(|a| { let mut a = a.borrow_mut(); let n = c.m.links.len(); if a.len() != n { *a = (0..n as u32).collect(); } let a = &a[..]; let (sp, wp) = (Ptr(s as *mut State), Ptr(w as *mut Workspace)); let cp = Ptr(c as *const Ctx<'_> as *mut Ctx<'_>); par(nt, &|id| unsafe { coeffs::headloss_list(&*cp.get(), &mut *sp.get(), &mut *wp.get(), &a[n * id / nt..n * (id + 1) / nt]) }); }); true }
 --- a/crates/hm-core/src/solver/linsolve.rs
 +++ b/crates/hm-core/src/solver/linsolve.rs
 @@ -15,7 +15,8 @@

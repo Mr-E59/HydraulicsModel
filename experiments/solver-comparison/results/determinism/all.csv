@@ -1,0 +1,304 @@
+net,hs,mode,tech,test,var,digest,solves,iters,wall,same
+KY12,1,hold,-,base,1,332ee31d9263d564,86401,122218,23.8046,True
+KY12,1,hold,re,base,1,332ee31d9263d564,86401,122218,20.1735,True
+KY12,1,hold,rve,base,1,1b48b7dbe0c178a6,86401,122106,16.4805,True
+KY12,1,hold,rvl,base,1,64c503fec90f8411,86401,123068,13.3657,True
+KY12,1,hold,p,base,1,992a8a5a4c232913,86401,122236,40.078,True
+KY12,1,hold,-,repeat,2,332ee31d9263d564,86401,122218,22.3675,True
+KY12,1,hold,rve,width,2,1b48b7dbe0c178a6,86401,122106,19.203,True
+KY12,1,hold,rve,width,8,1b48b7dbe0c178a6,86401,122106,25.2258,True
+KY12,1,hold,re,threads,2,332ee31d9263d564,86401,122218,52.4962,True
+KY12,1,hold,re,threads,3,332ee31d9263d564,86401,122218,76.4593,True
+KY12,1,hold,re,threads,4,332ee31d9263d564,86401,122218,74.9575,True
+KY12,1,hold,rve,threads,2,1b48b7dbe0c178a6,86401,122106,52.3149,True
+KY12,1,hold,rve,threads,3,1b48b7dbe0c178a6,86401,122106,65.261,True
+KY12,1,hold,rve,threads,4,1b48b7dbe0c178a6,86401,122106,314.8154,True
+KY12,1,hold,e,split sums,2,991fed4307f65ccc,86401,122235,34.3058,False
+KY12,1,hold,e,split sums,3,64598996497c86a7,86401,122214,33.9372,False
+KY12,1,hold,e,split sums,4,0291a60abc803e2e,86401,122227,32.9233,False
+KY12,1,hold,-,build,native,332ee31d9263d564,86401,122218,29.462,True
+KY12,1,hold,-,build,O1,332ee31d9263d564,86401,122218,36.8167,True
+KY12,1,hold,re,build,native,332ee31d9263d564,86401,122218,23.5419,True
+KY12,1,hold,re,build,O1,332ee31d9263d564,86401,122218,30.1979,True
+KY12,1,hold,rve,build,native,1b48b7dbe0c178a6,86401,122106,24.5267,True
+KY12,1,hold,rve,build,O1,1b48b7dbe0c178a6,86401,122106,33.8512,True
+KY12,1,hold,p,build,native,992a8a5a4c232913,86401,122236,55.955,True
+KY12,1,hold,p,build,O1,992a8a5a4c232913,86401,122236,56.7884,True
+KY12,1,hold,-,pause,10 pauses,332ee31d9263d564,86401,122218,31.844,True
+KY12,1,hold,re,pause,10 pauses,332ee31d9263d564,86401,122218,28.209,True
+KY12,1,hold,rve,pause,10 pauses,1b48b7dbe0c178a6,86401,122106,24.1612,True
+KY12,1,hold,rvl,pause,10 pauses,64c503fec90f8411,86401,123068,20.9076,True
+KY12,1,hold,arve,base,1,4f27836c6b0ec174,535,2296,0.3825,True
+KY12,1,hold,arve,pause,controller saved,4f27836c6b0ec174,535,2296,0.3439,True
+KY12,1,hold,arve,pause,controller dropped,dd167c31b47bd8e5,556,2334,0.4865,False
+KY12,1,persec,-,base,1,beb39762acbbb66d,3601,26369,3.6653,True
+KY12,1,persec,re,base,1,beb39762acbbb66d,3601,26369,3.5059,True
+KY12,1,persec,rve,base,1,20fabdfb55115fcb,3601,26368,3.0977,True
+KY12,1,persec,rvl,base,1,a5479a0a9fb71cff,3601,26390,2.4809,True
+KY12,1,persec,p,base,1,2eaf7be647cc92e5,3601,26369,7.0148,True
+KY12,1,persec,-,repeat,2,beb39762acbbb66d,3601,26369,4.6512,True
+KY12,1,persec,rve,width,2,20fabdfb55115fcb,3601,26368,3.9085,True
+KY12,1,persec,rve,width,8,20fabdfb55115fcb,3601,26368,3.5429,True
+KY12,1,persec,re,threads,2,beb39762acbbb66d,3601,26369,5.6041,True
+KY12,1,persec,re,threads,3,beb39762acbbb66d,3601,26369,13.599,True
+KY12,1,persec,re,threads,4,beb39762acbbb66d,3601,26369,14.3009,True
+KY12,1,persec,rve,threads,2,20fabdfb55115fcb,3601,26368,3.6831,True
+KY12,1,persec,rve,threads,3,20fabdfb55115fcb,3601,26368,10.887,True
+KY12,1,persec,rve,threads,4,20fabdfb55115fcb,3601,26368,42.9443,True
+KY12,1,persec,e,split sums,2,d23f45fe45728bef,3601,26361,4.0281,False
+KY12,1,persec,e,split sums,3,d058ecd040eb1580,3601,26361,5.4568,False
+KY12,1,persec,e,split sums,4,266ad6f58924aaff,3601,26362,4.4205,False
+KY12,1,persec,-,build,native,beb39762acbbb66d,3601,26369,4.0023,True
+KY12,1,persec,-,build,O1,beb39762acbbb66d,3601,26369,3.9128,True
+KY12,1,persec,re,build,native,beb39762acbbb66d,3601,26369,4.0963,True
+KY12,1,persec,re,build,O1,beb39762acbbb66d,3601,26369,4.0368,True
+KY12,1,persec,rve,build,native,20fabdfb55115fcb,3601,26368,2.955,True
+KY12,1,persec,rve,build,O1,20fabdfb55115fcb,3601,26368,4.6247,True
+KY12,1,persec,p,build,native,2eaf7be647cc92e5,3601,26369,5.3515,True
+KY12,1,persec,p,build,O1,2eaf7be647cc92e5,3601,26369,7.3611,True
+L-TOWN,1,hold,-,base,1,66fdcc1b67fb5cc8,86401,87165,6.6481,True
+L-TOWN,1,hold,re,base,1,66fdcc1b67fb5cc8,86401,87165,4.7956,True
+L-TOWN,1,hold,rve,base,1,d50a5f9da33bc264,86401,87165,4.3562,True
+L-TOWN,1,hold,rvl,base,1,49dd28c03da91784,86401,87166,4.8192,True
+L-TOWN,1,hold,p,base,1,8f68bf649bec99c3,86401,87169,11.3252,True
+L-TOWN,1,hold,-,repeat,2,66fdcc1b67fb5cc8,86401,87165,7.0213,True
+L-TOWN,1,hold,rve,width,2,d50a5f9da33bc264,86401,87165,4.7128,True
+L-TOWN,1,hold,rve,width,8,d50a5f9da33bc264,86401,87165,6.1048,True
+L-TOWN,1,hold,re,threads,2,66fdcc1b67fb5cc8,86401,87165,11.8463,True
+L-TOWN,1,hold,re,threads,3,66fdcc1b67fb5cc8,86401,87165,25.3123,True
+L-TOWN,1,hold,re,threads,4,66fdcc1b67fb5cc8,86401,87165,23.3421,True
+L-TOWN,1,hold,rve,threads,2,d50a5f9da33bc264,86401,87165,13.7223,True
+L-TOWN,1,hold,rve,threads,3,d50a5f9da33bc264,86401,87165,24.4755,True
+L-TOWN,1,hold,rve,threads,4,d50a5f9da33bc264,86401,87165,148.1143,True
+L-TOWN,1,hold,e,split sums,2,e9c99a69f5341c13,86401,87167,7.6612,False
+L-TOWN,1,hold,e,split sums,3,6bc5fbcb73fa7d83,86401,87165,8.3069,False
+L-TOWN,1,hold,e,split sums,4,2a1f8d5f3f622483,86401,87167,8.1664,False
+L-TOWN,1,hold,-,build,native,66fdcc1b67fb5cc8,86401,87165,6.4466,True
+L-TOWN,1,hold,-,build,O1,66fdcc1b67fb5cc8,86401,87165,6.636,True
+L-TOWN,1,hold,re,build,native,66fdcc1b67fb5cc8,86401,87165,5.5275,True
+L-TOWN,1,hold,re,build,O1,66fdcc1b67fb5cc8,86401,87165,7.8849,True
+L-TOWN,1,hold,rve,build,native,d50a5f9da33bc264,86401,87165,6.9574,True
+L-TOWN,1,hold,rve,build,O1,d50a5f9da33bc264,86401,87165,9.5296,True
+L-TOWN,1,hold,p,build,native,8f68bf649bec99c3,86401,87169,15.8725,True
+L-TOWN,1,hold,p,build,O1,8f68bf649bec99c3,86401,87169,16.8816,True
+L-TOWN,1,hold,-,pause,10 pauses,66fdcc1b67fb5cc8,86401,87165,8.2787,True
+L-TOWN,1,hold,re,pause,10 pauses,66fdcc1b67fb5cc8,86401,87165,6.0928,True
+L-TOWN,1,hold,rve,pause,10 pauses,d50a5f9da33bc264,86401,87165,5.8226,True
+L-TOWN,1,hold,rvl,pause,10 pauses,49dd28c03da91784,86401,87166,4.3508,True
+L-TOWN,1,hold,arve,base,1,97beec67db5d2464,1157,1961,0.1058,True
+L-TOWN,1,hold,arve,pause,controller saved,97beec67db5d2464,1157,1961,0.1006,True
+L-TOWN,1,hold,arve,pause,controller dropped,d8255743397c3df4,1167,1970,0.0988,False
+L-TOWN,1,persec,-,base,1,fd9f628e6e4588ac,3601,14180,0.9702,True
+L-TOWN,1,persec,re,base,1,fd9f628e6e4588ac,3601,14180,0.707,True
+L-TOWN,1,persec,rve,base,1,9d196eededf7de87,3601,14181,0.603,True
+L-TOWN,1,persec,rvl,base,1,4df4def76e8208ac,3601,14181,0.5283,True
+L-TOWN,1,persec,p,base,1,02b16e59db004d27,3601,14185,1.3924,True
+L-TOWN,1,persec,-,repeat,2,fd9f628e6e4588ac,3601,14180,1.1638,True
+L-TOWN,1,persec,rve,width,2,9d196eededf7de87,3601,14181,0.5917,True
+L-TOWN,1,persec,rve,width,8,9d196eededf7de87,3601,14181,0.6616,True
+L-TOWN,1,persec,re,threads,2,fd9f628e6e4588ac,3601,14180,1.8415,True
+L-TOWN,1,persec,re,threads,3,fd9f628e6e4588ac,3601,14180,4.9949,True
+L-TOWN,1,persec,re,threads,4,fd9f628e6e4588ac,3601,14180,5.7414,True
+L-TOWN,1,persec,rve,threads,2,9d196eededf7de87,3601,14181,1.0622,True
+L-TOWN,1,persec,rve,threads,3,9d196eededf7de87,3601,14181,3.9756,True
+L-TOWN,1,persec,rve,threads,4,9d196eededf7de87,3601,14181,31.601,True
+L-TOWN,1,persec,e,split sums,2,cb3a9a082561d083,3601,14182,0.8337,False
+L-TOWN,1,persec,e,split sums,3,525f6d79ec925358,3601,14180,0.928,False
+L-TOWN,1,persec,e,split sums,4,b2cc67030322934d,3601,14183,0.9816,False
+L-TOWN,1,persec,-,build,native,fd9f628e6e4588ac,3601,14180,1.1571,True
+L-TOWN,1,persec,-,build,O1,fd9f628e6e4588ac,3601,14180,1.4434,True
+L-TOWN,1,persec,re,build,native,fd9f628e6e4588ac,3601,14180,0.7046,True
+L-TOWN,1,persec,re,build,O1,fd9f628e6e4588ac,3601,14180,0.7371,True
+L-TOWN,1,persec,rve,build,native,9d196eededf7de87,3601,14181,0.5878,True
+L-TOWN,1,persec,rve,build,O1,9d196eededf7de87,3601,14181,0.9534,True
+L-TOWN,1,persec,p,build,native,02b16e59db004d27,3601,14185,1.5228,True
+L-TOWN,1,persec,p,build,O1,02b16e59db004d27,3601,14185,1.4768,True
+BWSN2,60,hold,-,base,1,2cfeb2049146ca45,2897,3195,5.6942,True
+BWSN2,60,hold,re,base,1,2cfeb2049146ca45,2897,3195,4.914,True
+BWSN2,60,hold,rve,base,1,c1348b1904486a4e,2897,3195,3.5473,True
+BWSN2,60,hold,rvl,base,1,fbefabd2e52000f8,2897,3194,3.8088,True
+BWSN2,60,hold,p,base,1,d49f2d030cc047e0,2897,3195,7.6053,True
+BWSN2,60,hold,-,repeat,2,2cfeb2049146ca45,2897,3195,4.0199,True
+BWSN2,60,hold,rve,width,2,c1348b1904486a4e,2897,3195,4.9016,True
+BWSN2,60,hold,rve,width,8,c1348b1904486a4e,2897,3195,3.5532,True
+BWSN2,60,hold,re,threads,2,2cfeb2049146ca45,2897,3195,6.4044,True
+BWSN2,60,hold,re,threads,3,2cfeb2049146ca45,2897,3195,7.2095,True
+BWSN2,60,hold,re,threads,4,2cfeb2049146ca45,2897,3195,6.9086,True
+BWSN2,60,hold,rve,threads,2,c1348b1904486a4e,2897,3195,4.5011,True
+BWSN2,60,hold,rve,threads,3,c1348b1904486a4e,2897,3195,6.3187,True
+BWSN2,60,hold,rve,threads,4,c1348b1904486a4e,2897,3195,10.0426,True
+BWSN2,60,hold,e,split sums,2,b1782eaf03e36af4,2897,3195,5.3641,False
+BWSN2,60,hold,e,split sums,3,3d6250afe4e8002c,2897,3195,5.2613,False
+BWSN2,60,hold,e,split sums,4,367f0c2cf643e5b9,2897,3195,5.1498,False
+BWSN2,60,hold,-,build,native,2cfeb2049146ca45,2897,3195,5.9034,True
+BWSN2,60,hold,-,build,O1,2cfeb2049146ca45,2897,3195,5.5569,True
+BWSN2,60,hold,re,build,native,2cfeb2049146ca45,2897,3195,4.7997,True
+BWSN2,60,hold,re,build,O1,2cfeb2049146ca45,2897,3195,4.1165,True
+BWSN2,60,hold,rve,build,native,c1348b1904486a4e,2897,3195,3.8178,True
+BWSN2,60,hold,rve,build,O1,c1348b1904486a4e,2897,3195,6.4298,True
+BWSN2,60,hold,p,build,native,d49f2d030cc047e0,2897,3195,7.9307,True
+BWSN2,60,hold,p,build,O1,d49f2d030cc047e0,2897,3195,8.3092,True
+BWSN2,60,hold,-,pause,10 pauses,2cfeb2049146ca45,2897,3195,5.131,True
+BWSN2,60,hold,re,pause,10 pauses,2cfeb2049146ca45,2897,3195,3.6577,True
+BWSN2,60,hold,rve,pause,10 pauses,c1348b1904486a4e,2897,3195,4.2957,True
+BWSN2,60,hold,rvl,pause,10 pauses,fbefabd2e52000f8,2897,3194,2.4281,True
+BWSN2,1,hold,-,base,1,3584110851a6e32a,1801,1813,2.6659,True
+BWSN2,1,hold,re,base,1,3584110851a6e32a,1801,1813,2.0899,True
+BWSN2,1,hold,rve,base,1,aacc07995ceba75f,1801,1813,1.9763,True
+BWSN2,1,hold,rvl,base,1,ad13d0a153c7af64,1801,1812,1.5949,True
+BWSN2,1,hold,p,base,1,c58da3dbd5a0f413,1801,1813,4.3866,True
+BWSN2,1,hold,-,repeat,2,3584110851a6e32a,1801,1813,2.4411,True
+BWSN2,1,hold,rve,width,2,aacc07995ceba75f,1801,1813,2.1473,True
+BWSN2,1,hold,rve,width,8,aacc07995ceba75f,1801,1813,2.0251,True
+BWSN2,1,hold,re,threads,2,3584110851a6e32a,1801,1813,3.6654,True
+BWSN2,1,hold,re,threads,3,3584110851a6e32a,1801,1813,3.1208,True
+BWSN2,1,hold,re,threads,4,3584110851a6e32a,1801,1813,2.8609,True
+BWSN2,1,hold,rve,threads,2,aacc07995ceba75f,1801,1813,2.6427,True
+BWSN2,1,hold,rve,threads,3,aacc07995ceba75f,1801,1813,3.0678,True
+BWSN2,1,hold,rve,threads,4,aacc07995ceba75f,1801,1813,4.6232,True
+BWSN2,1,hold,e,split sums,2,b9791d8017915b1a,1801,1813,3.2746,False
+BWSN2,1,hold,e,split sums,3,2eafbd59415b449c,1801,1813,2.8663,False
+BWSN2,1,hold,e,split sums,4,dd4d025296b74efe,1801,1813,3.0756,False
+BWSN2,1,hold,-,build,native,3584110851a6e32a,1801,1813,2.7515,True
+BWSN2,1,hold,-,build,O1,3584110851a6e32a,1801,1813,2.7015,True
+BWSN2,1,hold,re,build,native,3584110851a6e32a,1801,1813,2.0432,True
+BWSN2,1,hold,re,build,O1,3584110851a6e32a,1801,1813,2.4149,True
+BWSN2,1,hold,rve,build,native,aacc07995ceba75f,1801,1813,1.8839,True
+BWSN2,1,hold,rve,build,O1,aacc07995ceba75f,1801,1813,2.3692,True
+BWSN2,1,hold,p,build,native,c58da3dbd5a0f413,1801,1813,4.0759,True
+BWSN2,1,hold,p,build,O1,c58da3dbd5a0f413,1801,1813,4.423,True
+BWSN2,1,hold,-,pause,10 pauses,3584110851a6e32a,1801,1813,2.6841,True
+BWSN2,1,hold,re,pause,10 pauses,3584110851a6e32a,1801,1813,2.0687,True
+BWSN2,1,hold,rve,pause,10 pauses,aacc07995ceba75f,1801,1813,2.1628,True
+BWSN2,1,hold,rvl,pause,10 pauses,ad13d0a153c7af64,1801,1812,1.5863,True
+BWSN2,1,hold,arve,base,1,03fe20507b50e0aa,6,18,0.0163,True
+BWSN2,1,hold,arve,pause,controller saved,03fe20507b50e0aa,6,18,0.0185,True
+BWSN2,1,hold,arve,pause,controller dropped,c3d238006c2ea9e7,15,27,0.0296,False
+BWSN2,1,persec,-,base,1,1ee5bce00cfd1d78,601,2217,2.3161,True
+BWSN2,1,persec,re,base,1,1ee5bce00cfd1d78,601,2217,2.1167,True
+BWSN2,1,persec,rve,base,1,ef32658c72e5777b,601,2219,1.8056,True
+BWSN2,1,persec,rvl,base,1,f4ebd4ada79742b4,601,2208,1.4213,True
+BWSN2,1,persec,p,base,1,945e1f8169067584,601,2217,3.9163,True
+BWSN2,1,persec,-,repeat,2,1ee5bce00cfd1d78,601,2217,2.4224,True
+BWSN2,1,persec,rve,width,2,ef32658c72e5777b,601,2219,2.0003,True
+BWSN2,1,persec,rve,width,8,ef32658c72e5777b,601,2219,1.883,True
+BWSN2,1,persec,re,threads,2,1ee5bce00cfd1d78,601,2217,2.9106,True
+BWSN2,1,persec,re,threads,3,1ee5bce00cfd1d78,601,2217,3.9571,True
+BWSN2,1,persec,re,threads,4,1ee5bce00cfd1d78,601,2217,3.4081,True
+BWSN2,1,persec,rve,threads,2,ef32658c72e5777b,601,2219,2.3965,True
+BWSN2,1,persec,rve,threads,3,ef32658c72e5777b,601,2219,3.5216,True
+BWSN2,1,persec,rve,threads,4,ef32658c72e5777b,601,2219,6.3067,True
+BWSN2,1,persec,e,split sums,2,9973f6cce9c2c360,601,2214,2.236,False
+BWSN2,1,persec,e,split sums,3,93212d9b21644b11,601,2214,2.7688,False
+BWSN2,1,persec,e,split sums,4,ec4870c02fa7742a,601,2218,2.891,False
+BWSN2,1,persec,-,build,native,1ee5bce00cfd1d78,601,2217,2.4254,True
+BWSN2,1,persec,-,build,O1,1ee5bce00cfd1d78,601,2217,2.4745,True
+BWSN2,1,persec,re,build,native,1ee5bce00cfd1d78,601,2217,2.0928,True
+BWSN2,1,persec,re,build,O1,1ee5bce00cfd1d78,601,2217,2.2095,True
+BWSN2,1,persec,rve,build,native,ef32658c72e5777b,601,2219,1.7993,True
+BWSN2,1,persec,rve,build,O1,ef32658c72e5777b,601,2219,2.5396,True
+BWSN2,1,persec,p,build,native,945e1f8169067584,601,2217,3.9192,True
+BWSN2,1,persec,p,build,O1,945e1f8169067584,601,2217,4.0184,True
+GRID57460,1,hold,-,base,1,ccaa658809c30fb6,11,15,0.5885,True
+GRID57460,1,hold,re,base,1,ccaa658809c30fb6,11,15,0.4339,True
+GRID57460,1,hold,-,repeat,2,ccaa658809c30fb6,11,15,0.7188,True
+GRID57460,1,hold,re,threads,2,ccaa658809c30fb6,11,15,0.4849,True
+GRID57460,1,hold,re,threads,3,ccaa658809c30fb6,11,15,0.4129,True
+GRID57460,1,hold,re,threads,4,ccaa658809c30fb6,11,15,0.4005,True
+GRID57460,1,hold,e,split sums,2,92a7382bc1894d14,11,15,0.5299,False
+GRID57460,1,hold,e,split sums,3,7641fcd48ac69ec4,11,15,0.4455,False
+GRID57460,1,hold,e,split sums,4,c3b82d0aed41b8dc,11,15,0.4569,False
+GRID57460,1,hold,-,build,native,ccaa658809c30fb6,11,15,0.6,True
+GRID57460,1,hold,-,build,O1,ccaa658809c30fb6,11,15,0.5753,True
+GRID57460,1,hold,re,build,native,ccaa658809c30fb6,11,15,0.4974,True
+GRID57460,1,hold,re,build,O1,ccaa658809c30fb6,11,15,0.4969,True
+KY12,1,hold,-,cpu,no FMA+AVX2,9649a30844e82d02,86401,122241,25.2701,False
+KY12,1,hold,re,cpu,no FMA+AVX2,9649a30844e82d02,86401,122241,18.9664,False
+KY12,1,hold,rve,cpu,no FMA+AVX2,1b48b7dbe0c178a6,86401,122106,16.3368,True
+KY12,1,hold,p,cpu,no FMA+AVX2,992a8a5a4c232913,86401,122236,39.0519,True
+KY12,1,hold,prve,base,1,1b48b7dbe0c178a6,86401,122106,18.9854,True
+KY12,1,hold,prve,cpu,no FMA+AVX2,1b48b7dbe0c178a6,86401,122106,16.4613,True
+KY12,1,hold,prve,width,2,1b48b7dbe0c178a6,86401,122106,18.6059,True
+KY12,1,hold,prve,width,8,1b48b7dbe0c178a6,86401,122106,20.2199,True
+KY12,1,hold,prve,threads,2,1b48b7dbe0c178a6,86401,122106,33.309,True
+KY12,1,hold,prve,threads,3,1b48b7dbe0c178a6,86401,122106,200.4148,True
+KY12,1,hold,prve,build,native,1b48b7dbe0c178a6,86401,122106,15.203,True
+KY12,1,hold,prve,build,O1,1b48b7dbe0c178a6,86401,122106,24.7513,True
+KY12,1,hold,prve,pause,10 pauses,1b48b7dbe0c178a6,86401,122106,20.4528,True
+KY12,1,persec,-,cpu,no FMA+AVX2,7a01353bff8a4ad9,3601,26364,4.064,False
+KY12,1,persec,re,cpu,no FMA+AVX2,7a01353bff8a4ad9,3601,26364,3.6391,False
+KY12,1,persec,rve,cpu,no FMA+AVX2,20fabdfb55115fcb,3601,26368,2.611,True
+KY12,1,persec,p,cpu,no FMA+AVX2,2eaf7be647cc92e5,3601,26369,6.3258,True
+KY12,1,persec,prve,base,1,20fabdfb55115fcb,3601,26368,3.0398,True
+KY12,1,persec,prve,cpu,no FMA+AVX2,20fabdfb55115fcb,3601,26368,3.127,True
+KY12,1,persec,prve,width,2,20fabdfb55115fcb,3601,26368,3.1473,True
+KY12,1,persec,prve,width,8,20fabdfb55115fcb,3601,26368,2.4799,True
+KY12,1,persec,prve,threads,2,20fabdfb55115fcb,3601,26368,4.11,True
+KY12,1,persec,prve,threads,3,20fabdfb55115fcb,3601,26368,8.8312,True
+KY12,1,persec,prve,build,native,20fabdfb55115fcb,3601,26368,2.3534,True
+KY12,1,persec,prve,build,O1,20fabdfb55115fcb,3601,26368,3.4372,True
+L-TOWN,1,hold,-,cpu,no FMA+AVX2,0e0718ba2c8a6717,86401,87168,6.2362,False
+L-TOWN,1,hold,re,cpu,no FMA+AVX2,0e0718ba2c8a6717,86401,87168,5.6311,False
+L-TOWN,1,hold,rve,cpu,no FMA+AVX2,3d2475f87521f64e,86401,87165,4.0726,False
+L-TOWN,1,hold,p,cpu,no FMA+AVX2,8f68bf649bec99c3,86401,87169,9.7747,True
+L-TOWN,1,hold,prve,base,1,37638884faa4c489,86401,87168,4.9587,True
+L-TOWN,1,hold,prve,cpu,no FMA+AVX2,37638884faa4c489,86401,87168,4.4445,True
+L-TOWN,1,hold,prve,width,2,37638884faa4c489,86401,87168,5.8074,True
+L-TOWN,1,hold,prve,width,8,37638884faa4c489,86401,87168,5.2952,True
+L-TOWN,1,hold,prve,threads,2,37638884faa4c489,86401,87168,10.6244,True
+L-TOWN,1,hold,prve,threads,3,37638884faa4c489,86401,87168,144.4389,True
+L-TOWN,1,hold,prve,build,native,37638884faa4c489,86401,87168,4.5116,True
+L-TOWN,1,hold,prve,build,O1,37638884faa4c489,86401,87168,6.6244,True
+L-TOWN,1,hold,prve,pause,10 pauses,37638884faa4c489,86401,87168,4.6275,True
+L-TOWN,1,persec,-,cpu,no FMA+AVX2,87f05421d22bc893,3601,14184,0.8049,False
+L-TOWN,1,persec,re,cpu,no FMA+AVX2,87f05421d22bc893,3601,14184,0.6734,False
+L-TOWN,1,persec,rve,cpu,no FMA+AVX2,9d196eededf7de87,3601,14181,0.6112,True
+L-TOWN,1,persec,p,cpu,no FMA+AVX2,02b16e59db004d27,3601,14185,1.4354,True
+L-TOWN,1,persec,prve,base,1,b7a4e5cf1e9fb834,3601,14184,0.6297,True
+L-TOWN,1,persec,prve,cpu,no FMA+AVX2,b7a4e5cf1e9fb834,3601,14184,0.6327,True
+L-TOWN,1,persec,prve,width,2,b7a4e5cf1e9fb834,3601,14184,0.8427,True
+L-TOWN,1,persec,prve,width,8,b7a4e5cf1e9fb834,3601,14184,0.5361,True
+L-TOWN,1,persec,prve,threads,2,b7a4e5cf1e9fb834,3601,14184,0.9462,True
+L-TOWN,1,persec,prve,threads,3,b7a4e5cf1e9fb834,3601,14184,3.2196,True
+L-TOWN,1,persec,prve,build,native,b7a4e5cf1e9fb834,3601,14184,0.4428,True
+L-TOWN,1,persec,prve,build,O1,b7a4e5cf1e9fb834,3601,14184,0.7459,True
+BWSN2,60,hold,-,cpu,no FMA+AVX2,29489c59280bc157,2897,3195,4.8379,False
+BWSN2,60,hold,re,cpu,no FMA+AVX2,29489c59280bc157,2897,3195,3.745,False
+BWSN2,60,hold,rve,cpu,no FMA+AVX2,63eb4851cf85ac85,2897,3195,2.6629,False
+BWSN2,60,hold,p,cpu,no FMA+AVX2,d49f2d030cc047e0,2897,3195,7.3274,True
+BWSN2,60,hold,prve,base,1,566afa494ab80600,2897,3195,3.0365,True
+BWSN2,60,hold,prve,cpu,no FMA+AVX2,566afa494ab80600,2897,3195,3.3527,True
+BWSN2,60,hold,prve,width,2,566afa494ab80600,2897,3195,3.1715,True
+BWSN2,60,hold,prve,width,8,566afa494ab80600,2897,3195,3.2423,True
+BWSN2,60,hold,prve,threads,2,566afa494ab80600,2897,3195,3.255,True
+BWSN2,60,hold,prve,threads,3,566afa494ab80600,2897,3195,3.8455,True
+BWSN2,60,hold,prve,build,native,566afa494ab80600,2897,3195,3.2867,True
+BWSN2,60,hold,prve,build,O1,566afa494ab80600,2897,3195,4.3751,True
+BWSN2,60,hold,prve,pause,10 pauses,566afa494ab80600,2897,3195,2.9775,True
+BWSN2,1,hold,-,cpu,no FMA+AVX2,bc43b4f2e929e3d1,1801,1813,2.6586,False
+BWSN2,1,hold,re,cpu,no FMA+AVX2,bc43b4f2e929e3d1,1801,1813,2.0499,False
+BWSN2,1,hold,rve,cpu,no FMA+AVX2,aacc07995ceba75f,1801,1813,1.6783,True
+BWSN2,1,hold,p,cpu,no FMA+AVX2,c58da3dbd5a0f413,1801,1813,4.0981,True
+BWSN2,1,hold,prve,base,1,463261c1240ee55e,1801,1813,2.0632,True
+BWSN2,1,hold,prve,cpu,no FMA+AVX2,463261c1240ee55e,1801,1813,2.054,True
+BWSN2,1,hold,prve,width,2,463261c1240ee55e,1801,1813,2.3195,True
+BWSN2,1,hold,prve,width,8,463261c1240ee55e,1801,1813,2.1002,True
+BWSN2,1,hold,prve,threads,2,463261c1240ee55e,1801,1813,1.7895,True
+BWSN2,1,hold,prve,threads,3,463261c1240ee55e,1801,1813,1.7243,True
+BWSN2,1,hold,prve,build,native,463261c1240ee55e,1801,1813,1.4642,True
+BWSN2,1,hold,prve,build,O1,463261c1240ee55e,1801,1813,1.9741,True
+BWSN2,1,hold,prve,pause,10 pauses,463261c1240ee55e,1801,1813,1.5017,True
+BWSN2,1,persec,-,cpu,no FMA+AVX2,46bc28247d4b921d,601,2212,2.0261,False
+BWSN2,1,persec,re,cpu,no FMA+AVX2,46bc28247d4b921d,601,2212,1.7542,False
+BWSN2,1,persec,rve,cpu,no FMA+AVX2,ef32658c72e5777b,601,2219,1.4346,True
+BWSN2,1,persec,p,cpu,no FMA+AVX2,945e1f8169067584,601,2217,3.0938,True
+BWSN2,1,persec,prve,base,1,bd7ccaa9320d28d8,601,2218,1.4307,True
+BWSN2,1,persec,prve,cpu,no FMA+AVX2,bd7ccaa9320d28d8,601,2218,1.4306,True
+BWSN2,1,persec,prve,width,2,bd7ccaa9320d28d8,601,2218,1.5973,True
+BWSN2,1,persec,prve,width,8,bd7ccaa9320d28d8,601,2218,1.3865,True
+BWSN2,1,persec,prve,threads,2,bd7ccaa9320d28d8,601,2218,1.506,True
+BWSN2,1,persec,prve,threads,3,bd7ccaa9320d28d8,601,2218,1.7669,True
+BWSN2,1,persec,prve,build,native,bd7ccaa9320d28d8,601,2218,1.4112,True
+BWSN2,1,persec,prve,build,O1,bd7ccaa9320d28d8,601,2218,2.5731,True
+GRID57460,1,hold,-,cpu,no FMA+AVX2,c7757988070c5468,11,15,0.6451,False
+GRID57460,1,hold,re,cpu,no FMA+AVX2,c7757988070c5468,11,15,0.4732,False

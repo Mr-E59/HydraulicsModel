@@ -10,9 +10,10 @@ Parked here on `exp/p2-solver-comparison` (owner, 24 Dec 2026). **Never merged**
 | `examples/dt.rs` | effect of the hydraulic step |
 | `ACCURACY.md`, `examples/tol.rs`, `examples/floor.rs`, `results/accuracy/` | analysis 1: how exact today's GGA is at each accuracy setting |
 | `TECHNIQUES.md`, `examples/long.rs`, `examples/branch.rs`, `results/long-runs/` | analysis 2: techniques in long runs with real switching |
+| `DETERMINISM_TESTS.md`, `results/determinism/` | analysis 3: vector width, threads, pause/resume, compiler and CPU type (`long.rs` with `LANES`, `THREADS`, `SPLIT`, `PAUSE`, `CTRL`) |
 | `faer-bench/`, `orderings.py` | sparse libraries and orderings on the dumped matrices |
 | `results/` | raw output of the runs |
-| `figures/`, `plot.py` | the graphs; `plot.py` draws all except `accuracy_setting.png` and `techniques_long_runs.png` |
+| `figures/`, `plot.py` | the graphs; `plot.py` draws all except `accuracy_setting.png`, `techniques_long_runs.png` and `determinism_tests.png` |
 
 ## Run it again
 
