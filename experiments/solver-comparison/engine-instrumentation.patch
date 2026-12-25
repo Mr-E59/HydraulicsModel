@@ -114,6 +114,15 @@
  }
  
  fn linkcoeffs(c: &Ctx<'_>, s: &State, w: &mut Workspace) {
+@@ -498,7 +505,7 @@
+ 
+ /// `valvecoeff()` with the minor-loss coefficient passed in (EPANET patches
+ /// `link->Km` temporarily for TCVs and PCVs).
+-fn valvecoeff(c: &Ctx<'_>, s: &State, w: &mut Workspace, k: usize, km: f64) {
++pub fn valvecoeff(c: &Ctx<'_>, s: &State, w: &mut Workspace, k: usize, km: f64) {
+     let flow = s.link_flow[k];
+     if s.link_status[k] <= Status::Closed {
+         w.p[k] = 1.0 / CBIG;
 @@ -563,3 +570,27 @@
          w.xflow[i] -= qfa[i] + qva[i];
      }
@@ -335,9 +344,89 @@
 +    crate::lab::add(7, __t);
      0
  }
+--- /dev/null
++++ b/crates/hm-core/src/solver/loops.rs
+@@ -0,0 +1,77 @@
++//! Scratch: the Newton step of GGA solved with one unknown per loop (co-tree flows) instead of one per junction.
++//! Same linearisation, so the iterates equal GGA's up to rounding, and all status logic is the engine's own.
++#![allow(missing_docs, clippy::all)]
++use super::fast::Exact; use super::{Ctx, Workspace, coeffs}; use crate::model::{LinkType, MISSING, Status}; use crate::prepare::sparse::{Topology, createsparse}; use crate::state::State;
++use std::cell::RefCell; use std::collections::{HashMap, VecDeque}; use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
++pub static ON: AtomicBool = AtomicBool::new(false); pub static BUILDS: AtomicU64 = AtomicU64::new(0); pub static SWAPS: AtomicU64 = AtomicU64::new(0);
++const CBIG: f64 = 1.0e8; const NO: u32 = u32::MAX;
++/// class of an edge: 0 absent, 1 closed (huge resistance), 2 open
++struct Basis { ord: Vec<(u32, u32, u32, bool)>, core: Vec<u32>, ds: Vec<u32>, di: Vec<u32>, dsg: Vec<f64>, os: Vec<u32>, oi: Vec<u32>, osg: Vec<f64>, nc: usize, ncoef: usize, ex: Exact, row: usize, lost: Option<u32> }
++#[derive(Default)] struct Lp { init: bool, ne: usize, a: Vec<u32>, b: Vec<u32>, cls: Vec<u8>, last: Vec<u8>, g: Vec<f64>, h: Vec<f64>, q: Vec<f64>, d: Vec<f64>, ha: Vec<f64>, hb: Vec<f64>, imb: Vec<f64>, extra: Vec<f64>, qn: Vec<f64>, cache: HashMap<Vec<u8>, usize>, bases: Vec<Basis>, cur: usize, w: Option<Workspace>, ends: Vec<u32> }
++thread_local! { static LP: RefCell<Lp> = RefCell::new(Lp::default()); }
++pub fn forget() { LP.with(|l| *l.borrow_mut() = Lp::default()); }
++/// new flow of link k from the last loop step (links that take part)
++pub fn dq(k: usize, q: f64, y: f64) -> f64 { LP.with(|l| { let l = l.borrow(); if l.cls[k] == 0 { y } else { q - l.qn[k] } }) }
++pub fn newq(f: &mut dyn FnMut(&[u8], &[f64])) { LP.with(|l| { let l = l.borrow(); f(&l.cls, &l.qn) }) }
++
++fn build(ne: usize, nj: usize, a: &[u32], b: &[u32], cls: &[u8]) -> Basis { BUILDS.fetch_add(1, Relaxed); let nn = nj + 1; let root = nj;
++    let mut adj: Vec<Vec<(u32, u32)>> = vec![vec![]; nn]; for e in 0..ne { if cls[e] > 0 && a[e] != b[e] { adj[a[e] as usize].push((b[e], e as u32)); adj[b[e] as usize].push((a[e], e as u32)); } }
++    let (mut par, mut pl, mut ord) = (vec![NO; nn], vec![NO; nn], vec![root as u32]); let mut seen = vec![false; nn]; seen[root] = true;
++    // open links first; a closed link only where a zone has no open path, one zone at a time
++    let mut head = 0; let mut scan = 0; loop { while head < ord.len() { let u = ord[head]; head += 1; for &(v, e) in &adj[u as usize] { if !seen[v as usize] && cls[e as usize] == 2 { seen[v as usize] = true; par[v as usize] = u; pl[v as usize] = e; ord.push(v); } } }
++        let mut found = false; while scan < ord.len() { let u = ord[scan]; if let Some(&(v, e)) = adj[u as usize].iter().find(|x| !seen[x.0 as usize]) { seen[v as usize] = true; par[v as usize] = u; pl[v as usize] = e; ord.push(v); found = true; break; } scan += 1; } if !found { break; } }
++    let lost = (0..nj).find(|&i| !seen[i]).map(|i| i as u32);
++    let mut tree = vec![false; ne]; for v in 0..nj { if pl[v] != NO { tree[pl[v] as usize] = true; } } let mut depth = vec![0u32; nn]; for &v in &ord { if par[v as usize] != NO { depth[v as usize] = depth[par[v as usize] as usize] + 1; } }
++    let mut ch: Vec<(u8, u32, u32)> = (0..ne).filter(|&e| cls[e] > 0 && !tree[e] && lost.is_none()).map(|e| { let (mut x, mut y) = (a[e] as usize, b[e] as usize); let mut n = 1; while x != y { if depth[x] >= depth[y] { x = par[x] as usize } else { y = par[y] as usize } n += 1; } (2 - cls[e], n, e as u32) }).collect(); ch.sort();
++    let mut g: Vec<Vec<(u32, u32)>> = vec![vec![]; nn]; for v in 0..nj { if pl[v] != NO { g[v].push((par[v], pl[v])); g[par[v] as usize].push((v as u32, pl[v])); } }
++    let (mut stamp, mut from) = (vec![0u32; nn], vec![(0u32, 0u32); nn]); let mut on: Vec<Vec<(u32, f64)>> = vec![vec![]; ne]; let nc = ch.len();
++    for (i, &(bad, _, e)) in ch.iter().enumerate() { let id = i as u32 + 1; let (x, y) = (a[e as usize], b[e as usize]); on[e as usize].push((id, 1.0));
++        if x != y { let mut q = VecDeque::from([y]); stamp[y as usize] = id; 'o: while let Some(u) = q.pop_front() { for &(v, l) in &g[u as usize] { if stamp[v as usize] != id { stamp[v as usize] = id; from[v as usize] = (u, l); if v == x { break 'o; } q.push_back(v); } } }
++            let mut v = x; while v != y { let (u, l) = from[v as usize]; on[l as usize].push((id, if a[l as usize] == u && b[l as usize] == v { 1.0 } else { -1.0 })); v = u; } if bad == 0 { g[x as usize].push((y, e)); g[y as usize].push((x, e)); } } }
++    let mut pr: HashMap<(u32, u32), u32> = HashMap::new(); let (mut a1, mut b1) = (vec![], vec![]); for l in &on { for i in 0..l.len() { for j in 0..i { let k = (l[j].0.min(l[i].0), l[j].0.max(l[i].0)); if !pr.contains_key(&k) { a1.push(k.0); b1.push(k.1); pr.insert(k, a1.len() as u32); } } } }
++    let (sp, _) = createsparse(&Topology { nnodes: nc + 1, njuncs: nc, n1: &a1, n2: &b1 });
++    let core: Vec<u32> = (0..ne as u32).filter(|&e| !on[e as usize].is_empty()).collect(); let (mut ds, mut di, mut dsg, mut os, mut oi, mut osg) = (vec![0u32], vec![], vec![], vec![0u32], vec![], vec![]);
++    for &e in &core { let l = &on[e as usize]; for &(c, s) in l { di.push(sp.row[c as usize]); dsg.push(s); } ds.push(di.len() as u32); for i in 0..l.len() { for j in 0..i { oi.push(sp.ndx[pr[&(l[j].0.min(l[i].0), l[j].0.max(l[i].0))] as usize]); osg.push(l[i].1 * l[j].1); } } os.push(oi.len() as u32); }
++    let ord = ord.iter().filter(|&&v| (v as usize) != root).map(|&v| { let e = pl[v as usize]; (v, par[v as usize], e, b[e as usize] == v) }).collect();
++    Basis { ord, core, ds, di, dsg, os, oi, osg, nc, ncoef: sp.ncoeffs, ex: Exact::new(&sp, nc), row: 0, lost } }
++
++/// Replaces matrix assembly and linear solve. Leaves the new heads in w.f (engine row order) and the new flows for newflows.
++pub fn step(c: &Ctx<'_>, s: &mut State, w: &mut Workspace) -> usize { LP.with(|l| { let l = &mut *l.borrow_mut(); let m = c.m; let (nj, nl) = (c.nj, m.links.len()); let nv = m.valves.link.len(); let root = nj as u32;
++    if !l.init { assert!(c.p.leakage.is_none() && m.nodes.ke.iter().all(|&k| k == 0.0) && m.hyd.demand_model == crate::model::DemandModel::Dda, "demand-driven only"); l.init = true; l.ne = nl + nv; let ne = l.ne; let mg = |n: u32| if (n as usize) < nj { n } else { root };
++        l.a = (0..nl).map(|k| mg(m.links.n1[k])).collect(); l.b = (0..nl).map(|k| mg(m.links.n2[k])).collect(); for &k in &m.valves.link { l.a.push(root); l.b.push(if m.links.kind[k as usize] == LinkType::Psv { m.links.n1[k as usize] } else { mg(m.links.n2[k as usize]) }); }
++        for v in [&mut l.g, &mut l.h, &mut l.q, &mut l.d, &mut l.ha, &mut l.hb, &mut l.qn] { *v = vec![0.0; ne]; } l.cls = vec![0; ne]; l.imb = vec![0.0; nj + 1]; l.extra = vec![0.0; nj + 1]; }
++    let (n1s, n2s) = (&m.links.n1[..nl], &m.links.n2[..nl]); let t0 = crate::lab::now(); w.xflow.fill(0.0);
++    { let (xf, p, y, fl) = (&mut w.xflow[..], &w.p[..nl], &w.y[..nl], &s.link_flow[..nl]); let (cls, g, h, q) = (&mut l.cls[..nl], &mut l.g[..nl], &mut l.h[..nl], &mut l.q[..nl]);
++      for k in 0..nl { let pk = p[k]; if pk == 0.0 { cls[k] = 0; q[k] = 0.0; continue; } let f = fl[k]; xf[n1s[k] as usize] -= f; xf[n2s[k] as usize] += f; cls[k] = if pk <= 1.0e-7 { 1 } else { 2 }; let gk = 1.0 / pk; g[k] = gk; h[k] = gk * y[k]; q[k] = f; } }
++    for i in 0..nj { w.xflow[i] -= s.demand_flow[i]; }
++    // imb: what each junction still lacks at the present flows of the links that take part
++    let imb = &mut l.imb; for i in 0..nj { imb[i] = -w.xflow[i]; } imb[nj] = 0.0;
++    for v in 0..nv { let k = m.valves.link[v] as usize; let e = nl + v; l.cls[e] = 0; if s.link_setting[k] == MISSING { continue; } let (n1, n2) = (n1s[k] as usize, n2s[k] as usize); let act = s.link_status[k] == Status::Active; let mut part = true;
++        match m.links.kind[k] {
++            LinkType::Prv | LinkType::Psv if act => { part = false; let prv = m.links.kind[k] == LinkType::Prv; w.p[k] = 0.0; let x = if prv { n2 } else { n1 }; l.ha[e] = m.nodes.el[x] + s.link_setting[k]; l.g[e] = 1.0 / CBIG; l.h[e] = 0.0; l.q[e] = 0.0; l.cls[e] = 2;
++                if prv { w.y[k] = s.link_flow[k] + w.xflow[n2]; if w.xflow[n2] < 0.0 { imb[n1] -= w.xflow[n2]; } } else { w.y[k] = s.link_flow[k] - w.xflow[n1]; if w.xflow[n1] > 0.0 { imb[n2] -= w.xflow[n1]; } } }
++            LinkType::Fcv if act => { let q = s.link_setting[k]; w.xflow[n1] -= q; w.xflow[n2] += q; w.y[k] = s.link_flow[k] - q; w.p[k] = 1.0 / CBIG; }
++            LinkType::Prv | LinkType::Psv | LinkType::Fcv => coeffs::valvecoeff(c, s, w, k, m.links.km[k]), _ => continue }
++        if part { let q = s.link_flow[k]; if n1 < nj { imb[n1] += q; } if n2 < nj { imb[n2] -= q; } let p = w.p[k]; l.cls[k] = if p <= 1.0e-7 { 1 } else { 2 }; l.g[k] = 1.0 / p; l.h[k] = l.g[k] * w.y[k]; l.q[k] = q; } }
++    crate::lab::add(22, t0); let t0 = crate::lab::now();
++    if l.cls != l.last { SWAPS.fetch_add(1, Relaxed); l.last.clone_from(&l.cls); l.cur = match l.cache.get(&l.cls) { Some(&i) => i, None => { let b = build(l.ne, nj, &l.a, &l.b, &l.cls); l.bases.push(b); l.cache.insert(l.cls.clone(), l.bases.len() - 1); l.bases.len() - 1 } }; let need = l.bases[l.cur].ncoef.max(l.bases[l.cur].nc) + 2; if l.w.as_ref().is_none_or(|w| w.aij.len() < need || w.aii.len() < need) { l.w = Some(Workspace::lab(need, 1, need)); }
++        if l.ends.is_empty() { l.ends = (0..nl).filter(|&k| n1s[k] as usize >= nj || n2s[k] as usize >= nj).map(|k| k as u32).collect(); } }
++    let bs = &mut l.bases[l.cur]; if let Some(n) = bs.lost { return c.p.sparse.row[n as usize + 1] as usize; }
++    crate::lab::add(23, t0); let t0 = crate::lab::now();
++    let (d, g, h, q, qn, ha, hb) = (&mut l.d[..], &l.g[..], &l.h[..], &l.q[..], &mut l.qn[..], &mut l.ha[..], &mut l.hb[..]); d.fill(0.0);
++    for &(v, u, e, to) in bs.ord.iter().rev() { let x = imb[v as usize]; d[e as usize] = if to { x } else { -x }; imb[u as usize] += x; }
++    for &k in &l.ends { let k = k as usize; let (n1, n2) = (n1s[k] as usize, n2s[k] as usize); if n1 >= nj { ha[k] = s.node_head[n1]; } if n2 >= nj { hb[k] = s.node_head[n2]; } }
++    crate::lab::add(24, t0); let t0 = crate::lab::now();
++    let lw = l.w.as_mut().unwrap(); let nc = bs.nc; lw.aii[..=nc].fill(0.0); lw.aij[..=bs.ncoef].fill(0.0); lw.f[..=nc].fill(0.0);
++    for i in 0..bs.core.len() { let e = bs.core[i] as usize; let ge = g[e]; let mut r_ = h[e] + ge * d[e]; if l.a[e] == root { r_ -= ha[e]; } if l.b[e] == root { r_ += hb[e]; }
++        let (j0, j1) = (bs.ds[i] as usize, bs.ds[i + 1] as usize); for (&r, &sg) in bs.di[j0..j1].iter().zip(&bs.dsg[j0..j1]) { lw.aii[r as usize] += ge; lw.f[r as usize] -= sg * r_; } let (j0, j1) = (bs.os[i] as usize, bs.os[i + 1] as usize); for (&r, &sg) in bs.oi[j0..j1].iter().zip(&bs.osg[j0..j1]) { lw.aij[r as usize] += sg * ge; } }
++    crate::lab::add(25, t0); let t0 = crate::lab::now();
++    if nc > 0 { let r = bs.ex.solve(lw); assert_eq!(r, 0, "loop matrix not positive"); }
++    crate::lab::add(26, t0); let t0 = crate::lab::now();
++    for i in 0..bs.core.len() { let (j0, j1) = (bs.ds[i] as usize, bs.ds[i + 1] as usize); let mut x = 0.0; for (&r, &sg) in bs.di[j0..j1].iter().zip(&bs.dsg[j0..j1]) { x += sg * lw.f[r as usize]; } d[bs.core[i] as usize] += x; }
++    for ((n, &a), &b) in qn.iter_mut().zip(q).zip(&*d) { *n = a + b; }
++    let row = &c.p.sparse.row; let hd = &mut *imb; for &(v, u, e, to) in &bs.ord { let e = e as usize; let loss = h[e] + g[e] * d[e]; let hu = if u == root { if to { ha[e] } else { hb[e] } } else { hd[u as usize] }; let x = if to { hu - loss } else { hu + loss }; hd[v as usize] = x; w.f[row[v as usize + 1] as usize] = x; }
++    crate::lab::add(27, t0);
++    let _ = bs.row; 0 }) }
++pub fn take() -> (Vec<u8>, Vec<f64>) { LP.with(|l| { let l = &mut *l.borrow_mut(); (std::mem::take(&mut l.cls), std::mem::take(&mut l.qn)) }) }
++pub fn give(a: Vec<u8>, b: Vec<f64>) { LP.with(|l| { let l = &mut *l.borrow_mut(); l.cls = a; l.qn = b; }) }
 --- a/crates/hm-core/src/solver/mod.rs
 +++ b/crates/hm-core/src/solver/mod.rs
-@@ -10,8 +10,10 @@
+@@ -10,8 +10,12 @@
  // the C code so it can be reviewed line by line against it.
  #![allow(clippy::needless_range_loop, clippy::assign_op_pattern, clippy::if_same_then_else)]
  
@@ -346,11 +435,13 @@
 +pub mod coeffs;
 +/// lab
 +pub mod fast;
++/// lab
++pub mod loops;
 +pub mod linsolve;
  pub mod log;
  mod outputs;
  mod rules;
-@@ -55,6 +57,8 @@
+@@ -55,6 +59,8 @@
  }
  
  impl Workspace {
@@ -359,7 +450,7 @@
      /// Allocate for a prepared network (once; no allocation per step).
      pub fn new(m: &Model, p: &Prepared) -> Self {
          let (nn, nl) = (m.nodes.len(), m.links.len());
-@@ -100,7 +104,7 @@
+@@ -100,7 +106,7 @@
  }
  
  /// Read-only inputs of the solver.
@@ -368,7 +459,7 @@
      pub m: &'a Model,
      pub p: &'a Prepared,
      pub libm: &'a dyn Libm,
-@@ -347,8 +351,12 @@
+@@ -347,8 +353,12 @@
  ) -> RunResult {
      let c = Ctx { m, p, libm, nj: m.njuncs(), log };
      let t = s.htime;
@@ -381,7 +472,7 @@
      let (mut code, iter, relerr) = hydsolve(&c, s, w, hook);
      if code == 0 {
          c.event(s, Event::HydStat { iter, relerr, forced: false });
-@@ -358,7 +366,9 @@
+@@ -358,7 +368,9 @@
          if relerr > m.hyd.hacc && m.hyd.extra_iter == -1 {
              s.halt = true;
          }
@@ -391,7 +482,7 @@
      }
      RunResult { t, code, iterations: iter, relerr }
  }
-@@ -378,20 +388,28 @@
+@@ -378,20 +390,28 @@
      let c = Ctx { m, p, libm, nj: m.njuncs(), log };
      let t = &m.times;
      let tnow = s.htime;
@@ -420,7 +511,7 @@
      if s.htime < t.dur {
          s.htime += hydstep;
          // water quality is never opened (hydraulics only)
-@@ -424,7 +442,10 @@
+@@ -424,10 +444,15 @@
      c.event(s, Event::TrialsStart);
      let mut iter: i32 = 1;
      while iter <= maxtrials {
@@ -429,10 +520,16 @@
 +        let same = REUSE.load(std::sync::atomic::Ordering::Relaxed) && KEEP.with(|k| { let mut k = k.borrow_mut(); let r = k.4 && k.0 == s.link_flow && k.1 == s.link_setting && k.2 == s.link_status && k.3 == s.link_r; k.4 = false; r });
 +        if same { SKIPS.fetch_add(1, std::sync::atomic::Ordering::Relaxed); } else { coeffs::headlosscoeffs(c, s, w); }
 +        crate::lab::add(2, __t);
++        let lp = loops::ON.load(std::sync::atomic::Ordering::Relaxed);
++        if lp { errcode = loops::step(c, s, w); } else {
          coeffs::matrixcoeffs(c, s, w);
          hook.iteration(1, iter, 0, s, w);
-         errcode = linsolve::linsolve(&c.p.sparse, w, nj);
-@@ -436,10 +457,14 @@
+-        errcode = linsolve::linsolve(&c.p.sparse, w, nj);
++        errcode = linsolve::linsolve(&c.p.sparse, w, nj); }
+         hook.iteration(2, iter, errcode as i32, s, w);
+         if errcode > 0 {
+             if status::badvalve(c, s, c.p.sparse.order[errcode] as usize) {
+@@ -436,10 +461,14 @@
                  break;
              }
          }
@@ -447,7 +544,7 @@
          relerr = newerr;
          c.event(s, Event::Trial { iter, relerr });
          hook.iteration(3, iter, 0, s, w);
-@@ -449,10 +474,10 @@
+@@ -449,10 +478,10 @@
          if h.damp_limit > 0.0 {
              if relerr <= h.damp_limit {
                  s.solver.relax_factor = 0.6;
@@ -460,7 +557,7 @@
          }
          if hasconverged(c, s, w, relerr, &mut hydbal) {
              if iter > h.max_iter {
-@@ -462,10 +487,10 @@
+@@ -462,10 +491,10 @@
              if valve_change {
                  stat_change = true;
              }
@@ -473,7 +570,7 @@
                  stat_change = true;
              }
              if !stat_change {
-@@ -473,7 +498,7 @@
+@@ -473,7 +502,7 @@
              }
              nextcheck = iter + h.check_freq;
          } else if iter <= h.max_check && iter == nextcheck {
@@ -482,7 +579,7 @@
              nextcheck += h.check_freq;
          }
          iter += 1;
-@@ -492,9 +517,11 @@
+@@ -492,9 +521,11 @@
      } else {
          0
      };
@@ -494,7 +591,30 @@
      s.solver.relative_error = relerr;
      s.solver.max_head_error = hydbal.maxheaderror;
      s.solver.max_flow_change = hydbal.maxflowchange;
-@@ -643,7 +670,11 @@
+@@ -518,11 +549,13 @@
+     for n in c.nj..m.nodes.len() {
+         s.node_demand[n] = 0.0;
+     }
++    let lp = loops::ON.load(std::sync::atomic::Ordering::Relaxed);
++    let (lcls, lqn) = if lp { loops::take() } else { (vec![], vec![]) };
+     for k in 0..m.links.len() {
+         let n1 = m.links.n1[k] as usize;
+         let n2 = m.links.n2[k] as usize;
+         let dh = s.node_head[n1] - s.node_head[n2];
+-        let mut dq = w.y[k] - w.p[k] * dh;
++        let mut dq = if lp { if lcls[k] == 0 { w.y[k] } else { s.link_flow[k] - lqn[k] } } else { w.y[k] - w.p[k] * dh };
+         dq *= relax;
+         if m.links.kind[k] == LinkType::Pump {
+             let pi = c.p.pump_of_link[k] as usize;
+@@ -611,6 +644,7 @@
+         }
+     }
+ 
++    if lp { loops::give(lcls, lqn); }
+     if qsum > h.hacc { dqsum / qsum } else { dqsum }
+ }
+ 
+@@ -643,7 +677,11 @@
      // checkhydbalance (recomputes P and Y)
      hb.maxheaderror = 0.0;
      hb.maxheadlink = 1;
@@ -506,7 +626,7 @@
      for k in 0..c.m.links.len() {
          if s.link_status[k] <= Status::Closed || w.p[k] == 0.0 {
              continue;
-@@ -658,6 +689,7 @@
+@@ -658,6 +696,7 @@
              hb.maxheadlink = k as i32 + 1;
          }
      }
@@ -514,7 +634,7 @@
      c.event(
          s,
          Event::HydBalance {
-@@ -745,3 +777,12 @@
+@@ -745,3 +784,12 @@
      }
      converged
  }

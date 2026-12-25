@@ -1,6 +1,6 @@
 # Solver options for Phase 2
 
-Input for the owner's decision in #55 (issue #57, 22 Dec 2026). It measures where hm's time goes on four networks, compares ways to solve faster, solvers other than GGA included, and says where each one wins. **Nothing here is built.** The D0 path stays as it is; every option would be a separate mode beside it.
+Input for the owner's decision in #55 (issue #57, 22 Dec 2026). It measures where hm's time goes on four networks, compares ways to solve faster, solvers other than GGA included, and says where each one wins. **Later results (24–25 Dec) replace parts of this document,** above all the loop-flow numbers and the estimated gains: see `experiments/solver-comparison/SPEED_AGAINST_ERROR.md`. **Nothing here is built.** The D0 path stays as it is; every option would be a separate mode beside it.
 
 ## Summary
 

@@ -1,0 +1,173 @@
+net,tech,hs,mode,tag,hacc,digest,solves,iters,unb,wall,note,same
+KY12,rc,1,hold,_base,1e-5,b921131ed2f06cf0,86401,121950,0,21.3468,loop bases built 73 switches 21706,True
+KY12,rc,1,hold,_threads2,1e-5,b921131ed2f06cf0,86401,121950,0,35.6822,loop bases built 73 switches 21706 | share 0.000,True
+KY12,rc,1,hold,_threads3,1e-5,b921131ed2f06cf0,86401,121950,0,131.58,loop bases built 73 switches 21706 | share 0.000,True
+KY12,rc,1,hold,_buildnative,1e-5,b921131ed2f06cf0,86401,121950,0,15.2999,loop bases built 73 switches 21706,True
+KY12,rc,1,hold,_buildO1,1e-5,b921131ed2f06cf0,86401,121950,0,20.7848,loop bases built 73 switches 21706,True
+KY12,rc,1,hold,_cpu,1e-5,c4f427856a5f0b2d,86401,121950,0,17.3072,loop bases built 73 switches 21706,False
+KY12,rc,1,hold,_pause,1e-5,b921131ed2f06cf0,86401,121950,0,16.7193,loop bases built 84 switches 21716 | pauses 10,True
+KY12,rvc,1,hold,_base,1e-5,02db1a528f802663,86401,121950,0,14.2442,loop bases built 73 switches 21706,True
+KY12,rvc,1,hold,_threads2,1e-5,02db1a528f802663,86401,121950,0,19.005,loop bases built 73 switches 21706 | share 0.000,True
+KY12,rvc,1,hold,_threads3,1e-5,02db1a528f802663,86401,121950,0,140.9619,loop bases built 73 switches 21706 | share 0.000,True
+KY12,rvc,1,hold,_buildnative,1e-5,02db1a528f802663,86401,121950,0,12.2796,loop bases built 73 switches 21706,True
+KY12,rvc,1,hold,_buildO1,1e-5,02db1a528f802663,86401,121950,0,18.1279,loop bases built 73 switches 21706,True
+KY12,rvc,1,hold,_cpu,1e-5,02db1a528f802663,86401,121950,0,12.1915,loop bases built 73 switches 21706,True
+KY12,rvc,1,hold,_width2,1e-5,02db1a528f802663,86401,121950,0,15.9759,loop bases built 73 switches 21706,True
+KY12,rvc,1,hold,_width8,1e-5,02db1a528f802663,86401,121950,0,11.4712,loop bases built 73 switches 21706,True
+KY12,rvc,1,hold,_pause,1e-5,02db1a528f802663,86401,121950,0,12.2936,loop bases built 84 switches 21716 | pauses 10,True
+KY12,prvc,1,hold,_base,1e-5,02db1a528f802663,86401,121950,0,14.1105,loop bases built 73 switches 21706,True
+KY12,prvc,1,hold,_threads2,1e-5,02db1a528f802663,86401,121950,0,20.086,loop bases built 73 switches 21706 | share 0.000,True
+KY12,prvc,1,hold,_threads3,1e-5,02db1a528f802663,86401,121950,0,159.0192,loop bases built 73 switches 21706 | share 0.000,True
+KY12,prvc,1,hold,_buildnative,1e-5,02db1a528f802663,86401,121950,0,18.0477,loop bases built 73 switches 21706,True
+KY12,prvc,1,hold,_buildO1,1e-5,02db1a528f802663,86401,121950,0,24.6454,loop bases built 73 switches 21706,True
+KY12,prvc,1,hold,_cpu,1e-5,02db1a528f802663,86401,121950,0,16.2193,loop bases built 73 switches 21706,True
+KY12,prvc,1,hold,_width2,1e-5,02db1a528f802663,86401,121950,0,16.3381,loop bases built 73 switches 21706,True
+KY12,prvc,1,hold,_width8,1e-5,02db1a528f802663,86401,121950,0,14.8933,loop bases built 73 switches 21706,True
+KY12,prvc,1,hold,_pause,1e-5,02db1a528f802663,86401,121950,0,15.3629,loop bases built 85 switches 21715 | pauses 10,True
+KY12,rc,1,persec,_base,1e-5,3843a5d5bde74666,3601,26352,0,2.8102,loop bases built 14 switches 14,True
+KY12,rc,1,persec,_threads2,1e-5,3843a5d5bde74666,3601,26352,0,4.4123,loop bases built 14 switches 14 | share 0.000,True
+KY12,rc,1,persec,_threads3,1e-5,3843a5d5bde74666,3601,26352,0,7.3808,loop bases built 14 switches 14 | share 0.000,True
+KY12,rc,1,persec,_buildnative,1e-5,3843a5d5bde74666,3601,26352,0,3.5638,loop bases built 14 switches 14,True
+KY12,rc,1,persec,_buildO1,1e-5,3843a5d5bde74666,3601,26352,0,3.1416,loop bases built 14 switches 14,True
+KY12,rc,1,persec,_cpu,1e-5,fb9563a57b776c26,3601,26352,0,2.9229,loop bases built 14 switches 14,False
+KY12,rvc,1,persec,_base,1e-5,d6fbe41b1aee8044,3601,26352,0,2.3578,loop bases built 14 switches 14,True
+KY12,rvc,1,persec,_threads2,1e-5,d6fbe41b1aee8044,3601,26352,0,4.0874,loop bases built 14 switches 14 | share 0.000,True
+KY12,rvc,1,persec,_threads3,1e-5,d6fbe41b1aee8044,3601,26352,0,26.2909,loop bases built 14 switches 14 | share 0.000,True
+KY12,rvc,1,persec,_buildnative,1e-5,d6fbe41b1aee8044,3601,26352,0,1.8746,loop bases built 14 switches 14,True
+KY12,rvc,1,persec,_buildO1,1e-5,d6fbe41b1aee8044,3601,26352,0,3.7105,loop bases built 14 switches 14,True
+KY12,rvc,1,persec,_cpu,1e-5,d6fbe41b1aee8044,3601,26352,0,2.2442,loop bases built 14 switches 14,True
+KY12,rvc,1,persec,_width2,1e-5,d6fbe41b1aee8044,3601,26352,0,2.6435,loop bases built 14 switches 14,True
+KY12,rvc,1,persec,_width8,1e-5,d6fbe41b1aee8044,3601,26352,0,3.6779,loop bases built 14 switches 14,True
+KY12,prvc,1,persec,_base,1e-5,d6fbe41b1aee8044,3601,26352,0,3.9661,loop bases built 14 switches 14,True
+KY12,prvc,1,persec,_threads2,1e-5,d6fbe41b1aee8044,3601,26352,0,3.4963,loop bases built 14 switches 14 | share 0.000,True
+KY12,prvc,1,persec,_threads3,1e-5,d6fbe41b1aee8044,3601,26352,0,25.9379,loop bases built 14 switches 14 | share 0.000,True
+KY12,prvc,1,persec,_buildnative,1e-5,d6fbe41b1aee8044,3601,26352,0,2.2274,loop bases built 14 switches 14,True
+KY12,prvc,1,persec,_buildO1,1e-5,d6fbe41b1aee8044,3601,26352,0,3.5644,loop bases built 14 switches 14,True
+KY12,prvc,1,persec,_cpu,1e-5,d6fbe41b1aee8044,3601,26352,0,3.0921,loop bases built 14 switches 14,True
+KY12,prvc,1,persec,_width2,1e-5,d6fbe41b1aee8044,3601,26352,0,3.5497,loop bases built 14 switches 14,True
+KY12,prvc,1,persec,_width8,1e-5,d6fbe41b1aee8044,3601,26352,0,2.2893,loop bases built 14 switches 14,True
+L-TOWN,rc,1,hold,_base,1e-5,45a02a5849741a35,86401,87163,0,5.5685,loop bases built 6 switches 17,True
+L-TOWN,rc,1,hold,_threads2,1e-5,45a02a5849741a35,86401,87163,0,10.3517,loop bases built 6 switches 17 | share 0.000,True
+L-TOWN,rc,1,hold,_threads3,1e-5,45a02a5849741a35,86401,87163,0,51.877,loop bases built 6 switches 17 | share 0.000,True
+L-TOWN,rc,1,hold,_buildnative,1e-5,45a02a5849741a35,86401,87163,0,6.484,loop bases built 6 switches 17,True
+L-TOWN,rc,1,hold,_buildO1,1e-5,45a02a5849741a35,86401,87163,0,5.2718,loop bases built 6 switches 17,True
+L-TOWN,rc,1,hold,_cpu,1e-5,bd2de9b3c1381429,86401,87163,0,6.3426,loop bases built 6 switches 17,False
+L-TOWN,rc,1,hold,_pause,1e-5,45a02a5849741a35,86401,87163,0,6.0568,loop bases built 20 switches 27 | pauses 10,True
+L-TOWN,rvc,1,hold,_base,1e-5,101c9580343b5eb9,86401,87163,0,6.0097,loop bases built 6 switches 17,True
+L-TOWN,rvc,1,hold,_threads2,1e-5,101c9580343b5eb9,86401,87163,0,8.9195,loop bases built 6 switches 17 | share 0.000,True
+L-TOWN,rvc,1,hold,_threads3,1e-5,101c9580343b5eb9,86401,87163,0,57.0908,loop bases built 6 switches 17 | share 0.000,True
+L-TOWN,rvc,1,hold,_buildnative,1e-5,101c9580343b5eb9,86401,87163,0,3.6906,loop bases built 6 switches 17,True
+L-TOWN,rvc,1,hold,_buildO1,1e-5,101c9580343b5eb9,86401,87163,0,6.2605,loop bases built 6 switches 17,True
+L-TOWN,rvc,1,hold,_cpu,1e-5,0830ec83d3a434f3,86401,87163,0,4.671,loop bases built 6 switches 17,False
+L-TOWN,rvc,1,hold,_width2,1e-5,101c9580343b5eb9,86401,87163,0,5.406,loop bases built 6 switches 17,True
+L-TOWN,rvc,1,hold,_width8,1e-5,101c9580343b5eb9,86401,87163,0,5.2963,loop bases built 6 switches 17,True
+L-TOWN,rvc,1,hold,_pause,1e-5,101c9580343b5eb9,86401,87163,0,6.3795,loop bases built 20 switches 27 | pauses 10,True
+L-TOWN,prvc,1,hold,_base,1e-5,2c70b99f51f03881,86401,87163,0,5.132,loop bases built 6 switches 17,True
+L-TOWN,prvc,1,hold,_threads2,1e-5,2c70b99f51f03881,86401,87163,0,8.9115,loop bases built 6 switches 17 | share 0.000,True
+L-TOWN,prvc,1,hold,_threads3,1e-5,2c70b99f51f03881,86401,87163,0,60.5435,loop bases built 6 switches 17 | share 0.000,True
+L-TOWN,prvc,1,hold,_buildnative,1e-5,2c70b99f51f03881,86401,87163,0,5.9119,loop bases built 6 switches 17,True
+L-TOWN,prvc,1,hold,_buildO1,1e-5,2c70b99f51f03881,86401,87163,0,6.8443,loop bases built 6 switches 17,True
+L-TOWN,prvc,1,hold,_cpu,1e-5,2c70b99f51f03881,86401,87163,0,5.068,loop bases built 6 switches 17,True
+L-TOWN,prvc,1,hold,_width2,1e-5,2c70b99f51f03881,86401,87163,0,5.365,loop bases built 6 switches 17,True
+L-TOWN,prvc,1,hold,_width8,1e-5,2c70b99f51f03881,86401,87163,0,4.4091,loop bases built 6 switches 17,True
+L-TOWN,prvc,1,hold,_pause,1e-5,2c70b99f51f03881,86401,87163,0,6.5821,loop bases built 20 switches 27 | pauses 10,True
+L-TOWN,rc,1,persec,_base,1e-5,24504ef75313faad,3601,14175,0,1.1695,loop bases built 6 switches 11,True
+L-TOWN,rc,1,persec,_threads2,1e-5,24504ef75313faad,3601,14175,0,1.3576,loop bases built 6 switches 11 | share 0.000,True
+L-TOWN,rc,1,persec,_threads3,1e-5,24504ef75313faad,3601,14175,0,2.6869,loop bases built 6 switches 11 | share 0.000,True
+L-TOWN,rc,1,persec,_buildnative,1e-5,24504ef75313faad,3601,14175,0,0.5785,loop bases built 6 switches 11,True
+L-TOWN,rc,1,persec,_buildO1,1e-5,24504ef75313faad,3601,14175,0,0.7131,loop bases built 6 switches 11,True
+L-TOWN,rc,1,persec,_cpu,1e-5,7d5caba125c334c9,3601,14175,0,0.7946,loop bases built 6 switches 11,False
+L-TOWN,rvc,1,persec,_base,1e-5,eb23a3454d4b042b,3601,14175,0,0.6274,loop bases built 6 switches 11,True
+L-TOWN,rvc,1,persec,_threads2,1e-5,eb23a3454d4b042b,3601,14175,0,1.1935,loop bases built 6 switches 11 | share 0.000,True
+L-TOWN,rvc,1,persec,_threads3,1e-5,eb23a3454d4b042b,3601,14175,0,2.5332,loop bases built 6 switches 11 | share 0.000,True
+L-TOWN,rvc,1,persec,_buildnative,1e-5,eb23a3454d4b042b,3601,14175,0,0.5394,loop bases built 6 switches 11,True
+L-TOWN,rvc,1,persec,_buildO1,1e-5,eb23a3454d4b042b,3601,14175,0,0.6845,loop bases built 6 switches 11,True
+L-TOWN,rvc,1,persec,_cpu,1e-5,6b3c4a6df1b66e97,3601,14175,0,0.4534,loop bases built 6 switches 11,False
+L-TOWN,rvc,1,persec,_width2,1e-5,eb23a3454d4b042b,3601,14175,0,0.5101,loop bases built 6 switches 11,True
+L-TOWN,rvc,1,persec,_width8,1e-5,eb23a3454d4b042b,3601,14175,0,0.4582,loop bases built 6 switches 11,True
+L-TOWN,prvc,1,persec,_base,1e-5,3a537c12eac932cf,3601,14175,0,0.4458,loop bases built 6 switches 11,True
+L-TOWN,prvc,1,persec,_threads2,1e-5,3a537c12eac932cf,3601,14175,0,1.1847,loop bases built 6 switches 11 | share 0.000,True
+L-TOWN,prvc,1,persec,_threads3,1e-5,3a537c12eac932cf,3601,14175,0,6.6676,loop bases built 6 switches 11 | share 0.000,True
+L-TOWN,prvc,1,persec,_buildnative,1e-5,3a537c12eac932cf,3601,14175,0,0.7664,loop bases built 6 switches 11,True
+L-TOWN,prvc,1,persec,_buildO1,1e-5,3a537c12eac932cf,3601,14175,0,1.3132,loop bases built 6 switches 11,True
+L-TOWN,prvc,1,persec,_cpu,1e-5,3a537c12eac932cf,3601,14175,0,0.8772,loop bases built 6 switches 11,True
+L-TOWN,prvc,1,persec,_width2,1e-5,3a537c12eac932cf,3601,14175,0,0.7895,loop bases built 6 switches 11,True
+L-TOWN,prvc,1,persec,_width8,1e-5,3a537c12eac932cf,3601,14175,0,0.7089,loop bases built 6 switches 11,True
+BWSN2,rc,60,hold,_base,1e-5,c29fbb5d99d82c16,2897,3194,0,5.5938,loop bases built 21 switches 41,True
+BWSN2,rc,60,hold,_threads2,1e-5,c29fbb5d99d82c16,2897,3194,0,7.1904,loop bases built 21 switches 41 | share 0.000,True
+BWSN2,rc,60,hold,_threads3,1e-5,c29fbb5d99d82c16,2897,3194,0,10.8916,loop bases built 21 switches 41 | share 0.000,True
+BWSN2,rc,60,hold,_buildnative,1e-5,c29fbb5d99d82c16,2897,3194,0,4.4342,loop bases built 21 switches 41,True
+BWSN2,rc,60,hold,_buildO1,1e-5,c29fbb5d99d82c16,2897,3194,0,4.3038,loop bases built 21 switches 41,True
+BWSN2,rc,60,hold,_cpu,1e-5,62844e8968bd7402,2897,3194,0,4.8716,loop bases built 21 switches 41,False
+BWSN2,rc,60,hold,_pause,1e-5,c29fbb5d99d82c16,2897,3194,0,4.66,loop bases built 39 switches 51 | pauses 10,True
+BWSN2,rvc,60,hold,_base,1e-5,aaa28a4875c481ed,2897,3194,0,3.9861,loop bases built 21 switches 41,True
+BWSN2,rvc,60,hold,_threads2,1e-5,aaa28a4875c481ed,2897,3194,0,6.2268,loop bases built 21 switches 41 | share 0.000,True
+BWSN2,rvc,60,hold,_threads3,1e-5,aaa28a4875c481ed,2897,3194,0,10.2385,loop bases built 21 switches 41 | share 0.000,True
+BWSN2,rvc,60,hold,_buildnative,1e-5,aaa28a4875c481ed,2897,3194,0,4.6251,loop bases built 21 switches 41,True
+BWSN2,rvc,60,hold,_buildO1,1e-5,aaa28a4875c481ed,2897,3194,0,5.9357,loop bases built 21 switches 41,True
+BWSN2,rvc,60,hold,_cpu,1e-5,aaa28a4875c481ed,2897,3194,0,4.3047,loop bases built 21 switches 41,True
+BWSN2,rvc,60,hold,_width2,1e-5,aaa28a4875c481ed,2897,3194,0,3.8797,loop bases built 21 switches 41,True
+BWSN2,rvc,60,hold,_width8,1e-5,aaa28a4875c481ed,2897,3194,0,5.0911,loop bases built 21 switches 41,True
+BWSN2,rvc,60,hold,_pause,1e-5,aaa28a4875c481ed,2897,3194,0,3.5738,loop bases built 38 switches 50 | pauses 10,True
+BWSN2,prvc,60,hold,_base,1e-5,eef504bc43618ad0,2897,3194,0,5.058,loop bases built 21 switches 41,True
+BWSN2,prvc,60,hold,_threads2,1e-5,eef504bc43618ad0,2897,3194,0,5.2661,loop bases built 21 switches 41 | share 0.000,True
+BWSN2,prvc,60,hold,_threads3,1e-5,eef504bc43618ad0,2897,3194,0,8.9513,loop bases built 21 switches 41 | share 0.000,True
+BWSN2,prvc,60,hold,_buildnative,1e-5,eef504bc43618ad0,2897,3194,0,3.6235,loop bases built 21 switches 41,True
+BWSN2,prvc,60,hold,_buildO1,1e-5,eef504bc43618ad0,2897,3194,0,4.54,loop bases built 21 switches 41,True
+BWSN2,prvc,60,hold,_cpu,1e-5,eef504bc43618ad0,2897,3194,0,4.7926,loop bases built 21 switches 41,True
+BWSN2,prvc,60,hold,_width2,1e-5,eef504bc43618ad0,2897,3194,0,3.5211,loop bases built 21 switches 41,True
+BWSN2,prvc,60,hold,_width8,1e-5,eef504bc43618ad0,2897,3194,0,3.6189,loop bases built 21 switches 41,True
+BWSN2,prvc,60,hold,_pause,1e-5,eef504bc43618ad0,2897,3194,0,4.2031,loop bases built 39 switches 51 | pauses 10,True
+BWSN2,rc,1,hold,_base,1e-5,0a5e96fb93baa93f,1801,1812,0,1.9143,loop bases built 3 switches 3,True
+BWSN2,rc,1,hold,_threads2,1e-5,0a5e96fb93baa93f,1801,1812,0,2.6975,loop bases built 3 switches 3 | share 0.000,True
+BWSN2,rc,1,hold,_threads3,1e-5,0a5e96fb93baa93f,1801,1812,0,3.0095,loop bases built 3 switches 3 | share 0.000,True
+BWSN2,rc,1,hold,_buildnative,1e-5,0a5e96fb93baa93f,1801,1812,0,2.2094,loop bases built 3 switches 3,True
+BWSN2,rc,1,hold,_buildO1,1e-5,0a5e96fb93baa93f,1801,1812,0,2.6685,loop bases built 3 switches 3,True
+BWSN2,rc,1,hold,_cpu,1e-5,f42535e7fa1a1f06,1801,1812,0,2.2787,loop bases built 3 switches 3,False
+BWSN2,rc,1,hold,_pause,1e-5,0a5e96fb93baa93f,1801,1812,0,2.6038,loop bases built 13 switches 13 | pauses 10,True
+BWSN2,rvc,1,hold,_base,1e-5,f4be677faf5d8de5,1801,1812,0,1.9985,loop bases built 3 switches 3,True
+BWSN2,rvc,1,hold,_threads2,1e-5,f4be677faf5d8de5,1801,1812,0,2.4756,loop bases built 3 switches 3 | share 0.000,True
+BWSN2,rvc,1,hold,_threads3,1e-5,f4be677faf5d8de5,1801,1812,0,4.2414,loop bases built 3 switches 3 | share 0.000,True
+BWSN2,rvc,1,hold,_buildnative,1e-5,f4be677faf5d8de5,1801,1812,0,2.4559,loop bases built 3 switches 3,True
+BWSN2,rvc,1,hold,_buildO1,1e-5,f4be677faf5d8de5,1801,1812,0,2.6639,loop bases built 3 switches 3,True
+BWSN2,rvc,1,hold,_cpu,1e-5,9ad3b92f60ca62b3,1801,1812,0,3.0095,loop bases built 3 switches 3,False
+BWSN2,rvc,1,hold,_width2,1e-5,f4be677faf5d8de5,1801,1812,0,2.0468,loop bases built 3 switches 3,True
+BWSN2,rvc,1,hold,_width8,1e-5,f4be677faf5d8de5,1801,1812,0,2.2382,loop bases built 3 switches 3,True
+BWSN2,rvc,1,hold,_pause,1e-5,f4be677faf5d8de5,1801,1812,0,2.136,loop bases built 13 switches 13 | pauses 10,True
+BWSN2,prvc,1,hold,_base,1e-5,2144a9b9abd4ae74,1801,1812,0,2.0911,loop bases built 3 switches 3,True
+BWSN2,prvc,1,hold,_threads2,1e-5,2144a9b9abd4ae74,1801,1812,0,3.3,loop bases built 3 switches 3 | share 0.000,True
+BWSN2,prvc,1,hold,_threads3,1e-5,2144a9b9abd4ae74,1801,1812,0,4.6146,loop bases built 3 switches 3 | share 0.000,True
+BWSN2,prvc,1,hold,_buildnative,1e-5,2144a9b9abd4ae74,1801,1812,0,2.3041,loop bases built 3 switches 3,True
+BWSN2,prvc,1,hold,_buildO1,1e-5,2144a9b9abd4ae74,1801,1812,0,2.7267,loop bases built 3 switches 3,True
+BWSN2,prvc,1,hold,_cpu,1e-5,2144a9b9abd4ae74,1801,1812,0,1.7998,loop bases built 3 switches 3,True
+BWSN2,prvc,1,hold,_width2,1e-5,2144a9b9abd4ae74,1801,1812,0,2.3037,loop bases built 3 switches 3,True
+BWSN2,prvc,1,hold,_width8,1e-5,2144a9b9abd4ae74,1801,1812,0,2.0811,loop bases built 3 switches 3,True
+BWSN2,prvc,1,hold,_pause,1e-5,2144a9b9abd4ae74,1801,1812,0,2.6069,loop bases built 13 switches 13 | pauses 10,True
+BWSN2,rc,1,persec,_base,1e-5,918149216ebf98a8,601,2204,0,2.3099,loop bases built 3 switches 3,True
+BWSN2,rc,1,persec,_threads2,1e-5,918149216ebf98a8,601,2204,0,3.6663,loop bases built 3 switches 3 | share 0.000,True
+BWSN2,rc,1,persec,_threads3,1e-5,918149216ebf98a8,601,2204,0,6.3071,loop bases built 3 switches 3 | share 0.000,True
+BWSN2,rc,1,persec,_buildnative,1e-5,918149216ebf98a8,601,2204,0,2.0584,loop bases built 3 switches 3,True
+BWSN2,rc,1,persec,_buildO1,1e-5,918149216ebf98a8,601,2204,0,2.88,loop bases built 3 switches 3,True
+BWSN2,rc,1,persec,_cpu,1e-5,f11a6b0643d05a6e,601,2204,0,3.6962,loop bases built 3 switches 3,False
+BWSN2,rvc,1,persec,_base,1e-5,4a6d05d203d22d41,601,2204,0,2.089,loop bases built 3 switches 3,True
+BWSN2,rvc,1,persec,_threads2,1e-5,4a6d05d203d22d41,601,2204,0,2.3868,loop bases built 3 switches 3 | share 0.000,True
+BWSN2,rvc,1,persec,_threads3,1e-5,4a6d05d203d22d41,601,2204,0,5.5573,loop bases built 3 switches 3 | share 0.000,True
+BWSN2,rvc,1,persec,_buildnative,1e-5,4a6d05d203d22d41,601,2204,0,1.8844,loop bases built 3 switches 3,True
+BWSN2,rvc,1,persec,_buildO1,1e-5,4a6d05d203d22d41,601,2204,0,2.6857,loop bases built 3 switches 3,True
+BWSN2,rvc,1,persec,_cpu,1e-5,b464b3078c1b2e41,601,2204,0,2.1737,loop bases built 3 switches 3,False
+BWSN2,rvc,1,persec,_width2,1e-5,4a6d05d203d22d41,601,2204,0,1.7008,loop bases built 3 switches 3,True
+BWSN2,rvc,1,persec,_width8,1e-5,4a6d05d203d22d41,601,2204,0,2.4131,loop bases built 3 switches 3,True
+BWSN2,prvc,1,persec,_base,1e-5,7acb877fdcfcfbf2,601,2204,0,2.3486,loop bases built 3 switches 3,True
+BWSN2,prvc,1,persec,_threads2,1e-5,7acb877fdcfcfbf2,601,2204,0,2.4911,loop bases built 3 switches 3 | share 0.000,True
+BWSN2,prvc,1,persec,_threads3,1e-5,7acb877fdcfcfbf2,601,2204,0,6.0681,loop bases built 3 switches 3 | share 0.000,True
+BWSN2,prvc,1,persec,_buildnative,1e-5,7acb877fdcfcfbf2,601,2204,0,1.8138,loop bases built 3 switches 3,True
+BWSN2,prvc,1,persec,_buildO1,1e-5,7acb877fdcfcfbf2,601,2204,0,3.428,loop bases built 3 switches 3,True
+BWSN2,prvc,1,persec,_cpu,1e-5,7acb877fdcfcfbf2,601,2204,0,2.3548,loop bases built 3 switches 3,True
+BWSN2,prvc,1,persec,_width2,1e-5,7acb877fdcfcfbf2,601,2204,0,2.1322,loop bases built 3 switches 3,True
+BWSN2,prvc,1,persec,_width8,1e-5,7acb877fdcfcfbf2,601,2204,0,1.9073,loop bases built 3 switches 3,True
+GRID57460,rc,1,hold,_base,1e-5,716f1ac4f34adc68,6,10,0,1.466,loop bases built 1 switches 1,True
+GRID57460,rc,1,hold,_threads2,1e-5,716f1ac4f34adc68,6,10,0,1.9736,loop bases built 1 switches 1 | share 0.000,True
+GRID57460,rc,1,hold,_threads3,1e-5,716f1ac4f34adc68,6,10,0,3.132,loop bases built 1 switches 1 | share 0.000,True
+GRID57460,rc,1,hold,_buildnative,1e-5,716f1ac4f34adc68,6,10,0,2.0857,loop bases built 1 switches 1,True
+GRID57460,rc,1,hold,_buildO1,1e-5,716f1ac4f34adc68,6,10,0,2.0034,loop bases built 1 switches 1,True
+GRID57460,rc,1,hold,_cpu,1e-5,6526f4a9a4477093,6,10,0,1.3717,loop bases built 1 switches 1,False
