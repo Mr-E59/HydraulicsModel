@@ -12,6 +12,7 @@ Parked here on `exp/p2-solver-comparison` (owner, 24 Dec 2026). **Never merged**
 | `TECHNIQUES.md`, `examples/long.rs`, `examples/branch.rs`, `results/long-runs/` | analysis 2: techniques in long runs with real switching |
 | `DETERMINISM_TESTS.md`, `results/determinism/` | analysis 3: vector width, threads, pause/resume, compiler and CPU type (`long.rs` with `LANES`, `THREADS`, `SPLIT`, `PAUSE`, `CTRL`) |
 | `SPEED_AGAINST_ERROR.md`, `results/final/` | analysis 4: every technique in one chart, loop flows included (`solver/loops.rs` in the patch; technique letter `c` in `long.rs`). **Start here for the conclusions.** |
+| `LIBRARIES.md`, `mkl-bench/`, `results/mkl/` | Intel MKL's sparse solver and vector pow against ours |
 | `faer-bench/`, `orderings.py` | sparse libraries and orderings on the dumped matrices |
 | `results/` | raw output of the runs |
 | `figures/`, `plot.py` | the graphs; `plot.py` draws all except `accuracy_setting.png`, `techniques_long_runs.png` , `determinism_tests.png` and `speed_against_error.png` |
