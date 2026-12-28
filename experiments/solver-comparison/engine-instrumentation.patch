@@ -71,7 +71,15 @@
      ws: Workspace,
      mode: Mode,
      phase: Phase,
-@@ -263,6 +266,7 @@
+@@ -119,6 +122,7 @@
+     /// `EN_initH` for a prepared model. `prepared` must come from `model`
+     /// in `mode` ([`Prepared::new`]).
+     pub fn new(model: Model, prepared: Prepared, mode: Mode) -> Self {
++        crate::solver::lab_forget(); crate::solver::fast::forget();
+         let state = State::init(&model, &prepared);
+         let ws = Workspace::new(&model, &prepared);
+         Simulation {
+@@ -263,6 +267,7 @@
              Phase::Solved => return Err(ApplyError::NotBetweenSteps),
              Phase::Ended => return Err(ApplyError::Ended),
          }
@@ -79,6 +87,15 @@
          self.keep_base(&cmd);
          command::apply(&mut self.model, &mut self.prepared, &mut self.state, libm_for(self.mode), cmd)
              .map_err(ApplyError::Epanet)?;
+@@ -369,7 +374,7 @@
+         self.log = log;
+         self.step = step;
+         self.phase = Phase::Ready;
+-        self.ws.scramble();
++        self.ws.scramble(); crate::solver::lab_forget(); crate::solver::fast::forget();
+         Ok(ext)
+     }
+ }
 --- a/crates/hm-core/src/solver/coeffs.rs
 +++ b/crates/hm-core/src/solver/coeffs.rs
 @@ -54,6 +54,7 @@
@@ -89,7 +106,7 @@
      let m = c.m;
      for k in 0..m.links.len() {
          match m.links.kind[k] {
-@@ -76,11 +77,16 @@
+@@ -76,18 +77,24 @@
  
  /// `matrixcoeffs()`.
  pub(crate) fn matrixcoeffs(c: &Ctx<'_>, s: &mut State, w: &mut Workspace) {
@@ -98,15 +115,17 @@
      w.aij.fill(0.0);
      w.f.fill(0.0);
      w.xflow.fill(0.0);
+-    linkcoeffs(c, s, w);
+-    emittercoeffs(c, s, w);
 +    crate::lab::add(3, __t);
 +    let __t = crate::lab::now();
-     linkcoeffs(c, s, w);
++    if super::trim::on() { super::trim::linkcoeffs(c, s, w); } else { linkcoeffs(c, s, w); }
 +    crate::lab::add(4, __t);
 +    let __t = crate::lab::now();
-     emittercoeffs(c, s, w);
++    if !super::trim::on() || c.m.hyd.demand_model != DemandModel::Dda || c.m.nodes.ke.iter().any(|&k| k != 0.0) { emittercoeffs(c, s, w); }
      demandcoeffs(c, s, w);
      if c.p.leakage.is_some() {
-@@ -88,6 +94,7 @@
+         leakagecoeffs(c, s, w);
      }
      nodecoeffs(c, s, w);
      valvecoeffs(c, s, w);
@@ -114,7 +133,15 @@
  }
  
  fn linkcoeffs(c: &Ctx<'_>, s: &State, w: &mut Workspace) {
-@@ -498,7 +505,7 @@
+@@ -121,6 +128,7 @@
+ 
+ fn nodecoeffs(c: &Ctx<'_>, s: &State, w: &mut Workspace) {
+     let sp = &c.p.sparse;
++    if super::trim::on() { for ((x, &d), &r) in w.xflow[..c.nj].iter_mut().zip(&s.demand_flow[..c.nj]).zip(&sp.row[1..=c.nj]) { *x -= d; w.f[r as usize] += *x; } return; }
+     for i in 0..c.nj {
+         w.xflow[i] -= s.demand_flow[i];
+         w.f[sp.row[i + 1] as usize] += w.xflow[i];
+@@ -498,7 +506,7 @@
  
  /// `valvecoeff()` with the minor-loss coefficient passed in (EPANET patches
  /// `link->Km` temporarily for TCVs and PCVs).
@@ -123,7 +150,7 @@
      let flow = s.link_flow[k];
      if s.link_status[k] <= Status::Closed {
          w.p[k] = 1.0 / CBIG;
-@@ -563,3 +570,27 @@
+@@ -563,3 +571,27 @@
          w.xflow[i] -= qfa[i] + qva[i];
      }
  }
@@ -436,7 +463,7 @@
 +/// lab
 +pub mod fast;
 +/// lab
-+pub mod loops;
++pub mod loops; pub mod trim;
 +pub mod linsolve;
  pub mod log;
  mod outputs;
@@ -459,7 +486,49 @@
      pub m: &'a Model,
      pub p: &'a Prepared,
      pub libm: &'a dyn Libm,
-@@ -347,8 +353,12 @@
+@@ -187,12 +193,13 @@
+ pub(crate) fn resetpumpflow(c: &Ctx<'_>, s: &mut State, k: usize) {
+     let p = c.p.pump_of_link[k] as usize;
+     if c.p.pumps.ptype[p] == PumpType::ConstHp {
+-        s.link_flow[k] = c.p.pumps.q0[p];
++        s.link_flow[k] = c.p.pumps.q0[p]; if trim::on() { trim::dirty(); }
+     }
+ }
+ 
+ /// `setlinksetting(k, value)` (status and setting of the state).
+-pub(crate) fn setlinksetting(c: &Ctx<'_>, s: &mut State, k: usize, mut value: f64) {
++pub(crate) fn setlinksetting(c: &Ctx<'_>, s: &mut State, k: usize, value: f64) { let b = (s.link_setting[k], s.link_status[k], s.link_flow[k], s.link_r[k]); setlinksetting0(c, s, k, value); if trim::on() && b != (s.link_setting[k], s.link_status[k], s.link_flow[k], s.link_r[k]) { trim::dirty(); } }
++fn setlinksetting0(c: &Ctx<'_>, s: &mut State, k: usize, mut value: f64) {
+     let t = c.m.links.kind[k];
+     if t == LinkType::Pump {
+         if value < 0.0 {
+@@ -232,6 +239,7 @@
+     let (m, pr) = (c.m, c.p);
+     let t = &m.times;
+     let p = (s.htime + t.pstart) / t.pstep;
++    if !(trim::on() && trim::demands(c, s, p)) {
+     s.solver.dsystem = 0.0;
+     for i in 0..c.nj {
+         let mut sum = 0.0;
+@@ -248,7 +256,7 @@
+         }
+         s.full_demand[i] = sum;
+         s.demand_flow[i] = sum;
+-    }
++    } }
+     for n in 0..m.tanks.len() {
+         if m.tanks.a[n] == 0.0 {
+             let j = m.tanks.pat[n] as usize;
+@@ -322,7 +330,7 @@
+             }
+             if s1 != s2 || k1 != k2 {
+                 s.link_status[k] = s2;
+-                s.link_setting[k] = k2;
++                s.link_setting[k] = k2; if trim::on() { trim::dirty(); }
+                 if kind == LinkType::Pcv {
+                     s.link_r[k] = pcvlosscoeff(m, k, k2);
+                 }
+@@ -347,8 +355,12 @@
  ) -> RunResult {
      let c = Ctx { m, p, libm, nj: m.njuncs(), log };
      let t = s.htime;
@@ -472,7 +541,7 @@
      let (mut code, iter, relerr) = hydsolve(&c, s, w, hook);
      if code == 0 {
          c.event(s, Event::HydStat { iter, relerr, forced: false });
-@@ -358,7 +368,9 @@
+@@ -358,7 +370,9 @@
          if relerr > m.hyd.hacc && m.hyd.extra_iter == -1 {
              s.halt = true;
          }
@@ -482,7 +551,7 @@
      }
      RunResult { t, code, iterations: iter, relerr }
  }
-@@ -378,20 +390,28 @@
+@@ -378,20 +392,28 @@
      let c = Ctx { m, p, libm, nj: m.njuncs(), log };
      let t = &m.times;
      let tnow = s.htime;
@@ -511,13 +580,18 @@
      if s.htime < t.dur {
          s.htime += hydstep;
          // water quality is never opened (hydraulics only)
-@@ -424,10 +444,15 @@
+@@ -421,13 +443,20 @@
+     }
+     let mut relerr = 0.0;
+     let mut errcode = 0usize;
++    let calm = trim::calm(); if calm { trim::start(s); }
      c.event(s, Event::TrialsStart);
      let mut iter: i32 = 1;
      while iter <= maxtrials {
 -        coeffs::headlosscoeffs(c, s, w);
++        if calm { trim::IT.store(iter as u64, std::sync::atomic::Ordering::Relaxed); }
 +        let __t = crate::lab::now();
-+        let same = REUSE.load(std::sync::atomic::Ordering::Relaxed) && KEEP.with(|k| { let mut k = k.borrow_mut(); let r = k.4 && k.0 == s.link_flow && k.1 == s.link_setting && k.2 == s.link_status && k.3 == s.link_r; k.4 = false; r });
++        let same = if trim::on() { trim::valid(s) } else { REUSE.load(std::sync::atomic::Ordering::Relaxed) && KEEP.with(|k| { let mut k = k.borrow_mut(); let r = k.4 && k.0 == s.link_flow && k.1 == s.link_setting && k.2 == s.link_status && k.3 == s.link_r; k.4 = false; r }) };
 +        if same { SKIPS.fetch_add(1, std::sync::atomic::Ordering::Relaxed); } else { coeffs::headlosscoeffs(c, s, w); }
 +        crate::lab::add(2, __t);
 +        let lp = loops::ON.load(std::sync::atomic::Ordering::Relaxed);
@@ -529,7 +603,7 @@
          hook.iteration(2, iter, errcode as i32, s, w);
          if errcode > 0 {
              if status::badvalve(c, s, c.p.sparse.order[errcode] as usize) {
-@@ -436,10 +461,14 @@
+@@ -436,10 +465,14 @@
                  break;
              }
          }
@@ -544,7 +618,7 @@
          relerr = newerr;
          c.event(s, Event::Trial { iter, relerr });
          hook.iteration(3, iter, 0, s, w);
-@@ -449,10 +478,10 @@
+@@ -449,23 +482,24 @@
          if h.damp_limit > 0.0 {
              if relerr <= h.damp_limit {
                  s.solver.relax_factor = 0.6;
@@ -553,11 +627,14 @@
              }
          } else {
 -            valve_change = status::valvestatus(c, s);
-+            let __t = crate::lab::now(); valve_change = status::valvestatus(c, s); crate::lab::add(10, __t);
++            let __t = crate::lab::now(); valve_change = if calm { if relerr > h.hacc && !trim::careful() { trim::checked(c, s, false) } else { false } } else { status::valvestatus(c, s) }; crate::lab::add(10, __t);
          }
          if hasconverged(c, s, w, relerr, &mut hydbal) {
              if iter > h.max_iter {
-@@ -462,10 +491,10 @@
+                 break;
+             }
++            if calm { if !trim::checked(c, s, true) { break; } nextcheck = iter + h.check_freq; iter += 1; continue; }
+             let mut stat_change = false;
              if valve_change {
                  stat_change = true;
              }
@@ -570,33 +647,36 @@
                  stat_change = true;
              }
              if !stat_change {
-@@ -473,7 +502,7 @@
+@@ -473,7 +507,7 @@
              }
              nextcheck = iter + h.check_freq;
          } else if iter <= h.max_check && iter == nextcheck {
 -            status::linkstatus(c, s);
-+            let __t = crate::lab::now(); status::linkstatus(c, s); crate::lab::add(13, __t);
++            let __t = crate::lab::now(); if !(calm && trim::careful()) { status::linkstatus(c, s); } crate::lab::add(13, __t);
              nextcheck += h.check_freq;
          }
          iter += 1;
-@@ -492,9 +521,11 @@
+@@ -492,9 +526,11 @@
      } else {
          0
      };
+-    for i in 0..nj {
 +    let __t = crate::lab::now();
-     for i in 0..nj {
++    if !(trim::on() && trim::outflow(c, s)) { for i in 0..nj {
          s.node_demand[i] = s.demand_flow[i] + s.emitter_flow[i] + s.leakage_flow[i];
-     }
+-    }
++    } }
 +    crate::lab::add(15, __t);
      s.solver.relative_error = relerr;
      s.solver.max_head_error = hydbal.maxheaderror;
      s.solver.max_flow_change = hydbal.maxflowchange;
-@@ -518,11 +549,13 @@
+@@ -518,11 +554,14 @@
      for n in c.nj..m.nodes.len() {
          s.node_demand[n] = 0.0;
      }
 +    let lp = loops::ON.load(std::sync::atomic::Ordering::Relaxed);
 +    let (lcls, lqn) = if lp { loops::take() } else { (vec![], vec![]) };
++    if trim::on() && !lp { let (a, b, x, k) = trim::newflows(c, s, w, relax); qsum = a; dqsum = b; hb.maxflowchange = x; hb.maxflowlink = k; } else {
      for k in 0..m.links.len() {
          let n1 = m.links.n1[k] as usize;
          let n2 = m.links.n2[k] as usize;
@@ -606,7 +686,16 @@
          dq *= relax;
          if m.links.kind[k] == LinkType::Pump {
              let pi = c.p.pump_of_link[k] as usize;
-@@ -611,6 +644,7 @@
+@@ -546,7 +585,7 @@
+                 s.node_demand[n2] += s.link_flow[k];
+             }
+         }
+-    }
++    } }
+ 
+     // newemitterflows
+     for i in 0..c.nj {
+@@ -611,6 +650,7 @@
          }
      }
  
@@ -614,27 +703,31 @@
      if qsum > h.hacc { dqsum / qsum } else { dqsum }
  }
  
-@@ -643,7 +677,11 @@
+@@ -643,8 +683,12 @@
      // checkhydbalance (recomputes P and Y)
      hb.maxheaderror = 0.0;
      hb.maxheadlink = 1;
 +    let __t = crate::lab::now();
      coeffs::headlosscoeffs(c, s, w);
+-    for k in 0..c.m.links.len() {
 +    crate::lab::add(11, __t);
-+    if REUSE.load(std::sync::atomic::Ordering::Relaxed) { KEEP.with(|k| { let mut k = k.borrow_mut(); k.0.clone_from(&s.link_flow); k.1.clone_from(&s.link_setting); k.2.clone_from(&s.link_status); k.3.clone_from(&s.link_r); k.4 = true; }); }
++    if trim::on() { trim::keep(s); } else if REUSE.load(std::sync::atomic::Ordering::Relaxed) { KEEP.with(|k| { let mut k = k.borrow_mut(); k.0.clone_from(&s.link_flow); k.1.clone_from(&s.link_setting); k.2.clone_from(&s.link_status); k.3.clone_from(&s.link_r); k.4 = true; }); }
 +    let __t = crate::lab::now();
-     for k in 0..c.m.links.len() {
++    if trim::on() { let (e, k) = trim::headerr(s, w); hb.maxheaderror = e; hb.maxheadlink = k; } else { for k in 0..c.m.links.len() {
          if s.link_status[k] <= Status::Closed || w.p[k] == 0.0 {
              continue;
-@@ -658,6 +696,7 @@
+         }
+@@ -657,7 +701,8 @@
+             hb.maxheaderror = headerror;
              hb.maxheadlink = k as i32 + 1;
          }
-     }
+-    }
++    } }
 +    crate::lab::add(12, __t);
      c.event(
          s,
          Event::HydBalance {
-@@ -745,3 +784,12 @@
+@@ -745,3 +790,12 @@
      }
      converged
  }
@@ -646,4 +739,150 @@
 +type Keep = (Vec<f64>, Vec<f64>, Vec<Status>, Vec<f64>, bool);
 +thread_local! { static KEEP: std::cell::RefCell<Keep> = const { std::cell::RefCell::new((vec![], vec![], vec![], vec![], false)) }; }
 +/// lab
-+pub fn lab_forget() { KEEP.with(|k| k.borrow_mut().4 = false); }
++pub fn lab_forget() { trim::forget(); KEEP.with(|k| k.borrow_mut().4 = false); }
+--- a/crates/hm-core/src/solver/outputs.rs
++++ b/crates/hm-core/src/solver/outputs.rs
+@@ -27,11 +27,11 @@
+     }
+     if h.demand_model == DemandModel::Dda {
+         s.solver.deficient_nodes = 0;
+-        for i in 0..c.nj {
++        if super::trim::on() { s.solver.deficient_nodes = super::trim::deficient(c, s); } else { for i in 0..c.nj {
+             if s.node_head[i] < m.nodes.el[i] && s.node_demand[i] > 0.0 {
+                 s.solver.deficient_nodes += 1;
+             }
+-        }
++        } }
+         if s.solver.deficient_nodes > 0 {
+             c.event(s, Event::Warning(Warning::NegativePressures));
+             flag = 6;
+@@ -168,7 +168,8 @@
+     // total in, total out, consumer, emitter, leakage, deficit, storage
+     let (mut tin, mut tout, mut cons, mut emit, mut leak, mut defic, mut stor) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+     s.solver.leakage_loss = 0.0;
+-    for i in 0..c.nj {
++    let jb = if super::trim::on() { super::trim::balance(c, s) } else { None };
++    if let Some((a, b, q)) = jb { tin = a; tout = b; cons = q; } else { for i in 0..c.nj {
+         let v = s.demand_flow[i];
+         if v < 0.0 {
+             tin += -v;
+@@ -188,7 +189,7 @@
+                 defic += deficit;
+             }
+         }
+-    }
++    } }
+     for j in 0..m.tanks.len() {
+         let i = m.tanks.node[j] as usize;
+         let v = s.node_demand[i];
+--- a/crates/hm-core/src/solver/rules.rs
++++ b/crates/hm-core/src/solver/rules.rs
+@@ -296,6 +296,7 @@
+ 
+ /// `setlinkstatus(k, value)`: 1 opens, 0 closes.
+ fn setlinkstatus(c: &Ctx<'_>, s: &mut State, k: usize, open: bool) {
++    if super::trim::on() { super::trim::dirty(); }
+     let t = c.m.links.kind[k];
+     if open {
+         if t == LinkType::Pump {
+--- a/crates/hm-core/src/solver/status.rs
++++ b/crates/hm-core/src/solver/status.rs
+@@ -46,13 +46,17 @@
+ 
+ /// `linkstatus()`: CVs, pumps, FCVs and links to tanks. True if any changed.
+ pub(crate) fn linkstatus(c: &Ctx<'_>, s: &mut State) -> bool {
+-    let m = c.m;
++    if super::trim::on() { let mut r = false; super::trim::special(&mut |v| r = linkstatus_of(c, s, &mut v.iter().map(|&k| k as usize))); r } else { linkstatus_of(c, s, &mut (0..c.m.links.len())) }
++}
++fn linkstatus_of(c: &Ctx<'_>, s: &mut State, it: &mut dyn Iterator<Item = usize>) -> bool {
++    let m = c.m; 
+     let mut change = false;
+-    for k in 0..m.links.len() {
++    for k in it {
+         let n1 = m.links.n1[k] as usize;
+         let n2 = m.links.n2[k] as usize;
+         let dh = s.node_head[n1] - s.node_head[n2];
+         let status = s.link_status[k];
++        if super::trim::part(1) && status == Status::TempClosed && super::trim::hold_closed(c, s, k) { continue; }
+         if status == Status::XHead || status == Status::TempClosed {
+             s.link_status[k] = Status::Open;
+         }
+@@ -226,6 +230,7 @@
+     if t.a[i] == 0.0 {
+         return;
+     }
++    let q = if super::trim::part(2) && q.abs() <= c.m.hyd.qtol { 0.0 } else { q };
+     if s.tank_v[i] >= t.vmax[i] && !t.can_overflow[i] && q < 0.0 {
+         s.link_status[k] = Status::TempClosed;
+     } else if s.tank_v[i] <= t.vmin[i] && q > 0.0 {
+@@ -295,6 +300,7 @@
+                 s.link_status[k] = ctl.status[i];
+                 if kind > LinkType::Pipe {
+                     s.link_setting[k] = ctl.setting[i];
++                    if super::trim::on() { super::trim::dirty(); }
+                 }
+                 c.event(s, Event::StatChange { link: k, old: st, new: s.link_status[k] });
+                 anychange = true;
+--- /dev/null
++++ b/crates/hm-core/src/solver/trim.rs
+@@ -0,0 +1,60 @@
++//! Scratch: the same step with less bookkeeping (T, bit-identical), and calmer status switching (CALM, changes results).
++#![allow(missing_docs, clippy::all, unsafe_code)]
++use super::{Ctx, Workspace, status}; use crate::model::{DemandModel, LinkType, MISSING, PumpType, Status}; use crate::state::State;
++use std::cell::RefCell; use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
++pub static T: AtomicBool = AtomicBool::new(false); pub static CALM: AtomicBool = AtomicBool::new(false); pub static V: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(1); pub static PART: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(7); pub static LATE: AtomicU64 = AtomicU64::new(30); pub static IT: AtomicU64 = AtomicU64::new(0); pub static CAREFUL: AtomicU64 = AtomicU64::new(0);
++#[derive(Default)] struct Tr { key: usize, init: bool, simple: bool, pk: Vec<[u32; 5]>, special: Vec<u32>, tk: Vec<u32>, hp: Vec<u32>, base: Vec<f64>, per: i64, hit: bool, fac: Vec<f64>, dq: Vec<f64>, fb: (f64, f64, f64), fbok: bool, out: bool, clean: bool, st: Vec<Status>, flips: Vec<u8> }
++thread_local! { static TR: RefCell<Tr> = RefCell::new(Tr::default()); }
++pub fn forget() { TR.with(|t| *t.borrow_mut() = Tr::default()); }
++#[inline] pub fn on() -> bool { T.load(Relaxed) }
++#[inline] pub fn calm() -> bool { CALM.load(Relaxed) }
++/// a setting, status, resistance or pump flow was changed from outside the iteration
++pub fn dirty() { TR.with(|t| t.borrow_mut().clean = false) }
++fn init(c: &Ctx<'_>, t: &mut Tr) { let m = c.m; let nl = m.links.len(); t.init = true; t.per = i64::MIN; let sp = &c.p.sparse;
++    t.simple = m.hyd.demand_model == DemandModel::Dda && c.p.leakage.is_none() && m.nodes.ke.iter().take(c.nj).all(|&k| k == 0.0);
++    t.pk = (0..nl).map(|k| { let (a, b) = (m.links.n1[k], m.links.n2[k]); [a, b, sp.row[a as usize + 1], sp.row[b as usize + 1], sp.ndx[k + 1]] }).collect();
++    t.tk = (0..nl as u32).filter(|&k| m.links.n1[k as usize] as usize >= c.nj || m.links.n2[k as usize] as usize >= c.nj).collect();
++    t.special = (0..nl as u32).filter(|&k| { let k = k as usize; matches!(m.links.kind[k], LinkType::CvPipe | LinkType::Pump | LinkType::Fcv) || m.links.n1[k] as usize >= c.nj || m.links.n2[k] as usize >= c.nj }).collect();
++    t.hp = (0..m.pumps.link.len()).filter(|&i| c.p.pumps.ptype[i] == PumpType::ConstHp).map(|i| m.pumps.link[i]).collect(); t.dq = vec![0.0; nl]; }
++/// junction demands: skipped while the pattern period and the base demands are the same
++pub fn demands(c: &Ctx<'_>, s: &mut State, p: i64) -> bool { let key = c.p as *const _ as usize; if TR.with(|t| t.borrow().key != key) { forget(); super::fast::forget(); TR.with(|t| t.borrow_mut().key = key); } TR.with(|t| { let t = &mut *t.borrow_mut(); if !t.init { init(c, t); } let (m, pr) = (c.m, c.p); if !t.simple { return false; }
++    if t.per == p && t.base == m.nodes.demand_base { t.hit = true; return true; }
++    t.hit = false; t.fbok = false; t.out = false; t.per = p; t.base.clone_from(&m.nodes.demand_base); let np = pr.pattern_start.len() - 1; t.fac.clear(); for j in 0..np { let len = (pr.pattern_start[j + 1] - pr.pattern_start[j]) as i64; t.fac.push(if len > 0 { super::pattern_factor(pr, j, p) } else { 0.0 }); }
++    let (ds, dp, db, dm, def) = (&m.nodes.demand_start[..], &m.nodes.demand_pat[..], &m.nodes.demand_base[..], m.hyd.dmult, m.hyd.def_pat as usize); let mut sys = 0.0;
++    for (i, (fd, df)) in s.full_demand[..c.nj].iter_mut().zip(&mut s.demand_flow[..c.nj]).enumerate() { let mut sum = 0.0; for d in ds[i] as usize..ds[i + 1] as usize { let mut j = dp[d] as usize; if j == 0 { j = def; } let x = db[d] * t.fac[j] * dm; if x > 0.0 { sys += x; } sum += x; } *fd = sum; *df = sum; }
++    s.solver.dsystem = sys; true }) }
++/// junction outflows, unchanged while the demands are
++pub fn outflow(c: &Ctx<'_>, s: &mut State) -> bool { TR.with(|t| { let t = &mut *t.borrow_mut(); if !t.simple { return false; } if !t.out { for ((o, &d), (&e, &l)) in s.node_demand[..c.nj].iter_mut().zip(&s.demand_flow[..c.nj]).zip(s.emitter_flow[..c.nj].iter().zip(&s.leakage_flow[..c.nj])) { *o = d + e + l; } t.out = true; } true }) }
++/// (tin, tout, cons) over the junctions
++pub fn balance(c: &Ctx<'_>, s: &State) -> Option<(f64, f64, f64)> { TR.with(|t| { let t = &mut *t.borrow_mut(); if !t.simple { return None; } if !t.fbok { let (mut a, mut b, mut q) = (0.0, 0.0, 0.0); for &v in &s.demand_flow[..c.nj] { if v < 0.0 { a += -v; } else { q += v; b += v; } } t.fb = (a, b, q); t.fbok = true; } Some(t.fb) }) }
++/// were P and Y left valid by the last convergence check?
++pub fn valid(s: &State) -> bool { TR.with(|t| { let t = &mut *t.borrow_mut(); let r = t.clean && t.st == s.link_status; t.clean = false; r }) }
++pub fn keep(s: &State) { TR.with(|t| { let t = &mut *t.borrow_mut(); t.st.clone_from(&s.link_status); t.clean = true; }) }
++pub fn special(f: &mut dyn FnMut(&[u32])) { let v = TR.with(|t| std::mem::take(&mut t.borrow_mut().special)); f(&v); TR.with(|t| t.borrow_mut().special = v); }
++pub fn linkcoeffs(c: &Ctx<'_>, s: &State, w: &mut Workspace) { TR.with(|t| { let t = t.borrow(); let nj = c.nj as u32; let nl = t.pk.len(); let (p, y, q, h) = (&w.p[..nl], &w.y[..nl], &s.link_flow[..nl], &s.node_head[..]); let (xf, aij, aii, f) = (w.xflow.as_mut_ptr(), w.aij.as_mut_ptr(), w.aii.as_mut_ptr(), w.f.as_mut_ptr());
++    // indices were checked against the array lengths when the network was prepared
++    for (((&[n1, n2, r1, r2, nd], &p), &y), &q) in t.pk.iter().zip(p).zip(y).zip(q) { if p == 0.0 { continue; } unsafe { *xf.add(n1 as usize) -= q; *xf.add(n2 as usize) += q; *aij.add(nd as usize) -= p; let (r1, r2) = (r1 as usize, r2 as usize);
++        if n1 < nj { *aii.add(r1) += p; *f.add(r1) += y; } else { *f.add(r2) += p * h[n1 as usize]; } if n2 < nj { *aii.add(r2) += p; *f.add(r2) -= y; } else { *f.add(r1) += p * h[n2 as usize]; } } } }) }
++#[target_feature(enable = "avx2")] fn dqs(pk: &[[u32; 5]], p: &[f64], y: &[f64], h: &[f64], r: f64, o: &mut [f64]) { for (((o, x), &p), &y) in o.iter_mut().zip(pk).zip(p).zip(y) { let dh = unsafe { *h.get_unchecked(x[0] as usize) - *h.get_unchecked(x[1] as usize) }; *o = (y - p * dh) * r; } }
++#[target_feature(enable = "avx2")] fn errs(pk: &[[u32; 5]], p: &[f64], y: &[f64], h: &[f64], st: &[Status], o: &mut [f64]) -> f64 { let mut m = [0.0f64; 4]; let n = o.len(); let mut i = 0; while i < n { let e = (i + 4).min(n); for j in i..e { let x = &pk[j]; let dh = unsafe { *h.get_unchecked(x[0] as usize) - *h.get_unchecked(x[1] as usize) }; let v = (dh - y[j] / p[j]).abs(); let v = if st[j] <= Status::Closed || p[j] == 0.0 { 0.0 } else { v }; o[j] = v; if v > m[j - i] { m[j - i] = v; } } i = e; } let mut r = 0.0; for v in m { if v > r { r = v; } } r }
++/// link part of newflows: (qsum, dqsum, largest change, its link)
++pub fn newflows(c: &Ctx<'_>, s: &mut State, w: &Workspace, relax: f64) -> (f64, f64, f64, i32) { TR.with(|t| { let t = &mut *t.borrow_mut(); let nl = t.pk.len(); unsafe { dqs(&t.pk, &w.p[..nl], &w.y[..nl], &s.node_head, relax, &mut t.dq); }
++    for &k in &t.hp { let k = k as usize; if t.dq[k] > s.link_flow[k] { t.dq[k] = s.link_flow[k] / 2.0; } } let (mut a, mut b, mut m, mut mk) = (0.0, 0.0, 0.0, 1);
++    for (k, (q, &d)) in s.link_flow[..nl].iter_mut().zip(&t.dq).enumerate() { *q -= d; a += q.abs(); let d = d.abs(); b += d; if d > m { m = d; mk = k as i32 + 1; } }
++    for &k in &t.tk { let k = k as usize; if s.link_status[k] > Status::Closed { let [n1, n2, ..] = t.pk[k]; if n1 as usize >= c.nj { s.node_demand[n1 as usize] -= s.link_flow[k]; } if n2 as usize >= c.nj { s.node_demand[n2 as usize] += s.link_flow[k]; } } } (a, b, m, mk) }) }
++pub fn headerr(s: &State, w: &Workspace) -> (f64, i32) { TR.with(|t| { let t = &mut *t.borrow_mut(); let nl = t.pk.len(); let m = unsafe { errs(&t.pk, &w.p[..nl], &w.y[..nl], &s.node_head, &s.link_status[..nl], &mut t.dq) }; (m, if m > 0.0 { t.dq.iter().position(|&x| x == m).unwrap() as i32 + 1 } else { 1 }) }) }
++pub fn deficient(c: &Ctx<'_>, s: &State) -> i64 { let mut n = 0i64; for ((&h, &e), &d) in s.node_head[..c.nj].iter().zip(&c.m.nodes.el[..c.nj]).zip(&s.node_demand[..c.nj]) { n += (h < e && d > 0.0) as i64; } n }
++
++// ---- calmer status switching ----
++/// A link closed by a full or empty tank stays closed until its flow would clearly go the allowed way.
++pub fn hold_closed(c: &Ctx<'_>, s: &State, k: usize) -> bool { let m = c.m; let (n1, n2) = (m.links.n1[k] as usize, m.links.n2[k] as usize); let tk = &m.tanks; let ht = m.hyd.htol; let dh = s.node_head[n1] - s.node_head[n2]; let pump = m.links.kind[k] == LinkType::Pump;
++    for (n, out) in [(n1, 1.0), (n2, -1.0)] { if n < c.nj { continue; } let i = n - c.nj; if tk.a[i] == 0.0 { continue; } let full = s.tank_v[i] >= tk.vmax[i] && !tk.can_overflow[i]; let empty = s.tank_v[i] <= tk.vmin[i];
++        if pump { if (empty && out > 0.0) || (full && out < 0.0) { return true; } } else { if empty && dh * out > -ht { return true; } if full && dh * out < ht { return true; } } } false }
++pub fn start(s: &State) { TR.with(|t| { let t = &mut *t.borrow_mut(); t.flips.clear(); t.flips.resize(s.link_status.len(), 0); }) }
++/// Runs the status checks. Once a link has switched four times in one solve, only one link may switch per check: the first in input order.
++pub fn checked(c: &Ctx<'_>, s: &mut State, all: bool) -> bool { let (st, se, q) = (s.link_status.clone(), s.link_setting.clone(), s.link_flow.clone()); let mut ch = status::valvestatus(c, s); if all { ch |= status::linkstatus(c, s); ch |= status::pswitch(c, s); } if !ch { return false; }
++    TR.with(|t| { let t = &mut *t.borrow_mut(); let mut care = PART.load(Relaxed) & 4 != 0 && IT.load(Relaxed) > LATE.load(Relaxed) && t.flips.iter().any(|&f| f >= 4); if care { let mut first = true; for k in 0..st.len() { if (s.link_status[k] != st[k] || s.link_setting[k] != se[k]) && (V.load(Relaxed) == 0 || t.flips[k] >= 4) { if first { first = false; } else { s.link_status[k] = st[k]; s.link_setting[k] = se[k]; s.link_flow[k] = q[k]; } } } }
++        for k in 0..st.len() { if s.link_status[k] != st[k] { t.flips[k] = t.flips[k].saturating_add(1); } } if care { CAREFUL.fetch_add(1, Relaxed); care = false; } let _ = care; }); true }
++pub fn part(b: u8) -> bool { calm() && PART.load(Relaxed) & b != 0 }
++pub fn careful() -> bool { part(4) && IT.load(Relaxed) > LATE.load(Relaxed) && TR.with(|t| t.borrow().flips.iter().any(|&f| f >= 4)) }
++#[allow(dead_code)] fn _u() { let _ = MISSING; }

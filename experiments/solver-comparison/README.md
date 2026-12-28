@@ -14,6 +14,7 @@ Parked here on `exp/p2-solver-comparison` (owner, 24 Dec 2026). **Never merged**
 | `SPEED_AGAINST_ERROR.md`, `results/final/` | analysis 4: every technique in one chart, loop flows included (`solver/loops.rs` in the patch; technique letter `c` in `long.rs`). **Start here for the conclusions.** |
 | `LIBRARIES.md`, `mkl-bench/`, `results/mkl/` | Intel MKL's sparse solver and vector pow against ours |
 | `VERSUS_EPANET.md`, `results/epanet/` | speed against EPANET at 1-s, 5-min and 1-h steps, and a correction to the earlier grid gain |
+| `TRIMMED_AND_CALMER.md`, `results/trim-calm/` | analysis 5: a bit-identical trimmed step, and switching that no longer gets stuck (`solver/trim.rs`; `examples/trace.rs` prints every trial). **Fastest results so far.** |
 | `faer-bench/`, `orderings.py` | sparse libraries and orderings on the dumped matrices |
 | `results/` | raw output of the runs |
 | `figures/`, `plot.py` | the graphs; `plot.py` draws all except `accuracy_setting.png`, `techniques_long_runs.png` , `determinism_tests.png` and `speed_against_error.png` |
