@@ -10,7 +10,7 @@
 | hm, exact-order schedule (same bits as today) | 0.017 | 0.053 | 0.39 | 25.3 |
 | MKL, best ordering (minimum degree) | 0.27 | 0.77 | 4.3 | 14.1 |
 
-Medians of 5 runs. With 2 threads and METIS ordering MKL takes 0.17, 0.48, 2.6 and 10.3 ms; on the grid, minimum degree gives 9.2 ms. Real networks give a very sparse factor (2 to 3 entries per junction; the grid has about 25), so MKL's block methods have nothing to work on.
+Medians of 5 runs. The grid's 45.0 is too high (scratch engine, see `VERSUS_EPANET.md`). With 2 threads and METIS ordering MKL takes 0.17, 0.48, 2.6 and 10.3 ms; on the grid, minimum degree gives 9.2 ms. Real networks give a very sparse factor (2 to 3 entries per junction; the grid has about 25), so MKL's block methods have nothing to work on.
 
 ## Vector `pow`, ns per value (14,822 values, one thread)
 

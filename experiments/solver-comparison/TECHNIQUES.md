@@ -24,6 +24,8 @@
 | the same + vector pow | 1.46 / 1.36 | 1.46 / 1.27 | 1.51 / 1.39 | not run |
 | reuse + vector pow + LDL schedule | 1.84 / 1.80 | 1.68 / 1.61 | 1.63 / 1.57 | not run |
 
+Gains are against the scratch engine's baseline, which is slower than the real `hm`, above all on the grid: see `VERSUS_EPANET.md`.
+
 3. **On BWSN2 and L-TOWN no technique changed anything that matters** at 1-s steps: heads within 0.0003 ft, every open/close change at the same second.
 4. **KY12 has a branching point.** At t = 72,830 s one solve can end with two different sets of open pipes around tanks T-4 and T-7. The two paths are up to 21 ft apart in a tank and stay more than 1 ft apart for about 24 hours, then come back together (0.18 ft apart after 48 hours).
    - Replaying that moment 500 times with rounding-level nudges, today's GGA takes the other path once. So does the control.

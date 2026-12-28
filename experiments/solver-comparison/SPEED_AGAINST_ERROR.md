@@ -19,7 +19,7 @@ Inside each iteration, the loop method solves the same linear step as GGA with o
 
 Median of 7 interleaved runs. Differences under about 10% are noise; KY12 with changing demands was the noisiest.
 
-GRID57460: exact-order GGA 1.7x. Loops took 28 ms per step against 36 ms for exact-order GGA, but from a single run, and need about 1 s of set-up.
+GRID57460: exact-order GGA 1.7x (about 1.3x against the real `hm`, see `VERSUS_EPANET.md`). Loops took 28 ms per step against 36 ms for exact-order GGA, but from a single run, and need about 1 s of set-up.
 
 ## Longer and adaptive steps (steady demands)
 
