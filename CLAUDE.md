@@ -3,7 +3,7 @@
 A Rust rewrite of EPANET hydraulics for year-long, 1-second-step runs on 10k+ node networks with rules. Determinism comes first; speed second.
 
 ## Current work order
-**Phase 1 is complete** (`docs/PHASE1_PLAN.md`, M1–M10). **Integration layer, `docs/INTEGRATION.md`:** M11 (observers, commands, `hm-stream`) and M12 (bindings `hm-capi`, `hm-py`, `hm-wasm` with metric units by default; docs/BINDINGS.md) are done, and so is M13, the IPC server `hm-serve` in `plugins/hm-serve` (docs/IPC.md), which is **experimental** (owner, 19 Dec 2026): frozen as built, not covered by release guarantees, its design to be reviewed later. **Next: release prep for v0.13.0**; then **M14: `hm-ipc`** (owner, 19 Dec 2026), a new plugin `plugins/hm-ipc` with one client over stdin/stdout, shipped in v0.14.0; then the owner decides (INTEGRATION.md §11 open points, the `hm-serve` review, or Phase 2). Progress is tracked in `docs/STATUS.md`. Plans and reviews are made in the claude.ai project; coding happens here.
+**Phase 1 is complete** (`docs/PHASE1_PLAN.md`, M1–M10). **Integration layer, `docs/INTEGRATION.md`:** M11 (observers, commands, `hm-stream`) and M12 (bindings `hm-capi`, `hm-py`, `hm-wasm` with metric units by default; docs/BINDINGS.md) are done, and so is M13, the IPC server `hm-serve` in `plugins/hm-serve` (docs/IPC.md), which is **experimental** (owner, 19 Dec 2026): frozen as built, not covered by release guarantees, its design to be reviewed later. **Next: release prep for v0.13.0**; then **M14: `hm-ipc`** (owner, 19 Dec 2026), a new plugin `plugins/hm-ipc` with one client over stdin/stdout, shipped in v0.14.0; then **Phase 2** (owner, 31 Dec 2026): **2a water quality** (#71, steps Q0–Q7 on the issue), then **2b the faster solver** (#63, after decision #55). 2a does not depend on M14. Progress is tracked in `docs/STATUS.md`. Plans and reviews are made in the claude.ai project; coding happens here.
 
 ## Start of every session (do this first)
 0. `git switch dev && git pull`, then create a work branch named per `docs/BRANCHING.md` (e.g. `feature/m1-workspace-scaffold`). **Never commit to `main` or `test`.**
@@ -27,7 +27,7 @@ A Rust rewrite of EPANET hydraulics for year-long, 1-second-step runs on 10k+ no
 
 ## Order of work (owner's decision)
 1. The Rust core engine reaches D0 (bit-identical to the pinned EPANET C oracle on every case in `corpus/cases.json`) before any enhancement.
-2. CPU before GPU. Water quality comes after hydraulics.
+2. CPU before GPU. Water quality comes after hydraulics, and before the faster solver (owner, 31 Dec 2026). It lives in its own crate, `crates/hm-quality`; `hm-core` does not depend on it, and hydraulic run hashes never change because of it.
 
 ## Determinism (see docs/DETERMINISM.md; non-negotiable)
 - No FMA: no `mul_add`, no compiler contraction, and no relaxed-simd FMA in WASM.
@@ -42,7 +42,7 @@ A Rust rewrite of EPANET hydraulics for year-long, 1-second-step runs on 10k+ no
 - Struct-of-arrays for nodes and links: contiguous `Vec<f64>` per field. No `Vec<Node>` of large structs in hot loops.
 - Topology as CSR/adjacency arrays built once; no pointer-chasing linked lists like EPANET's `Adjlist`.
 - Hot loops stream arrays linearly. Storage order may be permuted for locality (e.g. by solver ordering), **but floating-point accumulation order must still match EPANET's** (keep an explicit accumulation-order index where they differ).
-- Preallocate everything at setup; zero allocation per time step.
+- Preallocate everything at setup; zero allocation per time step. One exception (owner, 31 Dec 2026): the water-quality segment pool may grow in rare large blocks, because the number of segments isn't known in advance.
 - Keep cold data (IDs, comments, curves' raw text) out of the hot structs.
 - Measure with real networks (BWSN2, L-TOWN, the 57k-pipe grid) before and after any layout change.
 

@@ -66,6 +66,7 @@ The speed-up on the grid comes from one change that keeps the arrays identical: 
 
 ## Log
 
+- 2026-12-31: Phase 2 order (owner), docs only: water quality first (2a, #71), then the faster solver (2b, #63). The quality segment pool may grow in rare large blocks. CLAUDE.md updated.
 - 2026-12-19: release prep for v0.13.0 on `chore/m13-release-prep` (issue #44):
   - **README.md** rewritten for the current state:
     - what hm is and the D0 guarantee;
