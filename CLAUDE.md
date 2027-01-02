@@ -27,7 +27,7 @@ A Rust rewrite of EPANET hydraulics for year-long, 1-second-step runs on 10k+ no
 
 ## Order of work (owner's decision)
 1. The Rust core engine reaches D0 (bit-identical to the pinned EPANET C oracle on every case in `corpus/cases.json`) before any enhancement.
-2. CPU before GPU. Water quality comes after hydraulics, and before the faster solver (owner, 31 Dec 2026). It lives in its own crate, `crates/hm-quality`; `hm-core` does not depend on it, and hydraulic run hashes never change because of it.
+2. CPU before GPU. Water quality comes after hydraulics, and before the faster solver (owner, 31 Dec 2026). The quality engine is part of `hm-core`, in its own module beside the hydraulic solver; hydraulic run hashes never change because of it.
 
 ## Determinism (see docs/DETERMINISM.md; non-negotiable)
 - No FMA: no `mul_add`, no compiler contraction, and no relaxed-simd FMA in WASM.
@@ -55,6 +55,7 @@ A Rust rewrite of EPANET hydraulics for year-long, 1-second-step runs on 10k+ no
 ## Integration layer (see docs/INTEGRATION.md; non-negotiable)
 - The engine is the only writer. Observers, callbacks and streams are read-only: attaching them never changes a run hash.
 - Commands (EPANET `EN_set*` equivalents) act only between steps (after `next_h`, before `run_h`) and are recorded with their time. A replayed command log reproduces the run bit for bit, and commanded runs are checked against the oracle applying the same `EN_set*` calls.
+- **What belongs in `hm-core`** (owner, 2 Jan 2027): only what computes results, i.e. hydraulics, water quality, their state and commands. Anything cosmetic or not needed to compute them (messages, formatting, views, extra tools) stays outside: in the command line, the bindings, or a separate program that talks to hm over IPC.
 - `hm-core` gets no Arrow, threads, sockets, files or Python. Streaming lives in `hm-stream`; bindings in `hm-capi`, `hm-py`, `hm-wasm`.
 - Scope: the core provides the interface only (M11–M12). The one component on top is the IPC server (M13, owner 16 Dec 2026): it lives in `plugins/hm-serve` and uses only the public C API, never core internals. Nothing more: no plugin loader, controller SDK or UI.
 - `hm-serve` is **experimental and frozen** (owner, 19 Dec 2026): keep its gates passing and fix real bugs, but make no new features or redesigns until the owner's review. Its protocol may change without notice; the README and docs/IPC.md say so. Any HTTP/cloud component (`hm-http`) is on hold for that review.
