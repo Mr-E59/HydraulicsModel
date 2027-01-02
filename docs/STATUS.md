@@ -22,6 +22,8 @@ Update this file in every milestone PR or commit series. Newest first in the log
 | M13: IPC server (`plugins/hm-serve`) | **done, experimental** (owner, 19 Dec 2026: frozen as built, design review later), merged into `dev` (PRs #27 and #28, 16 Dec 2026) | met (docs/IPC.md, `tools/ipc_check.sh` in `tools/check.sh`): the protocol on WebSocket and Unix socket (open, step, run_until, pause/resume, pacing, run, subscribe/unsubscribe mid-run, commands immediate and queued ahead by step and by time, save/restore in the same and a new session, two clients across transports, a record or display client SIGKILLed mid-stream, and a display client that stops reading but stays connected, while the run goes on to the manifest's hash); all 46 quick-tier cases over each transport (internal units, every field, commanded cases' logs queued ahead) give the manifest's run hash from the IPC values, and their 15 `.eor` arrays equal the in-process C API recording byte for byte; metric commands over IPC replay through `hm replay` and the oracle to the session's hash; a slow display client subscribed to every field costs the engine +0.76% on BWSN2 (median of 5 paired runs, −0.88% to +0.99%; limit 1%; the same alternation without a subscription gives −0.02%); the pure-Python client loads no compiled extension; the browser page runs in headless Chromium and its decoded bytes equal Node's client's. Named pipe: compiled and linted for Windows only, not run (Linux sandbox) |
 | Release v0.13.0 (issue #44) | prepared on `chore/m13-release-prep` (19 Dec 2026), PR into `dev`; not tagged (the owner tags `v0.13.0` on `main`) | README rewritten for the current state, CHANGELOG.md (Keep a Changelog) with the 0.13.0 entry, version 0.13.0 in the workspace (every crate, the Python wheel, `hm version`, `hm_version()`, state blobs' engine string); `tools/check.sh` passes |
 
+| Phase 2a, Q0: quality warning (issue #71) | **done** on `feature/p2-quality-warning` (2 Jan 2027), PR into `dev` | met: Net1 (chlorine) warns once and `coverage_dw_si` (`Quality None`) does not, on the command line (6 commands), in C, Python and WASM; no change in `hm-core` or `hm-serve`; every run hash, `.out` and `.rpt` unchanged (`tools/check.sh`) |
+
 ## D0 per case
 
 Filled in from M4 on (`hm check` output): `match`, `differs at step k`, or `—`.
@@ -66,6 +68,12 @@ The speed-up on the grid comes from one change that keeps the arrays identical: 
 
 ## Log
 
+- 2027-01-02: Phase 2a step Q0 on `feature/p2-quality-warning` (issue #71; docs/BINDINGS.md "Water quality is requested but not run"):
+  - **The warning:** if the `.inp` asks for a chemical, age or trace analysis, hm says once that it runs hydraulics only and that quality values are not results.
+    - Command line: on stderr, from `dump`, `run`, `resume`, `replay`, `summary` and `bench`. Not from `check` (it compares hydraulics with a manifest made without quality) or `model-dump` (it runs nothing).
+    - C and Python: the session's warning, as for kept display frames (`hm_warning`, `RuntimeWarning`), ready after opening.
+    - WASM had no warning route: one new export, `hm_warning`, and `hm.warning()` in `hm.mjs`.
+  - **Side effect in `hm-serve`** (its code is unchanged): it already sends every `hm_warning` to its clients, so they now get one `warning` event after the first step of such an input.
 - 2026-12-31: Phase 2 order (owner), docs only: water quality first (2a, #71), then the faster solver (2b, #63). The quality segment pool may grow in rare large blocks. The quality engine goes in `hm-core`; cosmetic or non-essential parts stay outside it (owner, 2 Jan 2027). CLAUDE.md updated.
 - 2026-12-19: release prep for v0.13.0 on `chore/m13-release-prep` (issue #44):
   - **README.md** rewritten for the current state:

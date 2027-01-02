@@ -90,6 +90,10 @@ In record mode the engine waits for a free slot. If every slot is held by snapsh
 
 Releasing the snapshots lets the run continue. In display mode the same situation only drops frames, and a one-time warning reports it: a Python `RuntimeWarning`, or C `hm_warning(s)`.
 
+### Water quality is requested but not run
+
+hm runs hydraulics only. If the `.inp` asks for a quality analysis (chemical, age or trace), every interface says so once, right after opening: C `hm_warning(s)`, a Python `RuntimeWarning` from `Simulation(...)`, WASM `hm.warning()` (`hm_warning`), and the command line on stderr (`dump`, `run`, `resume`, `replay`, `summary`, `bench`). Any quality values in the output, such as the quality columns of a `.out` file, are not results. An input that cannot open gives its error code and no warning.
+
 ## C (`hm.h`)
 
 ```bash
@@ -186,7 +190,7 @@ while (hm.step()) {
 const bytes = sub.ipc('nodes');          // Arrow IPC stream bytes for apache-arrow JS (a copy)
 ```
 
-`hm.setUnits(units, flowUnits)`, `hm.command(line)` (values in the session's units, metric by default) and `hm.commandLog()` work as in C and Python.
+`hm.warning()` returns the next warning or null. `hm.setUnits(units, flowUnits)`, `hm.command(line)` (values in the session's units, metric by default) and `hm.commandLog()` work as in C and Python.
 
 WASM has one thread, so the session takes each step's snapshot itself, right after the step. It keeps the snapshot until the next step, so delivery is always `record` and the ring never fills. Every field is a `Float64Array`; codes and integers appear as f64 values. A view is valid until the next step or until WASM memory grows. `frame.fields.x` is a getter that makes a fresh view on each read. `per_second` rates are refused: there is no clock.
 

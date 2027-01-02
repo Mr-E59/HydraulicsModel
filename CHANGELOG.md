@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+- **Quality warning:** if an input asks for a water-quality analysis, `hm` says once that it runs hydraulics only and that quality values are not results: on stderr, through `hm_warning` in C, as a `RuntimeWarning` in Python, and through the new `hm_warning` export (`hm.warning()`) in WASM.
+
 ## [0.13.0] - 2026-12-19
 
 The first release: a Rust EPANET hydraulic engine that is bit-identical (D0) to the pinned EPANET C build on all 63 corpus cases, with bindings for C, Python and WebAssembly.
