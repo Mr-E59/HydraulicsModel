@@ -136,6 +136,16 @@ pub extern "C" fn hm_open_error() -> i32 {
     with_session(|s| Ok(s.open_error().unwrap_or(0))).unwrap_or(0)
 }
 
+/// The session's next warning into the output buffer (after `hm_load`: the
+/// input asks for a quality analysis hm does not run); returns its length,
+/// 0 if there is none.
+#[unsafe(no_mangle)]
+pub extern "C" fn hm_warning() -> i32 {
+    let w = with_session(|s| Ok(s.take_warning())).unwrap_or(None).unwrap_or_default();
+    put(w.as_bytes());
+    w.len() as i32
+}
+
 /// The model hash a state blob for this model carries (0 if none).
 #[unsafe(no_mangle)]
 pub extern "C" fn hm_model_hash() -> u64 {

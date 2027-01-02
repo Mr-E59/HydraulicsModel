@@ -84,6 +84,7 @@ pub struct Session {
     flows: Vec<f64>,
     subs: Vec<Option<WasmSub>>,
     units: hm_stream::Units,
+    warning: Option<String>,
 }
 
 fn copy(a: ArrayData<'_>, to: &mut Vec<f64>) {
@@ -109,6 +110,7 @@ impl Session {
         let settings = settings.iter().map(|s| engine::parse_setting(s)).collect::<Result<Vec<_>, _>>()?;
         let opened = engine::import(text, &settings, MODE).map_err(|u| u.to_string())?;
         let model_hash = opened.model.as_ref().map(model_hash);
+        let warning = opened.quality_warning();
         let mut src = engine::source(opened, MODE);
         if !commands.trim().is_empty() && src.codes().fatal().is_none() {
             src.set_commands(commands)?;
@@ -131,6 +133,7 @@ impl Session {
             flows: vec![],
             subs: vec![],
             units: hm_stream::Units::default(),
+            warning,
         })
     }
 
@@ -142,6 +145,12 @@ impl Session {
     /// EPANET's error code if the model failed to open or set up.
     pub fn open_error(&self) -> Option<i32> {
         self.src.codes().fatal()
+    }
+
+    /// The session's warning, once: after loading, that the input asks for
+    /// a quality analysis hm does not run.
+    pub fn take_warning(&mut self) -> Option<String> {
+        self.warning.take()
     }
 
     /// `step`: solve at the current time (`EN_runH`), keep the heads and
@@ -328,6 +337,17 @@ mod tests {
         let mut r = Session::load_inp(NET, &[], Level::Hashes).unwrap();
         assert_eq!(r.restore_state(&blob).unwrap().step, 3);
         assert_eq!(run(r), whole);
+    }
+
+    #[test]
+    fn a_requested_quality_analysis_warns_once() {
+        let inp = |f: &str| std::fs::read(format!("{}/../../corpus/networks/{f}", env!("CARGO_MANIFEST_DIR"))).unwrap();
+        let mut s = Session::load_inp(&inp("Net1.inp"), &[], Level::Hashes).unwrap();
+        assert!(s.take_warning().unwrap().contains("hydraulics only"));
+        while s.step().unwrap().is_some() {}
+        assert_eq!(s.take_warning(), None);
+        let mut s = Session::load_inp(&inp("coverage_dw_si.inp"), &[], Level::Hashes).unwrap();
+        assert_eq!(s.take_warning(), None);
     }
 
     #[test]

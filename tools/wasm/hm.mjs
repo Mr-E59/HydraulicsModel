@@ -54,6 +54,11 @@ export class Engine {
   openError() {
     return this.x.hm_open_error();
   }
+  // the next warning, or null: after load(), that the input asks for a
+  // water-quality analysis (hm runs hydraulics only)
+  warning() {
+    return this.x.hm_warning() ? new TextDecoder().decode(this.#output()) : null;
+  }
   modelHash() {
     return this.x.hm_model_hash();
   }
