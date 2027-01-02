@@ -66,7 +66,9 @@ impl Session {
     /// EPANET's code. `Err` is a bad setting or an unavailable feature.
     pub fn open(inp: &[u8], settings: &[&str], mode: Mode, track_hash: bool) -> Result<Session, String> {
         let settings = settings.iter().map(|s| engine::parse_setting(s)).collect::<Result<Vec<_>, _>>()?;
-        let src = engine::open(inp, &settings, mode).map_err(|u| u.to_string())?;
+        let opened = engine::import(inp, &settings, mode).map_err(|u| u.to_string())?;
+        let warnings = opened.quality_warning().into_iter().collect();
+        let src = engine::source(opened, mode);
         let opts =
             DumpOptions { settings, mode: mode.name().into(), level: Level::Hashes, to_step: -1, ..Default::default() };
         let dumper = if track_hash {
@@ -85,7 +87,7 @@ impl Session {
             last_code: 0,
             units: Units::default(),
             probes: vec![],
-            warnings: vec![],
+            warnings,
         })
     }
 
@@ -187,8 +189,10 @@ impl Session {
         self.warnings.push(w);
     }
 
-    /// Warnings from subscriptions since the last call (e.g. a display
-    /// subscription whose slots are all held by kept snapshots).
+    /// Warnings since the last call: once after opening, that the input
+    /// asks for a quality analysis hm does not run; later, those of
+    /// subscriptions (e.g. a display subscription whose slots are all held
+    /// by kept snapshots).
     pub fn take_warnings(&mut self) -> Vec<String> {
         std::mem::take(&mut self.warnings)
     }

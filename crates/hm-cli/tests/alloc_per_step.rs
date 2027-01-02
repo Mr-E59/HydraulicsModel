@@ -85,7 +85,7 @@ fn no_allocation_inside_a_step() {
         let input = std::fs::read(r.join("corpus").join(c["inp"].as_str().unwrap())).unwrap();
         let settings: Vec<(String, String)> =
             c["set"].as_array().unwrap().iter().map(|s| engine::parse_setting(s.as_str().unwrap()).unwrap()).collect();
-        let Some(model) = engine::import_model(&input, &settings, hm_core::Mode::D0).unwrap() else { continue };
+        let Some((model, _)) = engine::import_model(&input, &settings, hm_core::Mode::D0).unwrap() else { continue };
         let Ok(mut sim) = Simulation::open(model, hm_core::Mode::D0) else { continue };
         let (_, rec) = subscribe(&mut sim, Spec::everything()).unwrap();
         let recorder = std::thread::spawn(move || {

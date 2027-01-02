@@ -84,7 +84,7 @@ impl Simulation {
         Ok(())
     }
 
-    /// Issue the subscriptions' warnings as Python RuntimeWarnings.
+    /// Issue the session's warnings as Python RuntimeWarnings.
     fn warn(&self, py: Python<'_>) -> PyResult<()> {
         let w = self.lock()?.0.take_warnings();
         for msg in w {
@@ -129,12 +129,15 @@ impl Simulation {
         let mut s = Session::open(&bytes, &sets, mode, track_hash).map_err(PyValueError::new_err)?;
         s.set_units(hm_stream::Units::parse(units, flow_units).map_err(PyValueError::new_err)?);
         let pause = s.pause_handle();
-        Ok(Simulation {
+        let sim = Simulation {
             s: Mutex::new(SendSession(s)),
             pause,
             callback_error: Arc::new(Mutex::new(None)),
             callbacks: Mutex::new(vec![]),
-        })
+        };
+        // e.g. the input asks for a quality analysis, which hm does not run
+        sim.warn(inp.py())?;
+        Ok(sim)
     }
 
     /// EPANET's error code if the input or set-up failed, else None.

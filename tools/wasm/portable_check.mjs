@@ -68,6 +68,7 @@ else {
   console.log(`module: no imports; features ${features.join(' ')}`);
 }
 
+const engine = await loadEngine(wasmPath);
 const hm = (...a) => execFileSync(hmBin, a, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 // The dump's hash (FNV-1a over 64-bit little-endian words) in 32-bit limbs:
 // h = (h ^ w) * 0x100000001b3 mod 2^64, as [lo, hi]
@@ -148,6 +149,15 @@ function subscribedRun(inpBytes, set, cmds) {
   return { steps, runHash: hex(run), views, metricChecked };
 }
 
+// Q0: an input that asks for a quality analysis warns once after load()
+for (const [net, want] of [['Net1.inp', 1], ['coverage_dw_si.inp', 0]]) {
+  engine.load(readFileSync(join(root, 'corpus/networks', net)));
+  let n = 0;
+  for (let w; (w = engine.warning()); n++) if (!w.includes('hydraulics only')) fail(`${net}: unexpected warning: ${w}`);
+  engine.finish();
+  if (n !== want) fail(`${net}: ${n} quality warnings, expected ${want}`);
+}
+
 const same = (a, b) => a.steps === b.steps && a.runHash === b.runHash && a.lastCode === b.lastCode;
 const show = (e) => `${e.steps} steps, ${e.runHash}, code ${e.lastCode}`;
 
@@ -157,7 +167,6 @@ const cases = JSON.parse(readFileSync(join(root, 'corpus/cases.json'))).cases.fi
 const d0 = Object.fromEntries(JSON.parse(readFileSync(join(root, 'results/manifest.json'))).cases.map((m) => [m.case, m]));
 const old = existsSync(manifestPath) ? JSON.parse(readFileSync(manifestPath)) : { cases: [] };
 const oldBy = Object.fromEntries(old.cases.map((m) => [m.case, m]));
-const engine = await loadEngine(wasmPath);
 const results = [];
 let crossings = 0;
 let subscribedRuns = 0;

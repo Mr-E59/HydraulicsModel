@@ -324,9 +324,10 @@ pub unsafe extern "C" fn hm_close_streams(s: *mut HmSession) -> c_int {
     })
 }
 
-/// The next warning from the session's subscriptions (e.g. a display
-/// subscription whose ring slots are all held by kept snapshots), or null
-/// if there is none. Valid until the next call.
+/// The session's next warning, or null if there is none: after `hm_open`,
+/// that the input asks for a quality analysis hm does not run; later, those
+/// of subscriptions (e.g. a display subscription whose ring slots are all
+/// held by kept snapshots). Valid until the next call.
 ///
 /// # Safety
 /// `s` is an open session.

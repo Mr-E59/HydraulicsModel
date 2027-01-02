@@ -26,7 +26,8 @@ fn upd(slot: &mut Option<Ext>, v: f64, at: usize, t: i64, max: bool) {
 }
 
 /// Run `inp` (with `--set` settings and, optionally, a command log in
-/// model units) and return the summary text in `units`.
+/// model units) and return the summary text in `units`. The session's
+/// warnings (the input asks for a quality analysis) go to stderr.
 pub fn summary(
     inp: &[u8],
     name: &str,
@@ -38,6 +39,9 @@ pub fn summary(
     let mut s = Session::open(inp, settings, mode, true)?;
     if let Some(code) = s.open_error() {
         return Ok(format!("{name}: the run cannot start (EPANET error {code})\n"));
+    }
+    for w in s.take_warnings() {
+        eprintln!("warning: {w}");
     }
     let fields = [Field::Head, Field::Pressure, Field::Demand, Field::Flow, Field::Velocity, Field::TankVolume];
     let spec = Spec { units, delivery: Delivery::Record, slots: 4, event_mask: 0, ..Spec::new(&fields) };

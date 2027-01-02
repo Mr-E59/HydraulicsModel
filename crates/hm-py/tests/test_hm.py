@@ -15,6 +15,7 @@ import struct
 import subprocess
 import tempfile
 import threading
+import warnings
 
 import pytest
 
@@ -261,6 +262,16 @@ def test_keeping_snapshots_in_one_thread_raises_too():
             s = sub.try_next()
             if s is not None:
                 kept.append(s)
+
+
+def test_a_requested_quality_analysis_warns_once():
+    # Net1 asks for chlorine; coverage_dw_si has `Quality None`
+    for net, want in (("Net1.inp", 1), ("coverage_dw_si.inp", 0)):
+        with warnings.catch_warnings(record=True) as got:
+            warnings.simplefilter("always")
+            hm.Simulation(corpus("networks", net)).run()
+        assert [w.category for w in got] == [RuntimeWarning] * want, net
+        assert all("hydraulics only" in str(w.message) for w in got)
 
 
 def test_keeping_display_frames_warns():

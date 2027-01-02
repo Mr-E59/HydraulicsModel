@@ -314,6 +314,33 @@ fn a_callback_keeping_arrays_stalls_with_a_clear_error() {
     drop(keep);
 }
 
+/// Every warning waiting in the session.
+fn warnings(s: *mut HmSession) -> Vec<String> {
+    std::iter::from_fn(|| {
+        // SAFETY: open session; the string is copied before the next call.
+        let w = unsafe { hm_warning(s) };
+        // SAFETY: a valid C string if not null.
+        (!w.is_null()).then(|| unsafe { CStr::from_ptr(w) }.to_string_lossy().into_owned())
+    })
+    .collect()
+}
+
+#[test]
+fn a_requested_quality_analysis_warns_once() {
+    // Net1 asks for chlorine; coverage_dw_si has `Quality None`
+    for (net, want) in [("Net1.inp", 1), ("coverage_dw_si.inp", 0)] {
+        let s = open(net, "");
+        let w = warnings(s);
+        assert_eq!(w.len(), want, "{net}: {w:?}");
+        assert!(w.iter().all(|w| w.contains("(chemical)") && w.contains("hydraulics only")), "{net}: {w:?}");
+        // SAFETY: open session.
+        assert_eq!(unsafe { hm_run(s, -1) }, 0, "{}", err());
+        assert_eq!(warnings(s), Vec::<String>::new(), "{net}: not again while running");
+        // SAFETY: open session, not used afterwards.
+        unsafe { hm_close(s) };
+    }
+}
+
 #[test]
 fn kept_display_frames_give_a_warning() {
     let s = open("Net1.inp", "");
