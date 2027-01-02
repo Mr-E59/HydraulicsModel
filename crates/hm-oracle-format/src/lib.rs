@@ -16,9 +16,9 @@ pub mod header;
 pub mod registry;
 pub mod writer;
 
-pub use dump::{Dump, EndRecord, IterRecord, StepInfo, StepRecord, read_summary};
-pub use header::{Build, Header, Level, Resume};
-pub use registry::{ArrSpec, ArrayData, Counts, DType, StepArray, iter_registry, step_registry};
+pub use dump::{Dump, EndRecord, IterRecord, QualityRecord, StepInfo, StepRecord, read_summary};
+pub use header::{Build, Header, Level, Quality, Resume};
+pub use registry::{ArrSpec, ArrayData, Counts, DType, StepArray, iter_registry, quality_registry, step_registry};
 pub use writer::Writer;
 
 use std::fmt;
@@ -67,6 +67,16 @@ pub fn reencode(d: &Dump) -> Result<Vec<u8>, Error> {
     let mut w = Writer::new(Vec::new(), &d.header)?;
     // The oracle writes I records during runH, before the step's S/F record.
     let mut iters = d.iters.iter().peekable();
+    // A live quality run's record follows its hydraulic step; a saved one's
+    // records all follow the hydraulic run.
+    let live = d.header.quality.as_ref().is_some_and(|q| q.mode == "live");
+    let mut quality = d.quality.iter().peekable();
+    let (mut chain, mut steps) = (hash::FNV_INIT, 0);
+    let mut put = |w: &mut Writer<Vec<u8>>, q: &QualityRecord| -> Result<(), Error> {
+        chain = hash::hash_word(chain, w.write_quality(q)?);
+        steps += 1;
+        Ok(())
+    };
     if let Some(code) = d.error {
         w.write_error(code)?;
     }
@@ -84,9 +94,22 @@ pub fn reencode(d: &Dump) -> Result<Vec<u8>, Error> {
                 w.write_step_hashes(&s.info, &s.hashes)?;
             }
         }
+        if let Some(q) = quality.next_if(|q| live && q.info.step == s.info.step) {
+            put(&mut w, q)?;
+        }
     }
     if iters.next().is_some() {
         return Err(Error::Format("iteration records after the last step".into()));
+    }
+    for q in quality {
+        put(&mut w, q)?;
+    }
+    if let Some(e) = d.quality_end {
+        let end = EndRecord { n_steps: steps, run_hash: chain, ..e };
+        if end != e {
+            return Err(Error::Format(format!("quality end record differs after re-encoding: {end:?} vs {e:?}")));
+        }
+        w.write_quality_end(&end)?;
     }
     let (end, bytes) = w.finish()?;
     if end != d.end {

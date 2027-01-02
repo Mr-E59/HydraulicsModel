@@ -4,7 +4,7 @@
 //! itself, so a producer only supplies array data. It reuses one scratch
 //! buffer, so writing a step does not allocate once the buffer has grown.
 
-use crate::dump::{EndRecord, StepInfo};
+use crate::dump::{EndRecord, QualityRecord, StepInfo};
 use crate::hash::{FNV_INIT, hash_bytes, hash_word, step_hash};
 use crate::header::{Header, Resume};
 use crate::registry::{ArrSpec, ArrayData};
@@ -176,6 +176,41 @@ impl<W: Write> Writer<W> {
         self.w.write_all(s).map_err(io)
     }
 
+    /// Write a quality record: `R` with its data and the hashes recomputed
+    /// from it, or `Q` with the hashes it has. Returns the step hash.
+    pub fn write_quality(&mut self, r: &QualityRecord) -> Result<u64, Error> {
+        let hashes: Vec<u64> = match &r.full {
+            Some(full) => full.iter().map(|b| array_hash(b)).collect(),
+            None => r.hashes.clone(),
+        };
+        let sh = step_hash(&hashes);
+        let s = &mut self.scratch;
+        s.clear();
+        s.push(if r.full.is_some() { b'R' } else { b'Q' });
+        s.extend_from_slice(&r.info.step.to_le_bytes());
+        s.extend_from_slice(&r.info.t.to_le_bytes());
+        s.extend_from_slice(&r.info.tstep.to_le_bytes());
+        s.extend_from_slice(&r.info.run_code.to_le_bytes());
+        s.extend_from_slice(&r.info.next_code.to_le_bytes());
+        s.extend_from_slice(&r.segments.to_le_bytes());
+        for h in hashes.iter().chain([&sh]) {
+            s.extend_from_slice(&h.to_le_bytes());
+        }
+        for b in r.full.iter().flatten() {
+            s.extend_from_slice(b);
+        }
+        self.w.write_all(s).map_err(io)?;
+        Ok(sh)
+    }
+
+    /// Write the `Y` record: the end of the quality run.
+    pub fn write_quality_end(&mut self, end: &EndRecord) -> Result<(), Error> {
+        let s = &mut self.scratch;
+        s.clear();
+        put_end(s, b'Y', end);
+        self.w.write_all(s).map_err(io)
+    }
+
     /// Write an `X` record: the case failed at input or solver set-up.
     pub fn write_error(&mut self, code: i32) -> Result<(), Error> {
         self.w.write_all(b"X").map_err(io)?;
@@ -201,14 +236,18 @@ impl<W: Write> Writer<W> {
         let end = EndRecord { n_steps: self.n_steps, run_hash: self.run_hash, last_code: self.last_code };
         let s = &mut self.scratch;
         s.clear();
-        s.push(b'E');
-        s.extend_from_slice(&end.n_steps.to_le_bytes());
-        s.extend_from_slice(&end.run_hash.to_le_bytes());
-        s.extend_from_slice(&end.last_code.to_le_bytes());
+        put_end(s, b'E', &end);
         self.w.write_all(s).map_err(io)?;
         self.w.flush().map_err(io)?;
         Ok((end, self.w))
     }
+}
+
+fn put_end(s: &mut Vec<u8>, tag: u8, end: &EndRecord) {
+    s.push(tag);
+    s.extend_from_slice(&end.n_steps.to_le_bytes());
+    s.extend_from_slice(&end.run_hash.to_le_bytes());
+    s.extend_from_slice(&end.last_code.to_le_bytes());
 }
 
 /// Hash of raw LE bytes as an array hash (helper for re-encoding).

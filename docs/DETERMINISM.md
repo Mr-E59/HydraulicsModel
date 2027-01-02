@@ -43,6 +43,8 @@ Reference: EPANET 57d8bd8, gcc 13.3.0, glibc 2.39, `-O2 -ffp-contract=off -fno-f
 
 **Re-run with 45 cases (8 Dec 2026),** after the 20 `feat_*` cases were added (`corpus/networks/features/`): rerun, -O0, -O3, native without contraction and instrumented are 45 / 45 identical. Native with FMA matches only the 2 error cases. The 25 earlier cases kept every manifest field and their order.
 
+**Re-run with the water-quality cases (2 Jan 2027, phase 2a Q1).** The 48 quality cases, each live and saved, are 96 / 96 identical on rerun, -O0, -O3, native without contraction and instrumented; native with FMA matches 0 / 96. The 63 hydraulic cases are 63 / 63 on the same variants (native with FMA: 5), and their manifest entries are unchanged.
+
 ### What the FMA build shows
 
 Net3, step 0: the matrix assembly is identical. The first difference is inside the first linear solve, where FMA changes rounding in the Cholesky factorisation (largest change 2.4e-12 relative). After Newton converges, heads differ by up to 3.6e-6 ft and flows by up to 2e-4 relative on a near-zero flow. Thereafter every step differs. One compiler flag is enough to break D0, which is why the flags are part of the reference.

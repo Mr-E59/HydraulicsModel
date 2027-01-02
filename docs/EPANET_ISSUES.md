@@ -110,6 +110,21 @@ When the linear solve fails (ill-conditioned matrix), `hydsolve()` calls `writeh
 EPANET turns some input numbers into integers with a plain C cast: control times `(long)(3600*t + 0.5)`, `[TIMES]` values, and `CHECKFREQ`, `MAXCHECK` and `TRIALS` `(int)y`; the oracle harness does the same for `--set` values. For a value outside the type's range (for example a control time of `99999999999999999999` hours) C leaves the result undefined. On the reference platform, gcc on x86-64 (`cvttsd2si`), it is the type's **minimum**: `-9223372036854775808` or `-2147483648`, and the same for NaN. Rust's `as` saturates to the maximum instead. hm uses `hm_core::cconv::{c_int, c_long}`, which return the minimum, at every such cast. Regression test: `oversized_numbers_cast_as_in_c` in hm-inp.
 
 
+## Quality beside the hydraulics (phase 2a, Q1, 2 Jan 2027)
+
+Running quality *live* (`EN_runQ`/`EN_nextQ` beside `EN_runH`/`EN_nextH`) is not just a more precise version of running it *after the run* (`EN_solveQ`, from the 32-bit hydraulics file). On the quick-tier cases without rules and with the report start at 0, the node quality of the two agrees to 2e-6 of its maximum or better, mostly about 1e-7. In two situations they differ much more; a quality engine must reproduce each in its mode.
+
+- **Rules act before the water has moved.** `EN_nextH` evaluates the rules at the end of the step and changes the link statuses. `EN_nextQ` runs after it and reads the *new* status for the step that has just passed: a pipe a rule closes at 1,440 s carries no flow from 0 to 1,440 s as far as quality is concerned. The hydraulics file holds the status from before `EN_nextH`, so the saved mode moves the water. In `q_rules` the node quality differs by up to 24 out of a maximum of 34 mass/ft³; `q_coverage` and `q_coverage_dw_age`, which also have a rule on a pipe, differ by 4% and 0.8% of the maximum.
+- **Live quality can change the hydraulic time steps.** `EN_initH` sets the first report time to `Rstart % Rstep` (or `Rstep`), and the hydraulic steps end at report times. `EN_initQ` then sets it to `Rstart`. So with a report start later than the first report step, the steps before it are no longer cut at report times. `q_times` (report start 5:00, step 0:50, hydraulic step 1:00) has 107 hydraulic steps alone and 106 with live quality, at different times, and another hydraulic run hash. In every other case of `corpus/quality_cases.json` the hydraulics are identical with and without quality. This matters for hm's rule that quality never changes a hydraulic run hash: EPANET itself breaks it here.
+
+Smaller points the quality engine must copy:
+
+- **A mixed or two-compartment tank loses water above its maximum volume even without overflow.** `tankmix1`/`tankmix2` cut the volume at `Vmax` and count the excess as outflow for any tank; a tank that fills completely overshoots by the rounding of the fill time to whole seconds. FIFO and LIFO tanks do so only if `OVERFLOW` is `YES`.
+- **Tank volumes are tracked separately** from the hydraulics (segment volumes and `Vq`), so they drift apart from `Tank.V`: by up to 1.6 ft³ in `q_react_b1_w1`.
+- **A FIFO or LIFO tank never loses its last segment.** When an outflow takes as much as the last segment holds, or more, the segment stays with its old volume. After running empty, the tank holds that water for quality only (up to 639 ft³ in `q_tanks_empty`).
+- **`segCount`** (the report's "Total Segments") is raised for every new segment but lowered only when a *link* segment is used up, so it drifts upwards with FIFO and LIFO tanks (799 against 279 real segments at the end of `q_tanks_empty`).
+- **At the limiting concentration**, Michaelis-Menten kinetics (negative order) divide by a difference that is replaced by ±1e-6 near zero. A pipe that starts exactly at the limit loses everything in the first quality step; one within 1e-6 mass/ft³ above it does not react.
+
 ## `EN_set*` during a run (M11, 14 Dec 2026)
 
 Found while porting the toolkit setters that hm's commands mirror (docs/COMMANDS.md); every one is reproduced and checked against the oracle's `--commands`:

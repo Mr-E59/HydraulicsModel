@@ -57,11 +57,12 @@ pub struct ArrSpec {
     /// Array name, e.g. `NodeHead`.
     pub name: String,
     /// What the elements index: `scalar`, `node`, `link`, `link+tank`,
-    /// `tank`, `pump*8`, `matrow`, `coeff`.
+    /// `tank`, `pump*8`, `matrow`, `coeff`, `segment`.
     pub kind: String,
     /// Element type.
     pub dtype: DType,
-    /// Number of elements.
+    /// Number of elements; 0 for kind `segment`, whose arrays have as many
+    /// elements as the record has segments ([`ArrSpec::len_in`]).
     pub len: usize,
 }
 
@@ -74,6 +75,11 @@ impl ArrSpec {
     /// Size of the array data in bytes.
     pub fn bytes(&self) -> usize {
         self.len * self.dtype.size()
+    }
+
+    /// Number of elements in a quality record with `segments` segments.
+    pub fn len_in(&self, segments: u32) -> usize {
+        if self.kind == "segment" { segments as usize } else { self.len }
     }
 }
 
@@ -197,6 +203,25 @@ pub fn iter_registry(c: &Counts) -> Vec<ArrSpec> {
     ]
 }
 
+/// The quality arrays (`quality_arrays` in the header of a dump made with
+/// `--quality`), in the order of `quality_specs` in `oracle/src/oracle.c`.
+pub fn quality_registry(c: &Counts) -> Vec<ArrSpec> {
+    use DType::*;
+    vec![
+        ArrSpec::new("QualIntScalars", "scalar", I64, 2),
+        ArrSpec::new("NodeQual", "node", F64, c.nodes),
+        ArrSpec::new("LinkQual", "link", F64, c.links),
+        ArrSpec::new("TankQual", "tank", F64, c.tanks),
+        ArrSpec::new("SegCount", "link+tank", I64, c.links + c.tanks),
+        ArrSpec::new("SegVolume", "segment", F64, 0),
+        ArrSpec::new("SegConc", "segment", F64, 0),
+        ArrSpec::new("PipeRate", "link", F64, c.links),
+        ArrSpec::new("SourceMass", "node", F64, c.nodes),
+        ArrSpec::new("MassBalance", "scalar", F64, 6),
+        ArrSpec::new("ReactTotals", "scalar", F64, 4),
+    ]
+}
+
 /// Element names of the scalar arrays, for labels in diffs.
 pub fn scalar_names(array: &str) -> &'static [&'static str] {
     match array {
@@ -221,6 +246,9 @@ pub fn scalar_names(array: &str) -> &'static [&'static str] {
             "storageDemand",
             "ratio",
         ],
+        "QualIntScalars" => &["Qtime", "segCount"],
+        "MassBalance" => &["initial", "inflow", "outflow", "reacted", "final", "ratio"],
+        "ReactTotals" => &["Wbulk", "Wwall", "Wtank", "Wsource"],
         _ => &[],
     }
 }

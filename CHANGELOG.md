@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+- **Oracle, water quality:** `epanet-oracle --quality live|saved` dumps EPANET's quality arrays for every step, beside the hydraulics or after them. 48 quality cases with reference hashes for both modes (`corpus/quality_cases.json`, `results/manifest-quality.json`), and `oracle-diff` compares them. hm itself still runs hydraulics only.
+
 ## [0.13.0] - 2026-12-19
 
 The first release: a Rust EPANET hydraulic engine that is bit-identical (D0) to the pinned EPANET C build on all 63 corpus cases, with bindings for C, Python and WebAssembly.

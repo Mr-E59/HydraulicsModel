@@ -7,6 +7,10 @@
  * every Newton iteration for that range (level "iter", instrumented build
  * only). The binary format is specified in docs/ORACLE_FORMAT.md.
  *
+ * With --quality it also runs EPANET's water-quality engine, beside the
+ * hydraulics (live) or after them from the saved hydraulics file (saved),
+ * and writes its arrays in records of their own (phase 2a).
+ *
  * The oracle only READS solver state; it never changes it.
  */
 #include <stdio.h>
@@ -308,6 +312,142 @@ static void apply_commands(EN_Project ph, int step)
     }
 }
 
+/* ------------------------------------------------------------- quality */
+/* --quality live|saved (phase 2a, docs/ORACLE_FORMAT.md "Quality records"):
+   one Q or R record per EN_runQ/EN_nextQ pair, with a hash chain of its own.
+   live:  EN_runQ after EN_runH and EN_nextQ after EN_nextH, on the 64-bit
+          hydraulics in memory;
+   saved: after the hydraulic run, EN_openQ, EN_initQ and the EN_runQ/EN_nextQ
+          loop on the hydraulics file, as EN_solveQ does (32-bit values).
+   The arrays up to SegConc are captured after EN_runQ (live: before
+   EN_nextH), the others after EN_nextQ. */
+enum { Q_OFF = 0, Q_LIVE = 1, Q_SAVED = 2 };
+static const char *QMODES[] = {"", "live", "saved"};
+static const char *QTYPES[] = {"none", "chem", "age", "trace"};
+#define Q_AFTER_RUN 7          /* arrays captured after EN_runQ */
+static ArrSpec QUAL_ARR[MAXARR]; static int NQUAL_ARR = 0;
+
+typedef struct {
+    int step, code, ncode, lasterr, full;
+    long t, tstep;
+    uint32_t nseg;             /* segments of all links and tanks */
+    uint64_t hash[MAXARR], runhash;
+    unsigned char *data; size_t len, cap;   /* raw arrays ('R' records) */
+} QualRun;
+
+static void quality_specs(Network *net)
+{
+    int nn = net->Nnodes, nl = net->Nlinks, nt = net->Ntanks;
+    add_spec(QUAL_ARR, &NQUAL_ARR, "QualIntScalars", "scalar", DT_I64, 2);
+    add_spec(QUAL_ARR, &NQUAL_ARR, "NodeQual", "node", DT_F64, nn);
+    add_spec(QUAL_ARR, &NQUAL_ARR, "LinkQual", "link", DT_F64, nl);
+    add_spec(QUAL_ARR, &NQUAL_ARR, "TankQual", "tank", DT_F64, nt);
+    add_spec(QUAL_ARR, &NQUAL_ARR, "SegCount", "link+tank", DT_I64, nl + nt);
+    add_spec(QUAL_ARR, &NQUAL_ARR, "SegVolume", "segment", DT_F64, 0);
+    add_spec(QUAL_ARR, &NQUAL_ARR, "SegConc", "segment", DT_F64, 0);
+    add_spec(QUAL_ARR, &NQUAL_ARR, "PipeRate", "link", DT_F64, nl);
+    add_spec(QUAL_ARR, &NQUAL_ARR, "SourceMass", "node", DT_F64, nn);
+    add_spec(QUAL_ARR, &NQUAL_ARR, "MassBalance", "scalar", DT_F64, 6);
+    add_spec(QUAL_ARR, &NQUAL_ARR, "ReactTotals", "scalar", DT_F64, 4);
+}
+
+static uint32_t count_segments(Project *pr)
+{
+    uint32_t n = 0;
+    for (int k = 1; k <= pr->network.Nlinks + pr->network.Ntanks; k++)
+        for (Pseg s = pr->quality.FirstSeg[k]; s; s = s->prev) n++;
+    return n;
+}
+
+static const void *quality_array(Project *pr, int a, uint32_t nseg, size_t *bytes)
+{
+    Network *net = &pr->network; Quality *q = &pr->quality;
+    int nn = net->Nnodes, nl = net->Nlinks, nt = net->Ntanks, i, k;
+    const char *nm = QUAL_ARR[a].name;
+    size_t len = strcmp(QUAL_ARR[a].kind, "segment") ? QUAL_ARR[a].len : nseg;
+    ensure_buf(len + 16);
+    *bytes = len * 8;
+    int64_t *v = (int64_t *)fbuf;
+    if (!strcmp(nm, "QualIntScalars")) { v[0] = pr->times.Qtime; v[1] = q->MassBalance.segCount; return v; }
+    if (!strcmp(nm, "NodeQual")) { for (i = 1; i <= nn; i++) fbuf[i-1] = q->NodeQual[i]; return fbuf; }
+    if (!strcmp(nm, "LinkQual")) { for (i = 1; i <= nl; i++) fbuf[i-1] = avgqual(pr, i); return fbuf; }
+    if (!strcmp(nm, "TankQual")) { for (i = 1; i <= nt; i++) fbuf[i-1] = net->Tank[i].C; return fbuf; }
+    if (!strcmp(nm, "SegCount")) {
+        for (k = 1; k <= nl + nt; k++) { v[k-1] = 0; for (Pseg s = q->FirstSeg[k]; s; s = s->prev) v[k-1]++; }
+        return v;
+    }
+    if (!strcmp(nm, "SegVolume") || !strcmp(nm, "SegConc")) {
+        int vol = nm[3] == 'V'; size_t n = 0;
+        for (k = 1; k <= nl + nt; k++) for (Pseg s = q->FirstSeg[k]; s; s = s->prev) fbuf[n++] = vol ? s->v : s->c;
+        return fbuf;
+    }
+    if (!strcmp(nm, "PipeRate")) { for (i = 1; i <= nl; i++) fbuf[i-1] = q->PipeRateCoeff[i]; return fbuf; }
+    if (!strcmp(nm, "SourceMass")) { for (i = 1; i <= nn; i++) fbuf[i-1] = net->Node[i].S ? net->Node[i].S->Smass : 0.0; return fbuf; }
+    if (!strcmp(nm, "MassBalance")) {
+        SmassBalance *b = &q->MassBalance;
+        fbuf[0] = b->initial; fbuf[1] = b->inflow; fbuf[2] = b->outflow; fbuf[3] = b->reacted; fbuf[4] = b->final; fbuf[5] = b->ratio;
+        return fbuf;
+    }
+    if (!strcmp(nm, "ReactTotals")) { fbuf[0] = q->Wbulk; fbuf[1] = q->Wwall; fbuf[2] = q->Wtank; fbuf[3] = q->Wsource; return fbuf; }
+    fprintf(stderr, "internal: unknown quality array %s\n", nm); exit(3);
+}
+
+static void quality_capture(Project *pr, QualRun *r, int from, int to)
+{
+    for (int a = from; a < to; a++) {
+        size_t b; const void *p = quality_array(pr, a, r->nseg, &b);
+        r->hash[a] = hash_bytes(hash_init(), p, b);
+        if (r->full) {
+            if (r->len + b > r->cap) { r->cap = (r->len + b) * 2 + 1024; r->data = (unsigned char *)realloc(r->data, r->cap); }
+            memcpy(r->data + r->len, p, b); r->len += b;
+        }
+    }
+}
+
+/* EN_runQ and the arrays captured after it. */
+static void quality_run(EN_Project ph, QualRun *r, int level)
+{
+    Project *pr = (Project *)ph;
+    r->full = level >= 1 && in_range(r->step); r->len = 0;
+    r->code = EN_runQ(ph, &r->t);
+    if (r->code) r->lasterr = r->code;
+    r->nseg = count_segments(pr);
+    quality_capture(pr, r, 0, Q_AFTER_RUN);
+}
+
+/* EN_nextQ, the arrays captured after it, and the record. Returns 0 when
+   the quality run is over. */
+static int quality_next(EN_Project ph, QualRun *r)
+{
+    /* EN_solveQ does not call EN_nextQ after an error */
+    r->tstep = 0; r->ncode = 0;
+    if (r->code <= 100) r->ncode = EN_nextQ(ph, &r->tstep);
+    if (r->ncode) r->lasterr = r->ncode;
+    quality_capture((Project *)ph, r, Q_AFTER_RUN, NQUAL_ARR);
+    uint64_t sh = hash_init();
+    put_u8(r->full ? 'R' : 'Q');
+    put_u32((uint32_t)r->step); put_i64(r->t); put_i64(r->tstep); put_i32(r->code); put_i32(r->ncode); put_u32(r->nseg);
+    for (int a = 0; a < NQUAL_ARR; a++) { put_u64(r->hash[a]); sh = hash_bytes(sh, &r->hash[a], 8); }
+    put_u64(sh);
+    if (r->full) put(r->data, r->len);
+    r->runhash = hash_bytes(r->runhash, &sh, 8);
+    r->step++;
+    return r->code <= 100 && r->ncode <= 100 && r->tstep > 0;
+}
+
+/* --quality-type: age | trace=NODE | chem[=NAME[,UNITS]], through EN_setqualtype. */
+static int set_quality_type(EN_Project ph, const char *s)
+{
+    char name[EN_MAXID + 1] = "Chemical", units[EN_MAXID + 1] = "mg/L";
+    if (!strcmp(s, "age")) return EN_setqualtype(ph, EN_AGE, "", "", "");
+    if (!strncmp(s, "trace=", 6)) return EN_setqualtype(ph, EN_TRACE, "", "", s + 6);
+    if (!strcmp(s, "chem") || !strncmp(s, "chem=", 5)) {
+        if (s[4]) sscanf(s + 5, "%31[^,],%31s", name, units);
+        return EN_setqualtype(ph, EN_CHEM, name, units, "");
+    }
+    return -1;
+}
+
 static void usage(void)
 {
     fprintf(stderr,
@@ -315,6 +455,9 @@ static void usage(void)
       "                     [--set KEY=VALUE]... [--keep-quality]\n"
       "                     [--level hashes|full|iter|model] [--from-step N] [--to-step N]\n"
       "                     [--epanet-files PREFIX] [--commands LOG [--command-codes FILE]] [--values FILE]\n"
+      "                     [--quality live|saved [--quality-type age|trace=NODE|chem[=NAME[,UNITS]]]]\n"
+      "  --quality also runs water quality: live beside the hydraulics, or after them from the\n"
+      "    saved hydraulics file, as EN_solveQ does; --quality-type replaces the file's analysis\n"
       "  --commands applies an hm command log through EN_set* between EN_nextH and EN_runH (M11)\n"
       "  --values FILE writes the toolkit's EN_get* values after every EN_runH (M12)\n"
       "  --epanet-files also writes EPANET's own PREFIX.rpt and PREFIX.out (M10)\n"
@@ -327,6 +470,7 @@ int main(int argc, char **argv)
     const char *inp = NULL, *out = NULL, *casename = "", *sha = "";
     const char *sets[64]; int nsets = 0, keepq = 0, level = 0;
     const char *files = NULL;   /* --epanet-files PREFIX */
+    int qmode = Q_OFF; const char *qtype = NULL;   /* --quality, --quality-type */
     for (int a = 1; a < argc; a++) {
         if (!strcmp(argv[a], "--inp") && a + 1 < argc) inp = argv[++a];
         else if (!strcmp(argv[a], "--out") && a + 1 < argc) out = argv[++a];
@@ -334,6 +478,12 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[a], "--input-sha256") && a + 1 < argc) sha = argv[++a];
         else if (!strcmp(argv[a], "--set") && a + 1 < argc && nsets < 64) sets[nsets++] = argv[++a];
         else if (!strcmp(argv[a], "--keep-quality")) keepq = 1;
+        else if (!strcmp(argv[a], "--quality") && a + 1 < argc) {
+            a++; qmode = !strcmp(argv[a], "live") ? Q_LIVE : !strcmp(argv[a], "saved") ? Q_SAVED : -1;
+            if (qmode < 0) usage();
+            keepq = 1;
+        }
+        else if (!strcmp(argv[a], "--quality-type") && a + 1 < argc) qtype = argv[++a];
         else if (!strcmp(argv[a], "--level") && a + 1 < argc) {
             a++; level = !strcmp(argv[a], "hashes") ? 0 : !strcmp(argv[a], "full") ? 1 : !strcmp(argv[a], "iter") ? 2 : !strcmp(argv[a], "model") ? 3 : -1;
             if (level < 0) usage();
@@ -351,6 +501,11 @@ int main(int argc, char **argv)
         else usage();
     }
     if (!inp || !out) usage();
+    if ((qtype && !qmode) || (qmode && level == 3)) usage();
+    if (qmode == Q_LIVE && files) {
+        /* EPANET's .out is written from the hydraulics file (EN_saveH, EN_solveQ) */
+        fprintf(stderr, "--epanet-files needs --quality saved\n"); return 1;
+    }
     if (level == 2 && strcmp(ORACLE_VARIANT, "instrumented")) {
         fprintf(stderr, "--level iter needs the instrumented build (epanet-oracle-iter)\n"); return 1;
     }
@@ -379,6 +534,13 @@ int main(int argc, char **argv)
             if (e > 0 && !seterr) seterr = e;
         }
         if (!keepq) EN_setqualtype(ph, EN_NONE, "", "", "");
+        if (qtype) {
+            int e = set_quality_type(ph, qtype);
+            if (e) { fprintf(stderr, "bad --quality-type %s (code %d)\n", qtype, e); return 1; }
+        }
+        if (qmode && pr->quality.Qualflag == NONE) {
+            fprintf(stderr, "%s asks for no quality analysis: give --quality-type\n", inp); return 1;
+        }
     }
     strncat(setjson, "}", sizeof setjson - strlen(setjson) - 1);
 
@@ -408,7 +570,7 @@ int main(int argc, char **argv)
 
     /* Open hydraulics now so the sparse structure (Ncoeffs) exists */
     int herr = 0;
-    if (openerr <= 100) { herr = EN_openH(ph); if (!herr) herr = EN_initH(ph, files ? EN_SAVE : EN_NOSAVE); }
+    if (openerr <= 100) { herr = EN_openH(ph); if (!herr) herr = EN_initH(ph, files || qmode == Q_SAVED ? EN_SAVE : EN_NOSAVE); }
     int ncoef = (openerr <= 100 && !herr) ? pr->hydraul.smatrix.Ncoeffs : 0;
     if (level == 2) {
         add_spec(ITER_ARR, &NITER_ARR, "P", "link", DT_F64, nl);
@@ -422,6 +584,8 @@ int main(int argc, char **argv)
         add_spec(ITER_ARR, &NITER_ARR, "LinkStatus", "link", DT_U8, nl);
     }
 
+    if (qmode) quality_specs(net);
+
     /* ---- header JSON ---- */
     size_t cap = 1 << 20; size_t idcap = 64 + (size_t)(nn + nl) * 80;
     char *hdr = (char *)malloc(cap + idcap); size_t o = 0;
@@ -432,6 +596,11 @@ int main(int argc, char **argv)
     json_str(tmp, sizeof tmp, inp); o += snprintf(hdr + o, cap - o, "\"input\":%s,", tmp);
     json_str(tmp, sizeof tmp, sha); o += snprintf(hdr + o, cap - o, "\"input_sha256\":%s,", tmp);
     o += snprintf(hdr + o, cap - o, "\"settings\":%s,\"force_no_quality\":%s,", setjson, keepq ? "false" : "true");
+    if (qmode) {
+        json_str(tmp, sizeof tmp, qtype ? qtype : "");
+        o += snprintf(hdr + o, cap - o, "\"quality\":{\"mode\":\"%s\",\"analysis\":\"%s\",\"type_option\":%s},",
+                      QMODES[qmode], QTYPES[pr->quality.Qualflag], tmp);
+    }
     o += snprintf(hdr + o, cap - o, "\"epanet_commit\":\"%s\",\"variant\":\"%s\",", EPANET_COMMIT, ORACLE_VARIANT);
     json_str(tmp, sizeof tmp, ORACLE_CFLAGS);
     o += snprintf(hdr + o, cap - o, "\"build\":{\"cc\":\"gcc %s\",\"cflags\":%s,\"glibc\":\"%s\"},", __VERSION__, tmp, gnu_get_libc_version());
@@ -442,6 +611,10 @@ int main(int argc, char **argv)
     for (int k = 0; k < NSTEP_ARR; k++) o += snprintf(hdr + o, cap - o, "%s{\"name\":\"%s\",\"kind\":\"%s\",\"dtype\":\"%s\",\"len\":%zu}", k ? "," : "", STEP_ARR[k].name, STEP_ARR[k].kind, dtn[STEP_ARR[k].dtype], STEP_ARR[k].len);
     o += snprintf(hdr + o, cap - o, "],\"iter_arrays\":[");
     for (int k = 0; k < NITER_ARR; k++) o += snprintf(hdr + o, cap - o, "%s{\"name\":\"%s\",\"kind\":\"%s\",\"dtype\":\"%s\",\"len\":%zu}", k ? "," : "", ITER_ARR[k].name, ITER_ARR[k].kind, dtn[ITER_ARR[k].dtype], ITER_ARR[k].len);
+    if (qmode) {
+        o += snprintf(hdr + o, cap - o, "],\"quality_arrays\":[");
+        for (int k = 0; k < NQUAL_ARR; k++) o += snprintf(hdr + o, cap - o, "%s{\"name\":\"%s\",\"kind\":\"%s\",\"dtype\":\"%s\",\"len\":%zu}", k ? "," : "", QUAL_ARR[k].name, QUAL_ARR[k].kind, dtn[QUAL_ARR[k].dtype], QUAL_ARR[k].len);
+    }
     o += snprintf(hdr + o, cap - o, "],\"node_ids\":[");
     for (int i = 1; openerr <= 100 && i <= nn; i++) { char id[EN_MAXID + 1]; EN_getnodeid(ph, i, id); json_str(tmp, sizeof tmp, id); o += snprintf(hdr + o, cap + idcap - o, "%s%s", i > 1 ? "," : "", tmp); }
     o += snprintf(hdr + o, cap + idcap - o, "],\"link_ids\":[");
@@ -466,6 +639,13 @@ int main(int argc, char **argv)
     uint64_t runhash = hash_init();
     long t, tstep = 0; int step = 0, lasterr = 0;
     uint64_t *hs = (uint64_t *)malloc(sizeof(uint64_t) * NSTEP_ARR);
+    QualRun qr; memset(&qr, 0, sizeof qr); qr.runhash = hash_init();
+    int qon = 0;   /* a quality run is open and not over */
+    if (qmode == Q_LIVE) {
+        qr.lasterr = EN_openQ(ph);
+        if (!qr.lasterr) qr.lasterr = EN_initQ(ph, EN_NOSAVE);
+        qon = qr.lasterr == 0;
+    }
     do {
         CUR_STEP = step;
         apply_commands(ph, step);
@@ -486,6 +666,8 @@ int main(int argc, char **argv)
                 memcpy(fullbuf + fulllen, p, b); fulllen += b;
             }
         }
+        if (e > 100) qon = 0;
+        if (qon) quality_run(ph, &qr, level);
         int ne = EN_nextH(ph, &tstep);
         if (ne) lasterr = ne;
         put_u8(full ? 'F' : 'S');
@@ -496,13 +678,25 @@ int main(int argc, char **argv)
         free(fullbuf);
         runhash = hash_bytes(runhash, &stephash, 8);
         step++;
+        /* a failed quality run ends a live run too */
+        if (qon) { qon = quality_next(ph, &qr); if (qr.lasterr > 100) break; }
         if (e > 100 || ne > 100) break;
     } while (tstep > 0);
+    if (qmode == Q_LIVE) EN_closeQ(ph);
     EN_closeH(ph);
-    if (files && lasterr <= 100) {
+    if (qmode == Q_SAVED) {
+        /* EN_solveQ, step by step */
+        qr.lasterr = EN_openQ(ph);
+        if (!qr.lasterr) qr.lasterr = EN_initQ(ph, EN_SAVE);
+        if (!qr.lasterr) do { quality_run(ph, &qr, level); } while (quality_next(ph, &qr));
+        EN_closeQ(ph);
+        if (files && lasterr <= 100 && qr.lasterr <= 100) EN_report(ph);   /* as EN_runproject */
+    }
+    else if (files && lasterr <= 100) {
         int se = EN_saveH(ph);
         if (!se) EN_report(ph);
     }
+    if (qmode) { put_u8('Y'); put_u32((uint32_t)qr.step); put_u64(qr.runhash); put_i32(qr.lasterr); }
     put_u8('E'); put_u32((uint32_t)step); put_u64(runhash); put_i32(lasterr);
     fclose(OUT);
     if (CODES) fclose(CODES);
@@ -511,6 +705,7 @@ int main(int argc, char **argv)
         fprintf(stderr, "%d commands after the last step were not applied\n", NCMDS - NEXTCMD); return 1;
     }
     printf("%s: %d steps, run hash %016llx, last code %d\n", casename[0] ? casename : inp, step, (unsigned long long)runhash, lasterr);
+    if (qmode) printf("quality (%s): %d steps, run hash %016llx, last code %d\n", QMODES[qmode], qr.step, (unsigned long long)qr.runhash, qr.lasterr);
     EN_close(ph); EN_deleteproject(ph);
     return 0;
 }
