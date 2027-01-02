@@ -5,6 +5,7 @@
 //! `hm check` can say "not run" instead of failing.
 
 use crate::dump::{DumpSource, IterSink, OpenCodes};
+use hm_core::model::QualityType;
 use hm_core::simulation::libm_for;
 use hm_core::solver::{IterHook, NoHook, RunLog, Workspace};
 use hm_core::{
@@ -80,6 +81,31 @@ pub struct Opened {
     pub codes: OpenCodes,
     /// The counts EPANET keeps after a failed `EN_open` (no model then).
     pub open_sizes: NetworkSizes,
+    /// The quality analysis the input asked for, before it was turned off.
+    pub quality: QualityType,
+}
+
+impl Opened {
+    /// The [`quality_warning`] of this input; `None` also if the run cannot
+    /// start (its error code says why).
+    pub fn quality_warning(&self) -> Option<String> {
+        if self.codes.fatal().is_some() { None } else { quality_warning(self.quality) }
+    }
+}
+
+/// What to tell the user once when an input asks for a water-quality
+/// analysis: hm runs hydraulics only. `None` if it asks for none.
+pub fn quality_warning(asked: QualityType) -> Option<String> {
+    let what = match asked {
+        QualityType::None => return None,
+        QualityType::Chem => "chemical",
+        QualityType::Age => "water age",
+        QualityType::Trace => "source trace",
+    };
+    Some(format!(
+        "the input asks for a water-quality analysis ({what}), but hm runs hydraulics only: \
+         quality is not computed, and any quality values in the output are not results"
+    ))
 }
 
 /// Import `input` and apply `settings` as the oracle does. Settings that are
@@ -90,7 +116,7 @@ pub fn import(input: &[u8], settings: &[(String, String)], mode: Mode) -> Result
         Ok(m) => m,
         Err(e) => {
             codes.open_error = e.code;
-            return Ok(Opened { model: None, prepared: None, codes, open_sizes: e.sizes });
+            return Ok(Opened { model: None, prepared: None, codes, open_sizes: e.sizes, quality: QualityType::None });
         }
     };
     for (k, v) in settings {
@@ -105,6 +131,7 @@ pub fn import(input: &[u8], settings: &[(String, String)], mode: Mode) -> Result
             codes.setting_error = e;
         }
     }
+    let quality = model.qual.qualflag;
     model.set_quality_none();
     let prepared = match Prepared::new(&model, libm_for(mode)) {
         Ok(p) => Some(p),
@@ -113,13 +140,18 @@ pub fn import(input: &[u8], settings: &[(String, String)], mode: Mode) -> Result
             None
         }
     };
-    Ok(Opened { model: Some(model), prepared, codes, open_sizes: NetworkSizes::default() })
+    Ok(Opened { model: Some(model), prepared, codes, open_sizes: NetworkSizes::default(), quality })
 }
 
 /// The model as the oracle holds it before `EN_openH`: imported, the
 /// `--set` overrides applied, quality off. `None` if the input does not open
-/// (or a setting fails). For timing set-up separately (`hm bench`).
-pub fn import_model(input: &[u8], settings: &[(String, String)], mode: Mode) -> Result<Option<Model>, Unavailable> {
+/// (or a setting fails). Also the quality analysis the input asked for. For
+/// timing set-up separately (`hm bench`).
+pub fn import_model(
+    input: &[u8],
+    settings: &[(String, String)],
+    mode: Mode,
+) -> Result<Option<(Model, QualityType)>, Unavailable> {
     let mut model = match hm_inp::InpSource::new(mode).load(input) {
         Ok(m) => m,
         Err(_) => return Ok(None),
@@ -133,8 +165,9 @@ pub fn import_model(input: &[u8], settings: &[(String, String)], mode: Mode) -> 
             return Ok(None);
         }
     }
+    let quality = model.qual.qualflag;
     model.set_quality_none();
-    Ok(Some(model))
+    Ok(Some((model, quality)))
 }
 
 /// Open a case for a run: import, apply settings, prepare hydraulics,
@@ -541,6 +574,31 @@ mod tests {
             }
         }
         assert_eq!(times, [0, 3600, 3960, 7200]);
+    }
+
+    #[test]
+    fn a_requested_quality_analysis_gives_a_warning() {
+        let inp = |quality: &str| {
+            format!(
+                "[JUNCTIONS]\nJ1 10 1\n[RESERVOIRS]\nR1 100\n[PIPES]\nP1 R1 J1 100 12 100\n[OPTIONS]\n{quality}\n[END]\n"
+            )
+        };
+        let warning = |q: &str| import(inp(q).as_bytes(), &[], Mode::D0).unwrap().quality_warning();
+        assert_eq!(warning(""), None);
+        assert_eq!(warning("Quality None mg/L"), None);
+        for (q, what) in [
+            ("Quality Chlorine mg/L", "(chemical)"),
+            ("Quality Age", "(water age)"),
+            ("Quality Trace R1", "(source trace)"),
+        ] {
+            let w = warning(q).unwrap();
+            assert!(w.contains(what) && w.contains("hydraulics only") && w.contains("not results"), "{w}");
+        }
+        // a run that cannot start says so with its error code, nothing else
+        assert_eq!(
+            import(b"[JUNCTIONS]\nJ1 x\n[OPTIONS]\nQuality Age\n", &[], Mode::D0).unwrap().quality_warning(),
+            None
+        );
     }
 
     #[test]

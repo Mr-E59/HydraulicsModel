@@ -40,11 +40,17 @@
 //! `hm dump` takes the same options as `epanet-oracle`, so the two dumps of a
 //! case can be compared with `oracle-diff diff`.
 //!
+//! If the input asks for a water-quality analysis, the commands that run it
+//! (`dump`, `run`, `resume`, `replay`, `bench`, `summary`) say once on
+//! stderr that hm runs hydraulics only.
+//!
 //! Exit codes: 0 = success; 1 = usage error, or `check` found a regression
 //! or failure; 2 = runtime error; 3 = the engine cannot run this yet.
 
 use hm_cli::check::{self, CheckOptions, Status};
-use hm_cli::dump::{Boundary, DumpError, DumpOptions, chain_ext_with, ext_extra, parse_chain_ext, write_dump_observed};
+use hm_cli::dump::{
+    Boundary, DumpError, DumpOptions, DumpSource, chain_ext_with, ext_extra, parse_chain_ext, write_dump_observed,
+};
 use hm_cli::epanet_files::{EpanetFiles, EpanetPaths};
 use hm_cli::model_dump::{ModelDumpInfo, model_dump};
 use hm_cli::{engine, platform};
@@ -90,6 +96,21 @@ fn value<'a>(args: &'a [String], i: &mut usize) -> Result<&'a str, Fail> {
 
 fn int(s: &str, what: &str) -> Result<i32, Fail> {
     s.parse().map_err(|_| Fail::Usage(format!("{what}: not an integer: {s}")))
+}
+
+/// Warnings go to stderr: stdout holds results only.
+fn warn(message: Option<String>) {
+    if let Some(m) = message {
+        eprintln!("warning: {m}");
+    }
+}
+
+/// Open a case for a run, saying once if the input asks for a quality
+/// analysis (hm runs hydraulics only).
+fn open(input: &[u8], settings: &[(String, String)], mode: Mode) -> Result<Box<dyn DumpSource>, Fail> {
+    let opened = engine::import(input, settings, mode).map_err(|u| Fail::NotImplemented(u.to_string()))?;
+    warn(opened.quality_warning());
+    Ok(engine::source(opened, mode))
 }
 
 fn cmd_dump(args: &[String], resume: bool, replay: bool) -> Result<(), Fail> {
@@ -159,7 +180,7 @@ fn cmd_dump(args: &[String], resume: bool, replay: bool) -> Result<(), Fail> {
             platform::glibc_version()
         );
     }
-    let mut src = engine::open(&input, &o.settings, mode).map_err(|u| Fail::NotImplemented(u.to_string()))?;
+    let mut src = open(&input, &o.settings, mode)?;
     if let Some(c) = &commands {
         let text = fs::read_to_string(c).map_err(|e| Fail::Runtime(format!("{}: {e}", c.display())))?;
         if src.codes().fatal().is_none() {
@@ -285,7 +306,7 @@ fn cmd_run(args: &[String]) -> Result<(), Fail> {
     let pause_at = pause_at.ok_or_else(|| Fail::Usage("--pause-at is required".into()))?;
     let input = fs::read(&inp).map_err(|e| Fail::Runtime(format!("{inp}: {e}")))?;
     o.mode = mode.name().into();
-    let mut src = engine::open(&input, &o.settings, mode).map_err(|u| Fail::NotImplemented(u.to_string()))?;
+    let mut src = open(&input, &o.settings, mode)?;
     if let Some(code) = src.codes().fatal() {
         return Err(Fail::Runtime(format!("{inp}: the run cannot start (EPANET error {code})")));
     }
@@ -408,9 +429,10 @@ fn cmd_bench(args: &[String]) -> Result<(), Fail> {
     let t0 = clock();
     let opened = engine::import_model(&input, &settings, mode).map_err(|u| Fail::NotImplemented(u.to_string()))?;
     let t1 = clock();
-    let Some(model) = opened else {
+    let Some((model, quality)) = opened else {
         return Err(Fail::Runtime(format!("{inp}: the input does not open")));
     };
+    warn(engine::quality_warning(quality));
     // EN_openH + EN_initH
     let t2 = clock();
     let mut sim = hm_core::Simulation::open(model, mode)

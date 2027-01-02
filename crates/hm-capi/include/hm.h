@@ -119,8 +119,10 @@ void hm_pause(const hm_session* s);             /* stop hm_run at the next step 
 /* End every stream and wait until each callback has delivered the snapshots
  * left in its ring. Not from a callback. */
 int hm_close_streams(hm_session* s);
-/* The next warning (e.g. a display subscription whose slots are all held
- * by kept snapshots), or NULL. Valid until the next call. */
+/* The next warning, or NULL: after hm_open, that the input asks for a
+ * water-quality analysis (hm runs hydraulics only); later e.g. a display
+ * subscription whose slots are all held by kept snapshots. Valid until the
+ * next call. */
 const char* hm_warning(hm_session* s);
 int64_t hm_time(hm_session* s);
 int64_t hm_step_index(hm_session* s);           /* steps run so far (also across a restore) */
