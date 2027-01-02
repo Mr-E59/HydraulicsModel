@@ -4,6 +4,9 @@
 //!   oracle-diff verify FILE              recompute every hash from the data present
 //!   oracle-diff diff   A B [--rtol X] [--atol X] [--max-ulps N] [--all]
 //!
+//! Dumps made with `--quality` carry a second sequence of records, the
+//! quality steps; `info`, `verify` and `diff` cover both.
+//!
 //! `diff` is exact by default (determinism level D0/D1): it reports the first
 //! step whose state differs, which arrays differ, and (when both files carry
 //! full arrays for that step) the elements, with absolute, relative and ULP
@@ -15,7 +18,7 @@
 //! implementation `hm dump` writes with.
 
 use hm_oracle_format::registry::{PUMP_ENERGY_FIELDS, scalar_names};
-use hm_oracle_format::{ArrSpec, DType, Dump};
+use hm_oracle_format::{ArrSpec, DType, Dump, Quality, QualityRecord, StepInfo, StepRecord};
 use std::process::ExitCode;
 
 /// A parsed dump and the path it came from.
@@ -44,18 +47,29 @@ fn ulps(a: f64, b: f64) -> u64 {
     (m(a) as i128 - m(b) as i128).unsigned_abs().min(u64::MAX as u128) as u64
 }
 
-fn label(d: &Dump, a: &ArrSpec, i: usize) -> String {
+/// Name of element `i`. `seg_counts` is the record's `SegCount` array, which
+/// says whose segment `i` is.
+fn label(d: &Dump, a: &ArrSpec, i: usize, seg_counts: Option<&[u8]>) -> String {
     let h = &d.header;
     let id = |v: &Vec<String>, j: usize| v.get(j).cloned().unwrap_or_default();
+    let link_or_tank = |i: usize| match i.checked_sub(h.link_ids.len()) {
+        None => format!("link {}", id(&h.link_ids, i)),
+        Some(t) => format!("tank #{}", t + 1),
+    };
     match a.kind.as_str() {
         "node" => format!("node {}", id(&h.node_ids, i)),
         "link" => format!("link {}", id(&h.link_ids, i)),
-        "link+tank" => {
-            if i < h.link_ids.len() {
-                format!("link {}", id(&h.link_ids, i))
-            } else {
-                format!("tank #{}", i - h.link_ids.len() + 1)
+        "link+tank" => link_or_tank(i),
+        "segment" => {
+            let mut left = i as i64;
+            for (k, n) in seg_counts.unwrap_or_default().chunks_exact(8).enumerate() {
+                let n = i64::from_le_bytes(n.try_into().unwrap());
+                if left < n {
+                    return format!("{} segment {}", link_or_tank(k), left + 1);
+                }
+                left -= n;
             }
+            format!("[{}]", i + 1)
         }
         "tank" => format!("tank #{}", i + 1),
         "pump*8" => format!("pump #{} {}", i / 8 + 1, PUMP_ENERGY_FIELDS[i % 8]),
@@ -133,15 +147,17 @@ fn compare_array(a: &ArrSpec, x: &[u8], y: &[u8], tol: Tol) -> Vec<ElemDiff> {
     out
 }
 
-fn print_elems(d: &Dump, a: &ArrSpec, diffs: &[ElemDiff], limit: usize) {
+fn print_elems(d: &Dump, a: &ArrSpec, seg_counts: Option<&[u8]>, diffs: &[ElemDiff], limit: usize) {
     let mut sorted: Vec<&ElemDiff> = diffs.iter().collect();
     sorted.sort_by(|p, q| q.rel.partial_cmp(&p.rel).unwrap_or(std::cmp::Ordering::Equal));
-    println!("      {} of {} elements differ; largest first:", diffs.len(), a.len);
+    // segment arrays have no fixed length
+    let of = if a.kind == "segment" { String::new() } else { format!(" of {}", a.len) };
+    println!("      {}{of} elements differ; largest first:", diffs.len());
     for e in sorted.iter().take(limit) {
         if a.dtype == DType::F64 {
             println!(
                 "        {:<28} A={:<24} B={:<24} abs={:.3e} rel={:.3e} ulps={}{}",
-                label(d, a, e.idx),
+                label(d, a, e.idx, seg_counts),
                 e.a,
                 e.b,
                 e.abs,
@@ -150,7 +166,7 @@ fn print_elems(d: &Dump, a: &ArrSpec, diffs: &[ElemDiff], limit: usize) {
                 if e.over { "" } else { " (within tol)" }
             );
         } else {
-            println!("        {:<28} A={} B={}", label(d, a, e.idx), e.a, e.b);
+            println!("        {:<28} A={} B={}", label(d, a, e.idx, seg_counts), e.a, e.b);
         }
     }
 }
@@ -194,6 +210,14 @@ fn cmd_info(path: &str) -> Result<bool, String> {
         e.run_hash,
         e.last_code
     );
+    if let (Some(q), Some(e)) = (&h.quality, d.quality_end) {
+        let nfull = d.quality.iter().filter(|s| s.full.is_some()).count();
+        let most = d.quality.iter().map(|s| s.segments).max().unwrap_or(0);
+        println!(
+            "quality {} {}: steps {} (full arrays for {nfull}), run hash {:016x}, last error {}, at most {most} segments",
+            q.mode, q.analysis, e.n_steps, e.run_hash, e.last_code
+        );
+    }
     if let (Some(f), Some(l)) = (d.steps.first(), d.steps.last()) {
         println!("time {}..{} s", f.info.t, l.info.t);
     }
@@ -226,6 +250,106 @@ fn stage_name(stage: u8) -> &'static str {
     }
 }
 
+/// A step or quality record, as far as comparing goes.
+struct Rec<'a> {
+    info: &'a StepInfo,
+    hashes: &'a [u64],
+    step_hash: u64,
+    full: Option<&'a [Vec<u8>]>,
+}
+
+fn step_recs(d: &Dump) -> Vec<Rec<'_>> {
+    fn rec(s: &StepRecord) -> Rec<'_> {
+        Rec { info: &s.info, hashes: &s.hashes, step_hash: s.step_hash, full: s.full.as_deref() }
+    }
+    d.steps.iter().map(rec).collect()
+}
+
+fn quality_recs(d: &Dump) -> Vec<Rec<'_>> {
+    fn rec(r: &QualityRecord) -> Rec<'_> {
+        Rec { info: &r.info, hashes: &r.hashes, step_hash: r.step_hash, full: r.full.as_deref() }
+    }
+    d.quality.iter().map(rec).collect()
+}
+
+/// Compare two sequences of records: the first that differs, or with `all`
+/// every one. `what` names a record (`step`, `quality step`).
+fn compare_records(d: &Dump, what: &str, specs: &[ArrSpec], a: &[Rec<'_>], b: &[Rec<'_>], tol: Tol, all: bool) -> bool {
+    let (mut ok, mut reported) = (true, 0);
+    let n = a.len().min(b.len());
+    for i in 0..n {
+        let (sa, sb) = (&a[i], &b[i]);
+        let (ia, ib) = (sa.info, sb.info);
+        if (ia.t, ia.tstep) != (ib.t, ib.tstep) || (ia.run_code, ia.next_code) != (ib.run_code, ib.next_code) {
+            println!(
+                "{what} {i}: TIMELINE DIFFERS  A t={} next={} codes={}/{}  B t={} next={} codes={}/{}",
+                ia.t, ia.tstep, ia.run_code, ia.next_code, ib.t, ib.tstep, ib.run_code, ib.next_code
+            );
+            ok = false;
+            reported += 1;
+            if !all {
+                break;
+            }
+        }
+        if sa.step_hash == sb.step_hash {
+            continue;
+        }
+        let diff_arrays: Vec<usize> = (0..sa.hashes.len()).filter(|&k| sa.hashes[k] != sb.hashes[k]).collect();
+        match (sa.full, sb.full) {
+            (Some(fa), Some(fb)) => {
+                let seg_counts = specs.iter().position(|s| s.name == "SegCount").map(|k| fa[k].as_slice());
+                let mut step_over = false;
+                let mut lines = vec![];
+                for &k in &diff_arrays {
+                    let spec = &specs[k];
+                    let ds = compare_array(spec, &fa[k], &fb[k], tol);
+                    let over = ds.iter().any(|e| e.over);
+                    step_over |= over;
+                    lines.push((k, ds, over));
+                }
+                if step_over || tol.exact {
+                    ok = false;
+                    reported += 1;
+                    println!(
+                        "{what} {i} (t={} s): state differs in {}",
+                        ia.t,
+                        diff_arrays.iter().map(|&k| specs[k].name.as_str()).collect::<Vec<_>>().join(", ")
+                    );
+                    for (k, ds, over) in &lines {
+                        println!("    {}{}", specs[*k].name, if *over { "" } else { "  (all within tolerance)" });
+                        print_elems(d, &specs[*k], seg_counts, ds, 8);
+                    }
+                }
+            }
+            _ => {
+                if !tol.exact {
+                    // hash-only steps cannot be checked against a tolerance
+                    continue;
+                }
+                ok = false;
+                reported += 1;
+                println!(
+                    "{what} {i} (t={} s): FIRST DIVERGENCE in {}",
+                    ia.t,
+                    diff_arrays.iter().map(|&k| specs[k].name.as_str()).collect::<Vec<_>>().join(", ")
+                );
+                let iter = if what == "step" { "   (or --level iter for the Newton iterations)" } else { "" };
+                println!(
+                    "    hashes only; to see elements, re-run both builds with:\n      --level full --from-step {i} --to-step {i}{iter}"
+                );
+            }
+        }
+        if reported > 0 && !all {
+            break;
+        }
+    }
+    if a.len() != b.len() {
+        println!("{what} count differs: A {} vs B {}", a.len(), b.len());
+        ok = false;
+    }
+    ok
+}
+
 fn cmd_diff(pa: &str, pb: &str, tol: Tol, all: bool) -> Result<bool, String> {
     let la = load(pa)?;
     let lb = load(pb)?;
@@ -255,76 +379,26 @@ fn cmd_diff(pa: &str, pb: &str, tol: Tol, all: bool) -> Result<bool, String> {
         return Err("array registries differ (different format revision?)".into());
     }
 
-    let mut ok = true;
-    let mut reported = 0;
     let n = a.steps.len().min(b.steps.len());
-    for i in 0..n {
-        let (sa, sb) = (&a.steps[i], &b.steps[i]);
-        let (ia, ib) = (&sa.info, &sb.info);
-        if (ia.t, ia.tstep) != (ib.t, ib.tstep) || (ia.run_code, ia.next_code) != (ib.run_code, ib.next_code) {
-            println!(
-                "step {i}: TIMELINE DIFFERS  A t={} next={} codes={}/{}  B t={} next={} codes={}/{}",
-                ia.t, ia.tstep, ia.run_code, ia.next_code, ib.t, ib.tstep, ib.run_code, ib.next_code
-            );
+    let mut ok = compare_records(a, "step", &ha.step_arrays, &step_recs(a), &step_recs(b), tol, all);
+
+    // quality records (dumps made with --quality)
+    match (&ha.quality, &hb.quality) {
+        (Some(qa), Some(qb)) => {
+            if (&qa.mode, &qa.analysis) != (&qb.mode, &qb.analysis) {
+                println!("note: quality runs differ: A {} {}, B {} {}", qa.mode, qa.analysis, qb.mode, qb.analysis);
+            }
+            let names = |q: &Quality| q.arrays.iter().map(|s| s.name.clone()).collect::<Vec<_>>();
+            if names(qa) != names(qb) {
+                return Err("quality-array registries differ (different format revision?)".into());
+            }
+            ok &= compare_records(a, "quality step", &qa.arrays, &quality_recs(a), &quality_recs(b), tol, all);
+        }
+        (None, None) => {}
+        (qa, _) => {
+            println!("only {} has a quality run", if qa.is_some() { "A" } else { "B" });
             ok = false;
-            reported += 1;
-            if !all {
-                break;
-            }
         }
-        if sa.step_hash == sb.step_hash {
-            continue;
-        }
-        let diff_arrays: Vec<usize> = (0..sa.hashes.len()).filter(|&k| sa.hashes[k] != sb.hashes[k]).collect();
-        match (&sa.full, &sb.full) {
-            (Some(fa), Some(fb)) => {
-                let mut step_over = false;
-                let mut lines = vec![];
-                for &k in &diff_arrays {
-                    let spec = &ha.step_arrays[k];
-                    let ds = compare_array(spec, &fa[k], &fb[k], tol);
-                    let over = ds.iter().any(|e| e.over);
-                    step_over |= over;
-                    lines.push((k, ds, over));
-                }
-                if step_over || tol.exact {
-                    ok = false;
-                    reported += 1;
-                    println!(
-                        "step {i} (t={} s): state differs in {}",
-                        ia.t,
-                        diff_arrays.iter().map(|&k| names[k]).collect::<Vec<_>>().join(", ")
-                    );
-                    for (k, ds, over) in &lines {
-                        println!("    {}{}", names[*k], if *over { "" } else { "  (all within tolerance)" });
-                        print_elems(a, &ha.step_arrays[*k], ds, 8);
-                    }
-                }
-            }
-            _ => {
-                if !tol.exact {
-                    // hash-only steps cannot be checked against a tolerance
-                    continue;
-                }
-                ok = false;
-                reported += 1;
-                println!(
-                    "step {i} (t={} s): FIRST DIVERGENCE in {}",
-                    ia.t,
-                    diff_arrays.iter().map(|&k| names[k]).collect::<Vec<_>>().join(", ")
-                );
-                println!(
-                    "    hashes only; to see elements, re-run both builds with:\n      --level full --from-step {i} --to-step {i}   (or --level iter for the Newton iterations)"
-                );
-            }
-        }
-        if reported > 0 && !all {
-            break;
-        }
-    }
-    if a.steps.len() != b.steps.len() {
-        println!("step count differs: A {} vs B {}", a.steps.len(), b.steps.len());
-        ok = false;
     }
 
     // iteration records (only when both have them)
@@ -354,7 +428,7 @@ fn cmd_diff(pa: &str, pb: &str, tol: Tol, all: bool) -> Result<bool, String> {
                     let spec = &ha.iter_arrays[k];
                     println!("    {}", spec.name);
                     let ds = compare_array(spec, &ia.arrays[k].1, &ib.arrays[k].1, Tol { exact: true, ..tol });
-                    print_elems(a, spec, &ds, 6);
+                    print_elems(a, spec, None, &ds, 6);
                 }
                 break;
             }

@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Build the pinned reference and its comparison variants, run every case with
-# each, and write results/manifest.json and results/determinism-matrix.json.
+# each, and write results/manifest.json, results/manifest-quality.json and
+# results/determinism-matrix.json. The water-quality cases
+# (corpus/quality_cases.json, phase 2a) run in both modes, live and saved,
+# and must pass the same way as the hydraulic ones.
 #
 #   tools/verify_reference.sh [quick|full]
 #
@@ -25,6 +28,7 @@ build build-native-nofma "-O2 -march=native $SAFE"
 build build-native-fma "-O2 -march=native"
 
 python3 tools/run_cases.py --tier "$TIER" --manifest results/manifest.json --out results/runs/reference
+python3 tools/run_quality_cases.py --tier "$TIER" --manifest results/manifest-quality.json --out results/runs/quality-reference
 
 declare -A EXPECT=([rerun]=same [O0]=same [O3]=same [native-nofma]=same [instrumented]=same [native-fma]=differ)
 declare -A BIN=([rerun]=build/epanet-oracle [O0]=build-O0/epanet-oracle [O3]=build-O3/epanet-oracle
@@ -32,17 +36,27 @@ declare -A BIN=([rerun]=build/epanet-oracle [O0]=build-O0/epanet-oracle [O3]=bui
                 [native-fma]=build-native-fma/epanet-oracle)
 fail=0
 rows=()
+# count LINE: "IDENTICAL TOTAL" from a "compare:" line; no line counts as a failure
+count() { [[ "$1" =~ ^compare:\ ([0-9]+)/([0-9]+)\  ]] && echo "${BASH_REMATCH[1]} ${BASH_REMATCH[2]}" || echo "-1 0"; }
+judge() { # EXPECT SAME TOTAL
+  if [ "$2" -lt 0 ]; then echo FAIL
+  elif [ "$1" = same ] && [ "$2" != "$3" ]; then echo FAIL
+  elif [ "$1" = differ ] && [ "$2" = "$3" ]; then echo FAIL
+  else echo pass; fi
+}
 for v in rerun O0 O3 native-nofma instrumented native-fma; do
   set +e
   line=$(python3 tools/run_cases.py --tier "$TIER" --oracle "oracle/${BIN[$v]}" --out "results/runs/$v" \
            --manifest "results/check-$v.json" --compare results/manifest.json | grep '^compare:')
+  qline=$(python3 tools/run_quality_cases.py --tier "$TIER" --oracle "oracle/${BIN[$v]}" --out "results/runs/quality-$v" \
+           --manifest "results/check-quality-$v.json" --compare results/manifest-quality.json | grep '^compare:')
   set -e
-  same=$(echo "$line" | sed -E 's/compare: ([0-9]+)\/([0-9]+).*/\1/'); total=$(echo "$line" | sed -E 's/compare: ([0-9]+)\/([0-9]+).*/\2/')
-  if [ "${EXPECT[$v]}" = same ] && [ "$same" != "$total" ]; then verdict=FAIL; fail=1
-  elif [ "${EXPECT[$v]}" = differ ] && [ "$same" = "$total" ]; then verdict=FAIL; fail=1
-  else verdict=pass; fi
-  printf '%-14s expect %-6s identical %s/%s  %s\n' "$v" "${EXPECT[$v]}" "$same" "$total" "$verdict"
-  rows+=("{\"variant\":\"$v\",\"expect\":\"${EXPECT[$v]}\",\"identical\":$same,\"cases\":$total,\"verdict\":\"$verdict\"}")
+  read -r same total < <(count "$line"); read -r qsame qtotal < <(count "$qline")
+  verdict=$(judge "${EXPECT[$v]}" "$same" "$total"); qverdict=$(judge "${EXPECT[$v]}" "$qsame" "$qtotal")
+  if [ "$verdict$qverdict" != passpass ]; then fail=1; fi
+  printf '%-14s expect %-6s hydraulics identical %s/%s  %s   quality identical %s/%s  %s\n' \
+    "$v" "${EXPECT[$v]}" "$same" "$total" "$verdict" "$qsame" "$qtotal" "$qverdict"
+  rows+=("{\"variant\":\"$v\",\"expect\":\"${EXPECT[$v]}\",\"identical\":$same,\"cases\":$total,\"verdict\":\"$verdict\",\"quality_identical\":$qsame,\"quality_runs\":$qtotal,\"quality_verdict\":\"$qverdict\"}")
 done
 python3 - "${rows[@]}" <<'EOF'
 import json, sys, glob

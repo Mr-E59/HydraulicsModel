@@ -7,6 +7,7 @@
 | `networks/Net1.inp`, `Net2.inp`, `Net3.inp` | EPANET example networks (OWA EPANET @ 57d8bd8) | MIT (`networks/LICENSE.epanet-examples`) | yes |
 | `networks/Net1_1s.inp` | Net1 with `Hydraulic Timestep 0:00:01` | MIT (derived) | yes |
 | `networks/features/*.inp` (18 files plus `make_units.py`) | written for this project: valves, pumps and energy, convergence options, isolation, timing and rules, unit systems (see `networks/features/README.md`) | public domain | yes |
+| `networks/quality/*.inp` (35 files plus `make_quality.py`) | written for this project: water quality (phase 2a): reactions, sources, tank mixing, overflow, flow cycles, units (see `networks/quality/README.md`) | public domain | yes |
 | `networks/coverage_all_sections.inp` | written for this project: every .inp section, all valve types, rules, PDA, leakage | this project | yes |
 | `networks/coverage_dw_si.inp` | written for this project: SI units (LPS, kPa), Darcy-Weisbach with a roughness correlation, nonzero minor losses on most pipes and valves, emitters (exponent 0.55, no backflow), leakage, a volume-curve tank, PDA with active deficits, 3-point, multi-point and constant-power pumps, all valve types but PCV | this project | yes |
 | `networks/ext/KY12.inp`, `NW_Model.inp`, `PacificCity.inp`, `BWSN2.inp`, `GRID57460.inp`, `EXNET.inp`, `L-TOWN.inp` | KIOS-Research/EPANET-Benchmarks @ aaa7346 | none stated | **no**: fetched by `fetch_corpus.sh` |
@@ -26,3 +27,11 @@ The KIOS collection has no license file, so those networks are downloaded at a p
 - two expected-error cases (EXNET as published, and after the clock-time fix).
 
 Each 1-s API case sets `HYDSTEP=1` and `RULESTEP=1`. See `../docs/EPANET_ISSUES.md` for why both.
+
+## Quality cases (phase 2a)
+
+`quality_cases.json` lists 48 water-quality cases, kept apart from `cases.json` because those run hydraulics only: 41 in the `quick` tier (the 35 small networks, Net1, Net2, Net3, Net1 with water age, and the two coverage networks) and 7 more in `full` (Net1 at 1-s steps, KY12, L-TOWN and BWSN2). `tools/run_quality_cases.py` runs each in both modes of `epanet-oracle --quality`, live and saved, and records both in `results/manifest-quality.json`. Keys:
+- `type`: replaces the file's analysis (`--quality-type`). L-TOWN and BWSN2 ask for none; they run water age and a trace from a reservoir.
+- `hydraulics`: the case of `cases.json` whose hydraulic run hash both modes must give, so quality does not disturb the hydraulics.
+- `live_timeline_differs`: the one case where EPANET takes other hydraulic steps in live mode.
+- `same_in_both_modes`: a run without any transport, where live and saved agree.

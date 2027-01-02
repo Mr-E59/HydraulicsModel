@@ -64,6 +64,20 @@ pub struct Resume {
     pub last_code: i32,
 }
 
+/// How a dump made with `--quality` ran water quality (`quality`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Quality {
+    /// `live` (beside the hydraulics) or `saved` (after them, from the
+    /// hydraulics file).
+    pub mode: String,
+    /// `chem`, `age` or `trace`.
+    pub analysis: String,
+    /// The `--quality-type` option; empty if the file's analysis was used.
+    pub type_option: String,
+    /// Quality-array registry (`quality_arrays`).
+    pub arrays: Vec<ArrSpec>,
+}
+
 /// The dump header.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Header {
@@ -81,6 +95,8 @@ pub struct Header {
     pub settings: Vec<(String, String)>,
     /// True unless water quality was kept.
     pub force_no_quality: bool,
+    /// The water-quality run, if there was one; written only when present.
+    pub quality: Option<Quality>,
     /// EPANET commit the producer reproduces.
     pub epanet_commit: String,
     /// `pristine` or `instrumented` for the C oracle; `hm` for the Rust engine.
@@ -156,7 +172,16 @@ impl Header {
             o.push(':');
             o.push_str(v);
         }
-        o.push_str(&format!("}},\"force_no_quality\":{},\"epanet_commit\":", self.force_no_quality));
+        o.push_str(&format!("}},\"force_no_quality\":{}", self.force_no_quality));
+        if let Some(q) = &self.quality {
+            o.push_str(&format!(
+                ",\"quality\":{{\"mode\":\"{}\",\"analysis\":\"{}\",\"type_option\":",
+                q.mode, q.analysis
+            ));
+            json_str(&mut o, &q.type_option);
+            o.push('}');
+        }
+        o.push_str(",\"epanet_commit\":");
         json_str(&mut o, &self.epanet_commit);
         o.push_str(",\"variant\":");
         json_str(&mut o, &self.variant);
@@ -196,6 +221,10 @@ impl Header {
         specs_json(&mut o, &self.step_arrays);
         o.push_str("],\"iter_arrays\":[");
         specs_json(&mut o, &self.iter_arrays);
+        if let Some(q) = &self.quality {
+            o.push_str("],\"quality_arrays\":[");
+            specs_json(&mut o, &q.arrays);
+        }
         o.push_str("],\"node_ids\":[");
         ids_json(&mut o, &self.node_ids);
         o.push_str("],\"link_ids\":[");
@@ -234,6 +263,7 @@ impl Header {
             force_no_quality: v["force_no_quality"]
                 .as_bool()
                 .ok_or_else(|| Error::Header("missing force_no_quality".into()))?,
+            quality: parse_quality(&v)?,
             epanet_commit: s("epanet_commit")?,
             variant: s("variant")?,
             mode: v["mode"].as_str().map(str::to_string),
@@ -261,8 +291,20 @@ impl Header {
     }
 }
 
-/// JSON string as `json_str()` in oracle.c writes it: escape `"` and `\`,
-/// control characters as `\u00XX`, everything else verbatim.
+fn parse_quality(v: &Value) -> Result<Option<Quality>, Error> {
+    let q = &v["quality"];
+    if q.is_null() {
+        return Ok(None);
+    }
+    let s = |k: &str| q[k].as_str().map(str::to_string).ok_or_else(|| Error::Header(format!("missing quality.{k}")));
+    Ok(Some(Quality {
+        mode: s("mode")?,
+        analysis: s("analysis")?,
+        type_option: s("type_option")?,
+        arrays: parse_specs(&v["quality_arrays"])?,
+    }))
+}
+
 fn parse_resume(v: &Value) -> Result<Option<Resume>, Error> {
     if v.is_null() {
         return Ok(None);
@@ -274,6 +316,8 @@ fn parse_resume(v: &Value) -> Result<Option<Resume>, Error> {
     Ok(Some(Resume { step, run_hash, last_code }))
 }
 
+/// JSON string as `json_str()` in oracle.c writes it: escape `"` and `\`,
+/// control characters as `\u00XX`, everything else verbatim.
 fn json_str(o: &mut String, s: &str) {
     o.push('"');
     for ch in s.chars() {

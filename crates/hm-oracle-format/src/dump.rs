@@ -35,6 +35,22 @@ pub struct StepRecord {
     pub full: Option<Vec<Vec<u8>>>,
 }
 
+/// A `Q` (hashes only) or `R` (hashes and data) record: one `EN_runQ` /
+/// `EN_nextQ` pair.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct QualityRecord {
+    /// The step: time and codes of `EN_runQ` and `EN_nextQ`.
+    pub info: StepInfo,
+    /// Segments of all links and tanks.
+    pub segments: u32,
+    /// Hash of each quality array, registry order.
+    pub hashes: Vec<u64>,
+    /// Hash of `hashes`.
+    pub step_hash: u64,
+    /// Raw LE data of each quality array (`R` records only).
+    pub full: Option<Vec<Vec<u8>>>,
+}
+
 /// An `I` record (one Newton-iteration hook call).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct IterRecord {
@@ -70,6 +86,10 @@ pub struct Dump {
     pub steps: Vec<StepRecord>,
     /// Iteration records in order.
     pub iters: Vec<IterRecord>,
+    /// Quality records in order (dumps made with `--quality`).
+    pub quality: Vec<QualityRecord>,
+    /// `Y` record: the quality run's steps, run hash and last code.
+    pub quality_end: Option<EndRecord>,
     /// `X` record code: the case failed at input or solver set-up.
     pub error: Option<i32>,
     /// End record.
@@ -126,6 +146,8 @@ impl Dump {
         let nstep = header.step_arrays.len();
         let mut steps = vec![];
         let mut iters = vec![];
+        let mut quality = vec![];
+        let mut quality_end = None;
         let mut error = None;
         let mut end = None;
         while c.p < b.len() {
@@ -166,6 +188,32 @@ impl Dump {
                     }
                     iters.push(IterRecord { step, iteration, stage, code, arrays });
                 }
+                tag @ (b'Q' | b'R') => {
+                    let q = header
+                        .quality
+                        .as_ref()
+                        .ok_or_else(|| Error::Format("quality record without a header".into()))?;
+                    let info = StepInfo {
+                        step: c.u32()?,
+                        t: c.i64()?,
+                        tstep: c.i64()?,
+                        run_code: c.i32()?,
+                        next_code: c.i32()?,
+                    };
+                    let segments = c.u32()?;
+                    let hashes = q.arrays.iter().map(|_| c.u64()).collect::<Result<Vec<_>, _>>()?;
+                    let step_hash = c.u64()?;
+                    let full = if tag == b'R' {
+                        let data = q.arrays.iter().map(|a| Ok(c.take(a.len_in(segments) * a.dtype.size())?.to_vec()));
+                        Some(data.collect::<Result<Vec<_>, Error>>()?)
+                    } else {
+                        None
+                    };
+                    quality.push(QualityRecord { info, segments, hashes, step_hash, full });
+                }
+                b'Y' => {
+                    quality_end = Some(EndRecord { n_steps: c.u32()?, run_hash: c.u64()?, last_code: c.i32()? });
+                }
                 b'X' => error = Some(c.i32()?),
                 b'E' => end = Some(EndRecord { n_steps: c.u32()?, run_hash: c.u64()?, last_code: c.i32()? }),
                 other => {
@@ -174,7 +222,7 @@ impl Dump {
             }
         }
         let end = end.ok_or(Error::NoEnd)?;
-        Ok(Dump { header, steps, iters, error, end })
+        Ok(Dump { header, steps, iters, quality, quality_end, error, end })
     }
 
     /// Read and parse a file.
@@ -230,7 +278,43 @@ impl Dump {
         if rh != self.end.run_hash {
             bad.push(format!("run hash {:016x} != recomputed {rh:016x}", self.end.run_hash));
         }
+        self.verify_quality(&mut bad);
         bad
+    }
+
+    fn verify_quality(&self, bad: &mut Vec<String>) {
+        let Some(q) = &self.header.quality else { return };
+        for (k, r) in self.quality.iter().enumerate() {
+            let step = r.info.step;
+            if step as usize != k {
+                bad.push(format!("quality record {k} is step {step}"));
+            }
+            if step_hash(&r.hashes) != r.step_hash {
+                bad.push(format!("quality step {step}: step hash does not match array hashes"));
+            }
+            for ((a, data), h) in q.arrays.iter().zip(r.full.iter().flatten()).zip(&r.hashes) {
+                if hash_bytes(FNV_INIT, data) != *h {
+                    bad.push(format!("quality step {step}: {} data does not match its hash", a.name));
+                }
+                if a.name == "SegCount" {
+                    let n: i64 = data.chunks_exact(8).map(|b| i64::from_le_bytes(b.try_into().unwrap())).sum();
+                    if n != r.segments as i64 {
+                        bad.push(format!("quality step {step}: {} segments, SegCount adds up to {n}", r.segments));
+                    }
+                }
+            }
+        }
+        let rh = self.quality.iter().map(|r| r.step_hash).fold(FNV_INIT, hash_word);
+        match self.quality_end {
+            None if self.error.is_none() => bad.push("no quality end record".into()),
+            Some(e) if e.n_steps as usize != self.quality.len() || e.run_hash != rh => bad.push(format!(
+                "quality end record says {} steps, run hash {:016x}; the file has {} and {rh:016x}",
+                e.n_steps,
+                e.run_hash,
+                self.quality.len()
+            )),
+            _ => {}
+        }
     }
 }
 

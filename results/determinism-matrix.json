@@ -6,7 +6,7 @@
    "cflags": "-O2 -ffp-contract=off -fno-fast-math -fexcess-precision=standard",
    "glibc": "2.39"
   },
-  "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz"
+  "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz"
  },
  "variants": [
   {
@@ -15,6 +15,9 @@
    "identical": 63,
    "cases": 63,
    "verdict": "pass",
+   "quality_identical": 96,
+   "quality_runs": 96,
+   "quality_verdict": "pass",
    "cflags": "-O2 -ffp-contract=off -fno-fast-math -fexcess-precision=standard",
    "build_variant": "pristine"
   },
@@ -24,6 +27,9 @@
    "identical": 63,
    "cases": 63,
    "verdict": "pass",
+   "quality_identical": 96,
+   "quality_runs": 96,
+   "quality_verdict": "pass",
    "cflags": "-O0 -ffp-contract=off -fno-fast-math -fexcess-precision=standard",
    "build_variant": "pristine"
   },
@@ -33,6 +39,9 @@
    "identical": 63,
    "cases": 63,
    "verdict": "pass",
+   "quality_identical": 96,
+   "quality_runs": 96,
+   "quality_verdict": "pass",
    "cflags": "-O3 -ffp-contract=off -fno-fast-math -fexcess-precision=standard",
    "build_variant": "pristine"
   },
@@ -42,6 +51,9 @@
    "identical": 63,
    "cases": 63,
    "verdict": "pass",
+   "quality_identical": 96,
+   "quality_runs": 96,
+   "quality_verdict": "pass",
    "cflags": "-O2 -march=native -ffp-contract=off -fno-fast-math -fexcess-precision=standard",
    "build_variant": "pristine"
   },
@@ -51,6 +63,9 @@
    "identical": 63,
    "cases": 63,
    "verdict": "pass",
+   "quality_identical": 96,
+   "quality_runs": 96,
+   "quality_verdict": "pass",
    "cflags": "-O2 -ffp-contract=off -fno-fast-math -fexcess-precision=standard",
    "build_variant": "instrumented"
   },
@@ -60,6 +75,9 @@
    "identical": 5,
    "cases": 63,
    "verdict": "pass",
+   "quality_identical": 0,
+   "quality_runs": 96,
+   "quality_verdict": "pass",
    "cflags": "-O2 -march=native",
    "build_variant": "pristine"
   }

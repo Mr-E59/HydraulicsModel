@@ -40,9 +40,11 @@ say "oracle-diff"
 cargo build -q --release -p oracle-diff
 ls target/release/oracle-diff
 
-say "Reference check ($TIER tier vs results/manifest.json)"
+say "Reference check ($TIER tier vs results/manifest.json, then manifest-quality.json)"
 if python3 tools/run_cases.py --tier "$TIER" --out results/runs/reference \
-     --manifest results/check-setup.json --compare results/manifest.json | tail -1; then
+     --manifest results/check-setup.json --compare results/manifest.json | tail -1 \
+   && python3 tools/run_quality_cases.py --tier "$TIER" --out results/runs/quality-reference \
+     --manifest results/check-setup-quality.json --compare results/manifest-quality.json | tail -1; then
   echo "READY: the reference reproduces here."
 else
   echo "Reference does NOT reproduce on this machine."
